@@ -1,6 +1,6 @@
-use super::BrowserShell;
+use super::{BrowserShell, address_bar};
+use crate::settings::SettingsView;
 use gpui::{prelude::*, *};
-use std::time::Duration;
 
 #[derive(Clone, Copy)]
 enum ToolbarIcon {
@@ -8,8 +8,6 @@ enum ToolbarIcon {
     Forward,
     Reload,
     Menu,
-    Site,
-    Lock,
 }
 
 fn toolbar_icon(icon: ToolbarIcon) -> impl IntoElement {
@@ -53,48 +51,6 @@ fn toolbar_icon(icon: ToolbarIcon) -> impl IntoElement {
                         path.line_to(p(x, 9.));
                     }
                 }
-                ToolbarIcon::Site => {
-                    for i in 0..=32 {
-                        let angle = i as f32 / 32. * std::f32::consts::TAU;
-                        let point = p(8. + 6. * angle.cos(), 8. + 6. * angle.sin());
-                        if i == 0 {
-                            path.move_to(point);
-                        } else {
-                            path.line_to(point);
-                        }
-                    }
-                    path.move_to(p(2., 8.));
-                    path.line_to(p(14., 8.));
-                    for i in 0..=16 {
-                        let angle = i as f32 / 16. * std::f32::consts::PI;
-                        let point = p(8. + 3. * (angle * 2.).cos(), 8. + 6. * angle.cos());
-                        if i == 0 {
-                            path.move_to(point);
-                        } else {
-                            path.line_to(point);
-                        }
-                    }
-                }
-                ToolbarIcon::Lock => {
-                    for i in 0..=12 {
-                        let angle = std::f32::consts::PI + i as f32 / 12. * std::f32::consts::PI;
-                        let point = p(8. + 3.5 * angle.cos(), 6. + 3.5 * angle.sin());
-                        if i == 0 {
-                            path.move_to(point);
-                        } else {
-                            path.line_to(point);
-                        }
-                    }
-                    path.move_to(p(4.5, 6.));
-                    path.line_to(p(4.5, 3.));
-                    path.line_to(p(11.5, 3.));
-                    path.line_to(p(11.5, 6.));
-                    path.move_to(p(3., 6.));
-                    path.line_to(p(13., 6.));
-                    path.line_to(p(13., 13.));
-                    path.line_to(p(3., 13.));
-                    path.line_to(p(3., 6.));
-                }
             }
             if let Ok(path) = path.build() {
                 window.paint_path(path, rgb(0xb8bec8));
@@ -104,26 +60,12 @@ fn toolbar_icon(icon: ToolbarIcon) -> impl IntoElement {
     .size(px(16.))
 }
 
-struct SettingsPreview;
-impl Render for SettingsPreview {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .p_6()
-            .bg(rgb(0x202328))
-            .text_color(rgb(0xe6e7e9))
-            .text_size(px(15.))
-            .child("Watra settings — coming soon")
-    }
-}
-
-pub(super) fn render(shell: &mut BrowserShell, cx: &mut Context<BrowserShell>) -> impl IntoElement {
-    let editing = shell.address_editing.get();
-    let hovered = shell.address_hovered;
-    let address_url = shell.address_url.clone();
-    let hover_generation = shell.address_hover_generation;
-    let site_icon = toolbar_icon(ToolbarIcon::Site);
-    let secure = address_url.starts_with("https://");
+pub(super) fn render(
+    shell: &mut BrowserShell,
+    window: &Window,
+    cx: &mut Context<BrowserShell>,
+) -> impl IntoElement {
+    let settings_title = shell.localization.text("settings-title");
     div()
         // Native buttons and toolbar share a center at 27 points.
         .h(px(54.))
@@ -149,6 +91,7 @@ pub(super) fn render(shell: &mut BrowserShell, cx: &mut Context<BrowserShell>) -
         .flex()
         .items_start()
         .gap_2()
+        // Sidebar toggle control.
         .child(
             div()
                 .id("toggle-sidebar")
@@ -185,6 +128,7 @@ pub(super) fn render(shell: &mut BrowserShell, cx: &mut Context<BrowserShell>) -
                         ),
                 ),
         )
+        // Back navigation control.
         .child(
             div()
                 .id("back")
@@ -203,6 +147,7 @@ pub(super) fn render(shell: &mut BrowserShell, cx: &mut Context<BrowserShell>) -
                 )
                 .child(toolbar_icon(ToolbarIcon::Back)),
         )
+        // Forward navigation control.
         .child(
             div()
                 .id("forward")
@@ -221,6 +166,7 @@ pub(super) fn render(shell: &mut BrowserShell, cx: &mut Context<BrowserShell>) -
                 )
                 .child(toolbar_icon(ToolbarIcon::Forward)),
         )
+        // Reload the current page.
         .child(
             div()
                 .id("reload")
@@ -239,66 +185,14 @@ pub(super) fn render(shell: &mut BrowserShell, cx: &mut Context<BrowserShell>) -
                 )
                 .child(toolbar_icon(ToolbarIcon::Reload)),
         )
-        .child(
-            div()
-                .id("address-bar")
-                .flex_1()
-                .ml(px(5.))
-                .rounded_md()
-                .h(px(30.))
-                .px_2()
-                .flex()
-                .items_center()
-                .gap_2()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.address_editing.set(true);
-                        this.rendered_address_editing = true;
-                        this.address_focus_pending = true;
-                        cx.notify();
-                    }),
-                )
-                .child(site_icon)
-                .when(secure, |bar| bar.child(toolbar_icon(ToolbarIcon::Lock)))
-                .child(
-                    div()
-                        .flex_1()
-                        .overflow_hidden()
-                        .text_size(px(13.))
-                        .text_color(rgb(if address_url == "Search or enter address" {
-                            0x9da5b0
-                        } else {
-                            0xc4c8cf
-                        }))
-                        .child(address_url),
-                )
-                .with_animation(
-                    ("address-hover", hover_generation),
-                    Animation::new(Duration::from_millis(150)).with_easing(|delta| {
-                        if delta < 0.5 {
-                            2. * delta * delta
-                        } else {
-                            1. - (-2. * delta + 2.).powi(2) / 2.
-                        }
-                    }),
-                    move |bar, progress| {
-                        let opacity = if hover_generation == 0 {
-                            0.
-                        } else if hovered {
-                            progress
-                        } else {
-                            1. - progress
-                        };
-                        let alpha = (opacity.clamp(0., 1.) * 0x55 as f32) as u32;
-                        bar.bg(rgba(0x292d3200 | alpha))
-                    },
-                ),
-        )
+        .child(address_bar::render(shell, window, cx))
+        // Toolbar menu entry point for settings.
         .child(
             div()
                 .id("settings-menu")
+                .absolute()
+                .right(px(16.))
+                .top(px(13.))
                 .size(px(28.))
                 .flex()
                 .items_center()
@@ -306,107 +200,46 @@ pub(super) fn render(shell: &mut BrowserShell, cx: &mut Context<BrowserShell>) -
                 .cursor_pointer()
                 .rounded_md()
                 .hover(|style| style.bg(rgb(0x363b42)))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                    cx.stop_propagation();
-                    let _ = cx.open_window(
-                        WindowOptions {
-                            titlebar: Some(TitlebarOptions {
-                                title: Some("Watra settings".into()),
-                                ..Default::default()
-                            }),
-                            ..Default::default()
-                        },
-                        |_, cx| cx.new(|_| SettingsPreview),
-                    );
-                })
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |shell, _, window, cx| {
+                        cx.stop_propagation();
+                        if let Some(existing) = shell.settings_window
+                            && existing
+                                .update(cx, |_, window, _| window.activate_window())
+                                .is_ok()
+                        {
+                            return;
+                        }
+                        let Some(browser_window) =
+                            window.window_handle().downcast::<BrowserShell>()
+                        else {
+                            return;
+                        };
+                        let window_title = settings_title.clone();
+                        // Wait until the toolbar releases its borrow of the browser shell.
+                        cx.defer(move |cx| {
+                            let bounds = Bounds::centered(None, size(px(820.), px(620.)), cx);
+                            let opened = cx.open_window(
+                                WindowOptions {
+                                    titlebar: Some(TitlebarOptions {
+                                        title: Some(window_title.into()),
+                                        ..Default::default()
+                                    }),
+                                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                                    window_min_size: Some(size(px(680.), px(480.))),
+                                    ..Default::default()
+                                },
+                                move |_, cx| cx.new(|cx| SettingsView::new(browser_window, cx)),
+                            );
+                            if let Ok(handle) = opened {
+                                let _ = browser_window.update(cx, |shell, _, _| {
+                                    shell.settings_window = Some(handle);
+                                });
+                            }
+                        });
+                    }),
+                )
                 .child(toolbar_icon(ToolbarIcon::Menu)),
         )
-        .when(editing, |toolbar| {
-            toolbar.child(
-                div()
-                    .absolute()
-                    .left(px(242.))
-                    .right(px(56.))
-                    .top(px(13.))
-                    .h(px(190.))
-                    .px_3()
-                    .flex()
-                    .flex_col()
-                    .rounded(px(18.))
-                    .bg(rgb(0x2b2d31))
-                    .shadow_lg()
-                    .child(
-                        div()
-                            .h(px(42.))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .text_size(px(15.))
-                                    .text_color(rgb(0x9da5b0))
-                                    .child(toolbar_icon(ToolbarIcon::Site))
-                                    .when(secure, |row| row.child(toolbar_icon(ToolbarIcon::Lock))),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_3()
-                                    .text_size(px(15.))
-                                    .text_color(rgb(0x9da5b0))
-                                    .child("Enter to navigate")
-                                    .child(
-                                        div()
-                                            .id("go-address")
-                                            .h(px(34.))
-                                            .px_3()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .text_size(px(15.))
-                                            .rounded_full()
-                                            .bg(rgb(0xe3e5e8))
-                                            .text_color(rgb(0x25282d))
-                                            .cursor_pointer()
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                cx.listener(|this, _, _, cx| {
-                                                    cx.stop_propagation();
-                                                    this.submit_renderer_address();
-                                                    cx.notify();
-                                                }),
-                                            )
-                                            .child("Go ↵"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("close-address-editor")
-                                            .size(px(24.))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .rounded_full()
-                                            .cursor_pointer()
-                                            .hover(|style| style.bg(rgb(0x41454b)))
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                cx.listener(|this, _, _, cx| {
-                                                    cx.stop_propagation();
-                                                    this.address_editing.set(false);
-                                                    this.rendered_address_editing = false;
-                                                    cx.notify();
-                                                }),
-                                            )
-                                            .child("×"),
-                                    ),
-                            ),
-                    )
-                    .child(div().mx(px(2.)).h(px(1.)).bg(rgb(0x3b3e43)))
-                    .child(div().flex_1()),
-            )
-        })
 }

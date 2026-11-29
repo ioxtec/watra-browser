@@ -129,11 +129,24 @@ impl PumpState {
         if pressed && native_target {
             self.native_mouse_sequence.set(true);
         }
-        native_target
-            || self.native_mouse_sequence.get()
-            || crate::window_chrome::native_tracking_active()
+        should_pause_pump(
+            pressed,
+            native_target,
+            self.native_mouse_sequence.get(),
+            crate::window_chrome::native_tracking_active(),
+        )
     }
 }
+
+fn should_pause_pump(
+    pressed: bool,
+    over_native_target: bool,
+    mouse_sequence: bool,
+    native_tracking: bool,
+) -> bool {
+    (pressed && over_native_target) || mouse_sequence || native_tracking
+}
+
 fn is_native_target(x: f64, y: f64, width: f64, height: f64) -> bool {
     let inside = x >= -12. && x <= width + 12. && y >= -12. && y <= height + 12.;
     let border = inside && (x <= 12. || x >= width - 12. || y <= 12. || y >= height - 12.);
@@ -143,7 +156,7 @@ fn is_native_target(x: f64, y: f64, width: f64, height: f64) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_native_target;
+    use super::{is_native_target, should_pause_pump};
     #[test]
     fn reserves_all_edges_and_corners_including_outer_hit_area() {
         for (x, y) in [
@@ -164,6 +177,14 @@ mod tests {
         assert!(!is_native_target(400., 300., 900., 600.));
         assert!(!is_native_target(1000., 300., 900., 600.));
         assert!(is_native_target(35., 575., 900., 600.));
+    }
+
+    #[test]
+    fn chrome_hover_does_not_pause_the_cef_pump() {
+        assert!(!should_pause_pump(false, true, false, false));
+        assert!(should_pause_pump(true, true, false, false));
+        assert!(should_pause_pump(false, false, true, false));
+        assert!(should_pause_pump(false, false, false, true));
     }
 }
 

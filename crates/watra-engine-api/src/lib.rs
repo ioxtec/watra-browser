@@ -3,6 +3,9 @@
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 
+/// Bound titles from untrusted pages before storing them in browser state.
+pub const MAX_PAGE_TITLE_CHARS: usize = 512;
+
 /// A navigation request passed to a browser-engine adapter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NavigationRequest {
@@ -46,6 +49,13 @@ pub struct BrowserSnapshot {
     pub is_loading: bool,
     pub can_go_back: bool,
     pub can_go_forward: bool,
+}
+
+/// Page lifecycle events emitted by an engine after a main-frame navigation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PageEvent {
+    Loaded { url: String, http_status: i32 },
+    TitleChanged { url: String, title: String },
 }
 
 /// Error returned by an engine adapter.

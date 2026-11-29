@@ -26,5 +26,12 @@ bundle-cef-app watra-desktop -o "$ROOT_DIR/target/watra" -i com.ioxtec.watra -d 
 APP_BUNDLE="$ROOT_DIR/target/watra/watra-desktop.app"
 codesign --force --deep --sign - "$APP_BUNDLE"
 if [ "${1:-}" != --build-only ]; then
-    open "$APP_BUNDLE"
+    if [ "${1:-}" = --normal-profile ]; then
+        open "$APP_BUNDLE"
+    else
+        # Ad-hoc signatures change after every rebuild. Use a separate
+        # development profile so Chromium's mock keychain cannot touch
+        # cookies encrypted by the real macOS Keychain.
+        open -n "$APP_BUNDLE" --args --watra-dev-profile --use-mock-keychain
+    fi
 fi

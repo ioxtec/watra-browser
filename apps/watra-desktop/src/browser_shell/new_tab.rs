@@ -1,32 +1,25 @@
-const HTML: &str = r#"<!doctype html>
+use crate::localization::Localization;
+use crate::space_appearance::SpaceTheme;
+
+const HTML: &str = r##"<!doctype html>
 <html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
-<title>New Tab</title>
+<title>{{new-tab}}</title>
 <style>
 * { box-sizing: border-box }
 body {
   margin: 0; min-height: 100vh; display: grid; place-items: center;
-  background: #202328; color: #e6e7e9;
+  background: {{theme-background}}; color: #e6e7e9;
   font: 15px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 .home { margin-top: -8vh; text-align: center }
 .fire { position: relative; width: 100px; height: 100px; margin: 0 auto 22px }
 .glow {
   position: absolute; inset: 8px; border-radius: 50%;
-  background: radial-gradient(circle, #e5a95455, transparent 70%); filter: blur(8px);
+  background: radial-gradient(circle, #e5a95466, transparent 70%); filter: blur(8px);
 }
-.flame {
-  position: absolute; left: 28px; top: 7px; width: 44px; height: 63px;
-  transform: rotate(45deg); border-radius: 60% 10% 55% 50%;
-  background: linear-gradient(155deg, #ffd27c, #ef7848 68%, #b94a38);
-  box-shadow: 0 0 26px #ef784855;
-}
-.core {
-  position: absolute; left: 40px; top: 39px; width: 22px; height: 38px;
-  transform: rotate(45deg); border-radius: 60% 20% 55% 50%;
-  background: linear-gradient(#fff0b2, #f1a955);
-}
+.fire svg { position: absolute; inset: 7px; width: 86px; height: 86px; overflow: visible }
 h1 { margin: 0 0 8px; font-size: 23px; font-weight: 500 }
 p { margin: 0 0 28px; color: #9da5b0 }
 .links { display: flex; justify-content: center; gap: 12px }
@@ -40,21 +33,53 @@ p { margin: 0 0 28px; color: #9da5b0 }
 </style>
 <body>
   <main class="home">
-    <div class="fire" aria-hidden="true"><div class="glow"></div><div class="flame"></div><div class="core"></div></div>
+    <div class="fire" aria-hidden="true">
+      <div class="glow"></div>
+      <!-- Crossed logs and a layered flame make the mark read as a small campfire. -->
+      <svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="flame" x1="29" y1="16" x2="69" y2="80" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#FFD27C"/><stop offset=".58" stop-color="#F1874D"/><stop offset="1" stop-color="#C84F3B"/>
+          </linearGradient>
+          <linearGradient id="core" x1="38" y1="53" x2="58" y2="81" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#FFF0B2"/><stop offset="1" stop-color="#F2AA55"/>
+          </linearGradient>
+          <linearGradient id="wood" x1="22" y1="80" x2="77" y2="92" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#9B5438"/><stop offset=".5" stop-color="#D58A48"/><stop offset="1" stop-color="#754331"/>
+          </linearGradient>
+        </defs>
+        <path d="M23 79L74 88" stroke="url(#wood)" stroke-width="9" stroke-linecap="round"/>
+        <path d="M31 91L69 76" stroke="url(#wood)" stroke-width="9" stroke-linecap="round"/>
+        <path d="M50 10C54 24 68 29 70 43C82 54 77 72 65 81C57 88 45 89 35 84C20 77 16 62 23 49C27 41 34 35 35 25C41 31 42 38 40 44C48 38 52 26 50 10Z" fill="url(#flame)"/>
+        <path d="M53 50C58 57 64 63 61 71C58 81 45 84 38 77C31 71 34 62 41 57C45 54 50 53 53 50Z" fill="url(#core)"/>
+      </svg>
+    </div>
     <h1>Watra</h1>
-    <p>A quiet place to start browsing</p>
-    <nav class="links" aria-label="Shortcuts">
+    <p>{{new-tab-subtitle}}</p>
+    <nav class="links" aria-label="{{shortcuts-label}}">
       <a href="https://www.google.com"><span class="symbol">⌕</span>Google</a>
       <a href="https://www.youtube.com"><span class="symbol">▶</span>YouTube</a>
       <a href="https://www.wikipedia.org"><span class="symbol">◈</span>Wikipedia</a>
     </nav>
   </main>
 </body>
-</html>"#;
+</html>"##;
 
-pub(super) fn url() -> String {
+pub(super) fn url(localization: &Localization, theme: SpaceTheme) -> String {
+    // Keep the generated page self-contained while sourcing visible copy from Fluent.
+    let html = HTML
+        .replace("{{theme-background}}", &theme.css_background())
+        .replace("{{new-tab}}", &escape_html(&localization.text("new-tab")))
+        .replace(
+            "{{new-tab-subtitle}}",
+            &escape_html(&localization.text("new-tab-subtitle")),
+        )
+        .replace(
+            "{{shortcuts-label}}",
+            &escape_html(&localization.text("shortcuts-label")),
+        );
     let mut url = String::from("data:text/html;charset=utf-8,");
-    for byte in HTML.bytes() {
+    for byte in html.bytes() {
         if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
             url.push(byte as char);
         } else {
@@ -65,17 +90,32 @@ pub(super) fn url() -> String {
     url
 }
 
+fn escape_html(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
 #[cfg(test)]
 mod tests {
     use super::url;
+    use crate::localization::Localization;
+    use crate::space_appearance::SpaceTheme;
+    use std::str::FromStr;
+    use unic_langid::LanguageIdentifier;
 
     #[test]
     fn embeds_the_new_tab_page_as_a_safe_data_url() {
-        let page_url = url();
+        let localization = Localization::for_locale(LanguageIdentifier::from_str("en-US").unwrap());
+        let page_url = url(&localization, SpaceTheme::Slate);
 
         assert!(page_url.starts_with("data:text/html;charset=utf-8,%3C%21doctype%20html%3E"));
         assert!(page_url.contains("https%3A%2F%2Fwww.google.com"));
         assert!(page_url.contains("https%3A%2F%2Fwww.youtube.com"));
         assert!(page_url.contains("https%3A%2F%2Fwww.wikipedia.org"));
+        assert!(page_url.contains("%23202328"));
     }
 }

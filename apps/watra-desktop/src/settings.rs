@@ -1,0 +1,393 @@
+use crate::{
+    browser_shell::BrowserShell,
+    localization::Localization,
+    space_appearance::{SpaceAppearance, SpaceIcon, SpaceTheme},
+};
+use gpui::{prelude::*, *};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Section {
+    General,
+    Tabs,
+    Spaces,
+    Privacy,
+    Shortcuts,
+    About,
+}
+
+impl Section {
+    const ALL: [Self; 6] = [
+        Self::General,
+        Self::Tabs,
+        Self::Spaces,
+        Self::Privacy,
+        Self::Shortcuts,
+        Self::About,
+    ];
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::General => "settings-general",
+            Self::Tabs => "settings-tabs",
+            Self::Spaces => "settings-spaces",
+            Self::Privacy => "settings-privacy",
+            Self::Shortcuts => "settings-shortcuts",
+            Self::About => "settings-about",
+        }
+    }
+
+    fn glyph(self) -> &'static str {
+        match self {
+            Self::General => "⚙",
+            Self::Tabs => "▤",
+            Self::Spaces => "◈",
+            Self::Privacy => "◇",
+            Self::Shortcuts => "⌘",
+            Self::About => "ⓘ",
+        }
+    }
+}
+
+#[derive(Default)]
+struct BrowserSettingsState {
+    sidebar_open: bool,
+    tab_count: usize,
+    space_count: usize,
+    active_space_name: String,
+    appearance: SpaceAppearance,
+}
+
+/// Settings only calls existing browser actions; the browser owns persisted state.
+pub(crate) struct SettingsView {
+    browser_window: WindowHandle<BrowserShell>,
+    localization: Localization,
+    section: Section,
+    _browser_subscription: Option<Subscription>,
+}
+
+impl SettingsView {
+    pub(crate) fn new(browser_window: WindowHandle<BrowserShell>, cx: &mut Context<Self>) -> Self {
+        // Space and tab changes originate in the browser window, so redraw settings when it changes.
+        let browser_subscription = browser_window
+            .entity(cx)
+            .ok()
+            .map(|browser| cx.observe(&browser, |_, _, cx| cx.notify()));
+        Self {
+            browser_window,
+            localization: Localization::from_system(),
+            section: Section::General,
+            _browser_subscription: browser_subscription,
+        }
+    }
+
+    fn browser_state(&self, cx: &App) -> BrowserSettingsState {
+        self.browser_window
+            .read_with(cx, |shell, _| {
+                let spaces = shell.spaces();
+                let active = spaces.iter().find(|(_, _, _, selected)| *selected);
+                BrowserSettingsState {
+                    sidebar_open: shell.sidebar_open(),
+                    tab_count: shell.tabs.len(),
+                    space_count: spaces.len(),
+                    active_space_name: active
+                        .map_or(String::new(), |(_, name, _, _)| (*name).into()),
+                    appearance: active
+                        .map_or(SpaceAppearance::default(), |(_, _, theme, _)| *theme),
+                }
+            })
+            .unwrap_or_default()
+    }
+
+    fn text(&self, key: &str) -> String {
+        self.localization.text(key)
+    }
+
+    fn navigation(&self, cx: &mut Context<Self>) -> Div {
+        let mut navigation = div()
+            .w(px(206.))
+            .h_full()
+            .flex_shrink_0()
+            .p_4()
+            .pt(px(50.))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .bg(rgb(0x242629))
+            .border_r_1()
+            .border_color(rgb(0x383b40));
+
+        for section in Section::ALL {
+            let selected = self.section == section;
+            navigation = navigation.child(
+                div()
+                    .id(ElementId::Name(
+                        format!("settings-nav-{}", section.key()).into(),
+                    ))
+                    .h(px(34.))
+                    .px_3()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .when(selected, |item| item.bg(rgb(0x3f4652)))
+                    .when(!selected, |item| {
+                        item.hover(|style| style.bg(rgb(0x30343a)))
+                    })
+                    .text_color(rgb(if selected { 0xffffff } else { 0xb8bdc5 }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.section = section;
+                        cx.notify();
+                    }))
+                    .child(div().w(px(17.)).text_center().child(section.glyph()))
+                    .child(self.text(section.key())),
+            );
+        }
+        navigation
+    }
+
+    fn card(&self, title: &str, detail: &str) -> Div {
+        div()
+            .p_4()
+            .rounded(px(11.))
+            .bg(rgb(0x2b2e33))
+            .border_1()
+            .border_color(rgb(0x393d43))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(self.text(title)),
+            )
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(rgb(0xaeb5bf))
+                    .child(self.text(detail)),
+            )
+    }
+
+    fn value_row(&self, label: &str, value: String) -> Div {
+        div()
+            .h(px(42.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(self.text(label))
+            .child(div().text_color(rgb(0xaeb5bf)).child(value))
+    }
+
+    fn content(&self, state: &BrowserSettingsState, cx: &mut Context<Self>) -> AnyElement {
+        match self.section {
+            Section::General => div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(self.card("settings-language", "settings-language-detail"))
+                .child(self.value_row(
+                    "settings-current-language",
+                    self.localization.locale().to_string(),
+                ))
+                .child(self.card("settings-engine", "settings-engine-detail"))
+                .child(self.value_row("settings-current-engine", "CEF".into()))
+                .into_any_element(),
+            Section::Tabs => {
+                let browser_window = self.browser_window;
+                let sidebar_open = state.sidebar_open;
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(
+                        div()
+                            .id("settings-sidebar-toggle")
+                            .p_4()
+                            .rounded(px(11.))
+                            .bg(rgb(0x2b2e33))
+                            .border_1()
+                            .border_color(rgb(0x393d43))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                let _ = browser_window.update(cx, |shell, _, cx| {
+                                    shell.set_sidebar_open(!sidebar_open);
+                                    cx.notify();
+                                });
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(self.text("settings-show-sidebar"))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .text_color(rgb(0xaeb5bf))
+                                            .child(self.text("settings-show-sidebar-detail")),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .w(px(46.))
+                                    .h(px(26.))
+                                    .rounded_full()
+                                    .bg(rgb(if sidebar_open { 0x728eaf } else { 0x555a63 }))
+                                    .flex()
+                                    .items_center()
+                                    .when(sidebar_open, |track| track.justify_end())
+                                    .when(!sidebar_open, |track| track.justify_start())
+                                    .px_1()
+                                    .child(div().size(px(18.)).rounded_full().bg(rgb(0xffffff))),
+                            ),
+                    )
+                    .child(self.card("settings-session", "settings-session-detail"))
+                    .child(self.value_row("settings-open-tabs", state.tab_count.to_string()))
+                    .into_any_element()
+            }
+            Section::Spaces => self.spaces_content(state, cx).into_any_element(),
+            Section::Privacy => div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(self.card("settings-history", "settings-history-detail"))
+                .child(self.card("settings-profile", "settings-profile-detail"))
+                .child(self.value_row("settings-space-count", state.space_count.to_string()))
+                .into_any_element(),
+            Section::Shortcuts => div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(self.value_row("settings-shortcut-address", "⌘ L".into()))
+                .child(self.value_row("settings-shortcut-new-tab", "⌘ T".into()))
+                .child(self.value_row("settings-shortcut-close-tab", "⌘ W".into()))
+                .child(self.value_row("settings-shortcut-reopen-tab", "⌘ ⇧ T".into()))
+                .child(self.value_row("settings-shortcut-switch-tab", "⌃ Tab / ⌃ ⇧ Tab".into()))
+                .child(self.value_row("settings-shortcut-history", "⌘ Y".into()))
+                .child(self.value_row("settings-shortcut-new-space", "⌘ ⌥ N".into()))
+                .child(self.value_row("settings-shortcut-switch-space", "⌘ ⌥ ← / →".into()))
+                .into_any_element(),
+            Section::About => div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(self.card("settings-about-watra", "settings-about-detail"))
+                .child(self.value_row("settings-version", env!("CARGO_PKG_VERSION").into()))
+                .child(self.value_row("settings-platform", std::env::consts::OS.into()))
+                .into_any_element(),
+        }
+    }
+
+    fn spaces_content(&self, state: &BrowserSettingsState, cx: &mut Context<Self>) -> Div {
+        let browser_window = self.browser_window;
+        let mut icons = div().flex().flex_wrap().gap_2();
+        for icon in SpaceIcon::ALL {
+            icons = icons.child(
+                div()
+                    .id(ElementId::Name(format!("settings-icon-{icon:?}").into()))
+                    .size(px(42.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .text_size(px(20.))
+                    .when(icon == state.appearance.icon, |button| {
+                        button.bg(rgb(0x515c6b))
+                    })
+                    .when(icon != state.appearance.icon, |button| {
+                        button.hover(|style| style.bg(rgb(0x383d45)))
+                    })
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        let _ = browser_window.update(cx, |shell, _, cx| {
+                            shell.set_space_icon(icon);
+                            cx.notify();
+                        });
+                        cx.notify();
+                    }))
+                    .child(icon.glyph()),
+            );
+        }
+
+        let mut colors = div().flex().flex_wrap().gap_2();
+        for theme in SpaceTheme::ALL {
+            colors = colors.child(
+                div()
+                    .id(ElementId::Name(format!("settings-theme-{theme:?}").into()))
+                    .size(px(30.))
+                    .rounded_full()
+                    .bg(rgb(theme.accent()))
+                    .cursor_pointer()
+                    .when(theme == state.appearance.theme, |button| {
+                        button.border_2().border_color(rgb(0xffffff))
+                    })
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        let _ = browser_window.update(cx, |shell, _, cx| {
+                            shell.set_space_theme(theme);
+                            cx.notify();
+                        });
+                        cx.notify();
+                    })),
+            );
+        }
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(self.card("settings-spaces-info", "settings-spaces-detail"))
+            .child(self.value_row("settings-active-space", state.active_space_name.clone()))
+            .child(self.value_row("settings-space-count", state.space_count.to_string()))
+            .child(
+                div()
+                    .mt_3()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(self.text("space-icon")),
+            )
+            .child(icons)
+            .child(
+                div()
+                    .mt_3()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(self.text("space-color")),
+            )
+            .child(colors)
+    }
+}
+
+impl Render for SettingsView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = self.browser_state(cx);
+        div()
+            .size_full()
+            .flex()
+            .bg(rgb(0x202226))
+            .text_color(rgb(0xe8eaee))
+            .text_size(px(14.))
+            .child(self.navigation(cx))
+            .child(
+                div()
+                    .id("settings-content")
+                    .flex_1()
+                    .min_w(px(0.))
+                    .h_full()
+                    .overflow_y_scroll()
+                    .px_6()
+                    .pt(px(47.))
+                    .pb_6()
+                    .child(
+                        div()
+                            .mb_5()
+                            .text_size(px(23.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.text(self.section.key())),
+                    )
+                    .child(self.content(&state, cx)),
+            )
+    }
+}

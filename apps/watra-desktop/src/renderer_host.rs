@@ -16,6 +16,7 @@ pub(crate) trait RendererHost {
         &mut self,
         parent: RawWindowHandle,
         layout: RendererLayout,
+        space_id: &str,
         tab_id: u64,
         initial_url: &str,
     ) -> Option<Box<dyn BrowserEngine>>;
@@ -23,6 +24,7 @@ pub(crate) trait RendererHost {
         &mut self,
         parent: RawWindowHandle,
         layout: RendererLayout,
+        space_id: &str,
         tab_id: u64,
         initial_url: &str,
     ) -> Option<Box<dyn BrowserEngine>>;
@@ -31,7 +33,6 @@ pub(crate) trait RendererHost {
     fn sync_layout(&mut self, parent: RawWindowHandle, layout: RendererLayout);
     fn focus_address(&self);
     fn set_address(&self, url: &str);
-    fn submit_address(&self);
     fn can_start_window_drag(&self, x: f32, y: f32, viewport_width: f32) -> bool;
     fn begin_window_drag(&self, window: &Window, cx: &mut App);
     fn detach_session(&mut self);

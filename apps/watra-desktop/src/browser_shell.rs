@@ -1,8 +1,12 @@
+mod address_bar;
+mod address_display;
 mod new_tab;
+mod pinned_tabs;
 mod sidebar;
 #[cfg(target_os = "macos")]
 #[path = "platform/macos/sidebar_tracking.rs"]
 mod sidebar_tracking;
+mod spaces;
 mod toolbar;
 
 #[cfg(target_os = "macos")]
@@ -10,20 +14,82 @@ pub(crate) use sidebar_tracking::spawn as start_pointer_tracking;
 
 use crate::{
     browser_session::NavigationCore,
+    localization::Localization,
     renderer_host::{RendererHost, RendererLayout},
+    session_store::{
+        MAX_RECENTLY_CLOSED_TABS, MAX_TABS_PER_SPACE, SavedClosedTab, SavedSession, SavedSpace,
+        SavedTab,
+    },
+    space_appearance::{SpaceAppearance, SpaceIcon, SpaceTheme},
 };
 use gpui::{prelude::*, *};
 use raw_window_handle::HasWindowHandle;
-use std::cell::Cell;
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+    sync::Arc,
+};
+use uuid::Uuid;
 use watra_core::BrowserCore;
-use watra_engine_api::BrowserEngine;
+use watra_engine_api::{BrowserEngine, MAX_PAGE_TITLE_CHARS};
 
 type BrowserSession = BrowserCore<Box<dyn BrowserEngine>>;
 
 pub(crate) struct BrowserTab {
     pub(crate) id: u64,
+    stable_id: String,
     pub(crate) title: String,
+    restored_url: Option<String>,
+    pub(crate) pinned_url: Option<String>,
     session: Option<BrowserSession>,
+}
+
+struct BrowserSpace {
+    id: String,
+    name: String,
+    appearance: SpaceAppearance,
+    active_tab: u64,
+    tabs: Vec<BrowserTab>,
+    recently_closed: Vec<SavedClosedTab>,
+}
+
+impl From<&SavedSpace> for BrowserSpace {
+    fn from(saved: &SavedSpace) -> Self {
+        Self {
+            id: saved.id.clone(),
+            name: saved.name.clone(),
+            appearance: saved.appearance,
+            active_tab: saved.active_tab_id,
+            tabs: saved.tabs.iter().map(BrowserTab::from).collect(),
+            recently_closed: saved.recently_closed.clone(),
+        }
+    }
+}
+
+impl From<&SavedTab> for BrowserTab {
+    fn from(saved: &SavedTab) -> Self {
+        Self {
+            id: saved.runtime_id,
+            stable_id: saved.id.clone(),
+            title: bounded_title(&saved.title),
+            restored_url: saved.url.clone(),
+            pinned_url: saved.pinned_url.clone(),
+            session: None,
+        }
+    }
+}
+
+pub(crate) type FaviconStore = Rc<std::cell::RefCell<HashMap<u64, Arc<Image>>>>;
+
+fn bounded_title(title: &str) -> String {
+    title.chars().take(MAX_PAGE_TITLE_CHARS).collect()
+}
+
+/// Shared address editor signals cross the native AppKit and GPUI boundary.
+pub(crate) struct AddressInteraction {
+    pub(crate) editing: Rc<Cell<bool>>,
+    pub(crate) pending_navigation: Rc<RefCell<Option<String>>>,
 }
 
 pub(crate) struct BrowserShell {
@@ -40,38 +106,111 @@ pub(crate) struct BrowserShell {
     address_hover_generation: usize,
     address_focus_pending: bool,
     address_url: String,
+    address_editor_url: String,
+    pending_address_navigation: Rc<RefCell<Option<String>>>,
     pub(crate) tabs: Vec<BrowserTab>,
+    recently_closed: Vec<SavedClosedTab>,
     pub(crate) active_tab: u64,
+    hovered_tab: Option<u64>,
     next_tab_id: u64,
+    profile_id: String,
+    space_id: String,
+    space_name: String,
+    appearance: SpaceAppearance,
+    space_picker_open: bool,
+    inactive_spaces: Vec<BrowserSpace>,
+    space_order: Vec<String>,
+    space_scroll: ScrollHandle,
+    pending_space_id: Option<String>,
+    pending_tab_id: Option<u64>,
+    pending_space_navigation: Option<(String, String)>,
+    pending_space_focus: bool,
+    pending_space_picker: bool,
+    pending_closed_space_id: Option<String>,
+    pub(crate) favicons: FaviconStore,
+    pub(crate) favicon_revision: Rc<Cell<usize>>,
+    pub(crate) rendered_favicon_revision: usize,
+    pub(crate) localization: Localization,
+    pub(crate) settings_window: Option<WindowHandle<crate::settings::SettingsView>>,
 }
 
 impl BrowserShell {
     pub(crate) fn new(
         renderer: Box<dyn RendererHost>,
         navigation_core: NavigationCore,
-        address_editing: std::rc::Rc<Cell<bool>>,
+        address: AddressInteraction,
+        favicons: FaviconStore,
+        favicon_revision: Rc<Cell<usize>>,
+        localization: Localization,
+        saved: SavedSession,
     ) -> Self {
+        let space = saved.active_space();
+        let restored_url = space
+            .tabs
+            .iter()
+            .find(|tab| tab.runtime_id == space.active_tab_id)
+            .and_then(|tab| tab.url.as_deref());
+        let new_tab_label = localization.text("new-tab");
+        let address_url = restored_url
+            .map(|url| address_display::format(url, &new_tab_label))
+            .unwrap_or_else(|| localization.text("address-placeholder"));
+        let address_editor_url = restored_url.unwrap_or(&new_tab_label).to_owned();
+        let tabs = space.tabs.iter().map(BrowserTab::from).collect();
+        let inactive_spaces = saved
+            .spaces
+            .iter()
+            .filter(|candidate| candidate.id != space.id)
+            .map(BrowserSpace::from)
+            .collect();
+        let space_order = saved.spaces.iter().map(|space| space.id.clone()).collect();
+        let space_scroll = ScrollHandle::new();
+        if let Some(index) = saved
+            .spaces
+            .iter()
+            .position(|candidate| candidate.id == space.id)
+        {
+            space_scroll.scroll_to_item(index);
+        }
         Self {
             renderer,
-            sidebar_open: true,
+            sidebar_open: saved.sidebar_open,
             sidebar_width: 240.,
             resizing_sidebar: false,
             resize_offset: 0.,
             divider_hovered: false,
             navigation_core,
-            address_editing,
+            address_editing: address.editing,
+            pending_address_navigation: address.pending_navigation,
             rendered_address_editing: false,
             address_hovered: false,
             address_hover_generation: 0,
             address_focus_pending: false,
-            address_url: "Search or enter address".to_string(),
-            tabs: vec![BrowserTab {
-                id: 1,
-                title: "New Tab".to_string(),
-                session: None,
-            }],
-            active_tab: 1,
-            next_tab_id: 2,
+            address_url,
+            address_editor_url,
+            tabs,
+            recently_closed: space.recently_closed.clone(),
+            active_tab: space.active_tab_id,
+            hovered_tab: None,
+            next_tab_id: saved.next_tab_id,
+            profile_id: saved.profile_id.clone(),
+            space_id: space.id.clone(),
+            space_name: space.name.clone(),
+            appearance: space.appearance,
+            space_picker_open: false,
+            inactive_spaces,
+            space_order,
+            space_scroll,
+            pending_space_id: None,
+            pending_tab_id: None,
+            pending_space_navigation: None,
+            pending_space_focus: false,
+            pending_space_picker: false,
+            pending_closed_space_id: None,
+            favicons,
+            favicon_revision,
+            rendered_favicon_revision: 0,
+            localization,
+            settings_window: None,
         }
     }
 
@@ -81,8 +220,24 @@ impl BrowserShell {
         self.address_focus_pending = true;
     }
 
-    pub(crate) fn take_browser(&mut self) {
+    pub(crate) fn sidebar_open(&self) -> bool {
+        self.sidebar_open
+    }
+
+    pub(crate) fn set_sidebar_open(&mut self, open: bool) {
+        self.sidebar_open = open;
+    }
+
+    pub(crate) fn detach_sessions_for_shutdown(&mut self) {
         self.navigation_core.borrow_mut().take();
+        for tab in &mut self.tabs {
+            tab.session.take();
+        }
+        for space in &mut self.inactive_spaces {
+            for tab in &mut space.tabs {
+                tab.session.take();
+            }
+        }
         self.renderer.detach_session();
     }
 
@@ -92,11 +247,21 @@ impl BrowserShell {
         };
         let layout = self.renderer_layout(window);
         if self.navigation_core.borrow().is_none()
-            && let Some(engine) =
-                self.renderer
-                    .initialize(handle.as_raw(), layout, self.active_tab, &new_tab::url())
+            && let Some(engine) = self.renderer.initialize(
+                handle.as_raw(),
+                layout,
+                &self.space_id,
+                self.active_tab,
+                &self
+                    .tabs
+                    .iter()
+                    .find(|tab| tab.id == self.active_tab)
+                    .and_then(|tab| tab.restored_url.clone())
+                    .unwrap_or_else(|| new_tab::url(&self.localization, self.appearance.theme)),
+            )
         {
             *self.navigation_core.borrow_mut() = Some(watra_core::BrowserCore::new(engine));
+            self.renderer.set_address(&self.address_editor_url);
         }
         self.renderer.sync_layout(handle.as_raw(), layout);
     }
@@ -126,12 +291,9 @@ impl BrowserShell {
         self.renderer.focus_address();
     }
 
-    pub(crate) fn set_renderer_address(&self, url: &str) {
+    pub(crate) fn set_renderer_address(&mut self, url: &str) {
+        self.address_editor_url = url.to_owned();
         self.renderer.set_address(url);
-    }
-
-    pub(crate) fn submit_renderer_address(&self) {
-        self.renderer.submit_address();
     }
 
     pub(crate) fn begin_window_drag(&self, window: &Window, cx: &mut App) {
@@ -154,7 +316,22 @@ impl BrowserShell {
         self.run_navigation_command(|core| core.reload());
     }
 
+    pub(crate) fn navigate_to(&mut self, url: &str) {
+        if let Ok(request) = watra_engine_api::NavigationRequest::new(url) {
+            self.run_navigation_command(|core| core.navigate(request));
+        }
+    }
+
     pub(crate) fn create_tab(&mut self, window: &Window) {
+        self.create_tab_at(window, None);
+    }
+
+    pub(crate) fn create_tab_at(&mut self, window: &Window, url: Option<&str>) {
+        self.pending_tab_id = None;
+        if self.tabs.len() >= MAX_TABS_PER_SPACE {
+            crate::diagnostics::event("tab.create.limit_reached");
+            return;
+        }
         let Ok(handle) = HasWindowHandle::window_handle(window) else {
             return;
         };
@@ -165,28 +342,42 @@ impl BrowserShell {
         let id = self.next_tab_id;
         self.next_tab_id += 1;
         let layout = self.renderer_layout(window);
-        let Some(engine) = self
-            .renderer
-            .create_tab(handle.as_raw(), layout, id, &new_tab::url())
-        else {
-            self.navigation_core.borrow_mut().replace(
-                self.tabs[current_index]
-                    .session
-                    .take()
-                    .unwrap_or_else(|| unreachable!("active tab session was just saved")),
-            );
+        let had_live_session = self.tabs[current_index].session.is_some();
+        let engine = had_live_session
+            .then(|| {
+                self.renderer.create_tab(
+                    handle.as_raw(),
+                    layout,
+                    &self.space_id,
+                    id,
+                    &url.map(str::to_owned)
+                        .unwrap_or_else(|| new_tab::url(&self.localization, self.appearance.theme)),
+                )
+            })
+            .flatten();
+        if had_live_session && engine.is_none() {
+            *self.navigation_core.borrow_mut() = self.tabs[current_index].session.take();
             return;
-        };
-        self.renderer.activate_tab(id);
+        }
+        if engine.is_some() {
+            self.renderer.activate_tab(id);
+        }
         self.tabs[current_index].title = self.tabs[current_index]
             .session
             .as_ref()
             .and_then(|session| session.snapshot().title)
+            .map(|title| bounded_title(&title))
             .unwrap_or_else(|| self.tabs[current_index].title.clone());
         self.tabs.push(BrowserTab {
             id,
-            title: "New Tab".to_string(),
-            session: Some(BrowserCore::new(engine)),
+            stable_id: Uuid::new_v4().to_string(),
+            title: url
+                .and_then(|url| url::Url::parse(url).ok())
+                .and_then(|url| url.host_str().map(str::to_owned))
+                .unwrap_or_else(|| self.localization.text("new-tab")),
+            restored_url: url.map(str::to_owned),
+            pinned_url: None,
+            session: engine.map(BrowserCore::new),
         });
         self.active_tab = id;
         *self.navigation_core.borrow_mut() = self
@@ -194,18 +385,365 @@ impl BrowserShell {
             .iter_mut()
             .find(|tab| tab.id == id)
             .and_then(|tab| tab.session.take());
-        self.address_url = "Search or enter address".to_string();
-        self.set_renderer_address("New Tab");
-        self.focus_address();
+        if !had_live_session {
+            // Keep the new tab in the model while its CEF context initializes.
+            self.initialize_renderer(window);
+        }
+        if let Some(url) = url {
+            self.address_url = address_display::format(url, &self.localization.text("new-tab"));
+            self.set_renderer_address(url);
+            self.address_editing.set(false);
+            self.rendered_address_editing = false;
+        } else {
+            self.address_url = self.localization.text("address-placeholder");
+            self.set_renderer_address(&self.localization.text("new-tab"));
+            self.focus_address();
+        }
     }
 
-    pub(crate) fn activate_tab(&mut self, tab_id: u64) {
+    pub(crate) fn spaces(&self) -> Vec<(&str, &str, SpaceAppearance, bool)> {
+        self.space_order
+            .iter()
+            .filter_map(|id| {
+                if id == &self.space_id {
+                    Some((
+                        self.space_id.as_str(),
+                        self.space_name.as_str(),
+                        self.appearance,
+                        true,
+                    ))
+                } else {
+                    self.inactive_spaces
+                        .iter()
+                        .find(|space| &space.id == id)
+                        .map(|space| {
+                            (
+                                space.id.as_str(),
+                                space.name.as_str(),
+                                space.appearance,
+                                false,
+                            )
+                        })
+                }
+            })
+            .collect()
+    }
+
+    pub(crate) fn active_space_id(&self) -> &str {
+        &self.space_id
+    }
+
+    pub(crate) fn active_space_name(&self) -> &str {
+        &self.space_name
+    }
+
+    pub(crate) fn set_space_icon(&mut self, icon: SpaceIcon) {
+        self.appearance.icon = icon;
+    }
+
+    pub(crate) fn set_space_theme(&mut self, theme: SpaceTheme) {
+        if self.appearance.theme == theme {
+            return;
+        }
+        self.appearance.theme = theme;
+        // Live blank tabs are data pages; refresh only those when their space changes color.
+        let page_url = new_tab::url(&self.localization, theme);
+        for tab in &mut self.tabs {
+            if tab.id == self.active_tab {
+                continue;
+            }
+            if let Some(core) = tab.session.as_mut()
+                && core
+                    .snapshot()
+                    .url
+                    .as_deref()
+                    .is_some_and(|url| url.starts_with("data:text/html"))
+                && let Ok(request) = watra_engine_api::NavigationRequest::new(&page_url)
+            {
+                let _ = core.navigate(request);
+            }
+        }
+        if self
+            .current_page_url()
+            .as_deref()
+            .is_some_and(|url| url.starts_with("data:text/html"))
+        {
+            self.navigate_to(&page_url);
+        }
+    }
+
+    pub(crate) fn create_space(&mut self, window: &Window) {
+        if self.space_order.len() >= 20 {
+            return;
+        }
+        let Some(name) = (1..=20)
+            .map(|number| format!("{} {number}", self.localization.text("space-name")))
+            .find(|name| {
+                self.spaces()
+                    .iter()
+                    .all(|(_, existing, _, _)| existing != name)
+            })
+        else {
+            return;
+        };
+        let id = self.next_tab_id;
+        let space_id = Uuid::new_v4().to_string();
+        let appearance = SpaceAppearance::for_new_space(self.space_order.len());
+        self.next_tab_id += 1;
+        let tab = BrowserTab {
+            id,
+            stable_id: Uuid::new_v4().to_string(),
+            title: self.localization.text("new-tab"),
+            restored_url: None,
+            pinned_url: None,
+            session: None,
+        };
+        self.space_order.push(space_id.clone());
+        self.inactive_spaces.push(BrowserSpace {
+            id: space_id.clone(),
+            name,
+            appearance,
+            active_tab: id,
+            tabs: vec![tab],
+            recently_closed: Vec::new(),
+        });
+        self.space_picker_open = false;
+        self.switch_space(&space_id, window);
+        if self.space_id == space_id {
+            self.focus_address();
+            self.space_picker_open = true;
+        } else {
+            self.pending_space_focus = true;
+            self.pending_space_picker = true;
+        }
+    }
+
+    pub(crate) fn switch_space(&mut self, id: &str, window: &Window) {
+        if id != self.space_id {
+            self.pending_tab_id = None;
+        }
+        if self
+            .pending_space_navigation
+            .as_ref()
+            .is_some_and(|(space_id, _)| space_id != id)
+        {
+            self.pending_space_navigation = None;
+        }
+        if id == self.space_id {
+            return;
+        }
+        let Some(index) = self.inactive_spaces.iter().position(|space| space.id == id) else {
+            return;
+        };
+        let target_tab = self.inactive_spaces[index].active_tab;
+        let Some(tab_index) = self.inactive_spaces[index]
+            .tabs
+            .iter()
+            .position(|tab| tab.id == target_tab)
+        else {
+            return;
+        };
+        if self.inactive_spaces[index].tabs[tab_index]
+            .session
+            .is_none()
+        {
+            let Ok(handle) = HasWindowHandle::window_handle(window) else {
+                crate::diagnostics::event("space.switch.no_window_handle");
+                return;
+            };
+            let url = self.inactive_spaces[index].tabs[tab_index]
+                .restored_url
+                .clone()
+                .unwrap_or_else(|| {
+                    new_tab::url(
+                        &self.localization,
+                        self.inactive_spaces[index].appearance.theme,
+                    )
+                });
+            let Some(engine) = self.renderer.create_tab(
+                handle.as_raw(),
+                self.renderer_layout(window),
+                id,
+                target_tab,
+                &url,
+            ) else {
+                self.pending_space_id = Some(id.to_owned());
+                return;
+            };
+            self.inactive_spaces[index].tabs[tab_index].session = Some(BrowserCore::new(engine));
+        }
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == self.active_tab) {
+            tab.session = self.navigation_core.borrow_mut().take();
+        }
+        let target = self.inactive_spaces.remove(index);
+        self.inactive_spaces.insert(
+            index,
+            BrowserSpace {
+                id: std::mem::replace(&mut self.space_id, target.id),
+                name: std::mem::replace(&mut self.space_name, target.name),
+                appearance: std::mem::replace(&mut self.appearance, target.appearance),
+                active_tab: std::mem::replace(&mut self.active_tab, target.active_tab),
+                tabs: std::mem::replace(&mut self.tabs, target.tabs),
+                recently_closed: std::mem::replace(
+                    &mut self.recently_closed,
+                    target.recently_closed,
+                ),
+            },
+        );
+        *self.navigation_core.borrow_mut() = self.tabs[tab_index].session.take();
+        self.renderer.activate_tab(self.active_tab);
+        self.address_url = self.display_current_url();
+        self.set_renderer_current_address();
+        self.address_editing.set(false);
+        self.rendered_address_editing = false;
+        if let Some(index) = self.space_order.iter().position(|space_id| space_id == id) {
+            self.space_scroll.scroll_to_item(index);
+        }
+        // A new space may wait for CEF's asynchronous request context before
+        // its editor can be shown for the correct space.
+        self.space_picker_open =
+            self.pending_space_picker && self.pending_space_id.as_deref() == Some(id);
+        self.pending_space_id = None;
+        self.pending_space_focus = false;
+        self.pending_space_picker = false;
+        if let Some(closed_id) = self.pending_closed_space_id.take() {
+            self.remove_inactive_space(&closed_id);
+        }
+        if let Some((space_id, url)) = self.pending_space_navigation.take()
+            && space_id == self.space_id
+        {
+            self.navigate_from_address(&url, window);
+        }
+    }
+
+    /// A history window keeps the Space it was opened for even if the user switches Spaces.
+    pub(crate) fn navigate_history_visit(&mut self, space_id: &str, url: &str, window: &Window) {
+        if !self.space_order.iter().any(|id| id == space_id)
+            || !url::Url::parse(url).is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https"))
+        {
+            return;
+        }
+        if space_id == self.space_id {
+            self.navigate_from_address(url, window);
+        } else {
+            self.pending_space_navigation = Some((space_id.to_owned(), url.to_owned()));
+            self.switch_space(space_id, window);
+        }
+    }
+
+    pub(crate) fn retry_pending_renderer(&mut self, window: &Window) -> bool {
+        if self.navigation_core.borrow().is_none() {
+            self.initialize_renderer(window);
+        }
+        let Some(id) = self.pending_space_id.clone() else {
+            let Some(tab_id) = self.pending_tab_id else {
+                return false;
+            };
+            self.activate_tab(tab_id, window);
+            return self.pending_tab_id.is_none();
+        };
+        let focus_address = self.pending_space_focus;
+        self.switch_space(&id, window);
+        if self.space_id != id {
+            return false;
+        }
+        if focus_address {
+            self.focus_address();
+        }
+        true
+    }
+
+    pub(crate) fn switch_space_relative(&mut self, direction: isize, window: &Window) {
+        let Some(index) = self.space_order.iter().position(|id| id == &self.space_id) else {
+            return;
+        };
+        let count = self.space_order.len() as isize;
+        let next = (index as isize + direction).rem_euclid(count) as usize;
+        let id = self.space_order[next].clone();
+        self.switch_space(&id, window);
+    }
+
+    pub(crate) fn edit_space(&mut self, id: &str, window: &Window) {
+        self.switch_space(id, window);
+        if self.space_id == id {
+            self.space_picker_open = true;
+        } else if self.pending_space_id.as_deref() == Some(id) {
+            self.pending_space_picker = true;
+            self.space_picker_open = false;
+        }
+    }
+
+    pub(crate) fn close_space(&mut self, id: &str, window: &Window) {
+        if self.space_order.len() <= 1 {
+            return;
+        }
+        if id == self.space_id {
+            let Some(next) = self
+                .space_order
+                .iter()
+                .find(|candidate| *candidate != id)
+                .cloned()
+            else {
+                return;
+            };
+            self.switch_space(&next, window);
+            if id == self.space_id {
+                self.pending_closed_space_id = Some(id.to_owned());
+                return;
+            }
+        }
+        self.remove_inactive_space(id);
+    }
+
+    fn remove_inactive_space(&mut self, id: &str) {
+        let Some(index) = self.inactive_spaces.iter().position(|space| space.id == id) else {
+            return;
+        };
+        let space = self.inactive_spaces.remove(index);
+        for tab in space.tabs {
+            self.renderer.close_tab(tab.id);
+            self.favicons.borrow_mut().remove(&tab.id);
+        }
+        self.space_order.retain(|space_id| space_id != id);
+    }
+
+    pub(crate) fn activate_tab(&mut self, tab_id: u64, window: &Window) {
+        let retrying = self.pending_tab_id.take() == Some(tab_id);
         if tab_id == self.active_tab {
             return;
         }
         let Some(next_index) = self.tabs.iter().position(|tab| tab.id == tab_id) else {
             return;
         };
+        if self.tabs[next_index].session.is_none() {
+            if !retrying {
+                crate::diagnostics::event("tab.restore.begin");
+            }
+            let Ok(handle) = HasWindowHandle::window_handle(window) else {
+                crate::diagnostics::event("tab.restore.no_window_handle");
+                self.pending_tab_id = Some(tab_id);
+                return;
+            };
+            let initial_url = self.tabs[next_index]
+                .restored_url
+                .clone()
+                .unwrap_or_else(|| new_tab::url(&self.localization, self.appearance.theme));
+            let Some(engine) = self.renderer.create_tab(
+                handle.as_raw(),
+                self.renderer_layout(window),
+                &self.space_id,
+                tab_id,
+                &initial_url,
+            ) else {
+                if !retrying {
+                    crate::diagnostics::event("tab.restore.engine_pending");
+                }
+                self.pending_tab_id = Some(tab_id);
+                return;
+            };
+            self.tabs[next_index].session = Some(BrowserCore::new(engine));
+            crate::diagnostics::event("tab.restore.engine_ready");
+        }
         let Some(active) = self.tabs.iter_mut().find(|tab| tab.id == self.active_tab) else {
             return;
         };
@@ -215,12 +753,32 @@ impl BrowserShell {
         self.active_tab = tab_id;
         self.address_url = self.display_current_url();
         self.renderer.activate_tab(tab_id);
-        self.set_renderer_address(&self.address_url);
+        self.set_renderer_current_address();
         self.address_editing.set(false);
         self.rendered_address_editing = false;
+        crate::diagnostics::event("tab.activated");
+    }
+
+    pub(crate) fn switch_tab_relative(&mut self, direction: isize, window: &Window) {
+        let Some(index) = self.tabs.iter().position(|tab| tab.id == self.active_tab) else {
+            return;
+        };
+        let count = self.tabs.len() as isize;
+        let next = (index as isize + direction).rem_euclid(count) as usize;
+        self.activate_tab(self.tabs[next].id, window);
     }
 
     pub(crate) fn close_tab(&mut self, tab_id: u64, window: &Window) {
+        if self
+            .tabs
+            .iter()
+            .any(|tab| tab.id == tab_id && tab.pinned_url.is_some())
+        {
+            return;
+        }
+        if self.pending_tab_id == Some(tab_id) {
+            self.pending_tab_id = None;
+        }
         if self.tabs.len() == 1 {
             self.create_tab(window);
             if self.tabs.len() == 1 {
@@ -232,11 +790,31 @@ impl BrowserShell {
         };
         let was_active = tab_id == self.active_tab;
         if was_active {
+            self.pending_tab_id = None;
+        }
+        let closed = self
+            .tab_page_url(tab_id)
+            .filter(|url| {
+                url.len() <= 8192
+                    && url::Url::parse(url)
+                        .is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https"))
+            })
+            .map(|url| SavedClosedTab {
+                id: self.tabs[index].stable_id.clone(),
+                title: self.tabs[index].title.clone(),
+                url,
+            });
+        if was_active {
             self.navigation_core.borrow_mut().take();
         }
         self.tabs[index].session.take();
         self.renderer.close_tab(tab_id);
+        self.favicons.borrow_mut().remove(&tab_id);
         self.tabs.remove(index);
+        if let Some(closed) = closed {
+            self.recently_closed.insert(0, closed);
+            self.recently_closed.truncate(MAX_RECENTLY_CLOSED_TABS);
+        }
         if was_active {
             let next_index = index.min(self.tabs.len() - 1);
             let next = self.tabs[next_index].id;
@@ -245,20 +823,64 @@ impl BrowserShell {
             *self.navigation_core.borrow_mut() = tab.session.take();
             self.renderer.activate_tab(next);
             self.address_url = self.display_current_url();
-            self.set_renderer_address(&self.address_url);
+            self.set_renderer_current_address();
+            let needs_renderer = self.navigation_core.borrow().is_none();
+            if needs_renderer {
+                self.initialize_renderer(window);
+            }
         }
+    }
+
+    pub(crate) fn reopen_last_closed_tab(&mut self, window: &Window) {
+        let Some(closed) = self.recently_closed.first().cloned() else {
+            return;
+        };
+        let previous_count = self.tabs.len();
+        self.create_tab_at(window, Some(&closed.url));
+        if self.tabs.len() == previous_count {
+            return;
+        }
+        if let Some(tab) = self.tabs.last_mut() {
+            tab.stable_id = closed.id;
+            tab.title = bounded_title(&closed.title);
+        }
+        self.recently_closed.remove(0);
     }
 
     fn display_current_url(&self) -> String {
-        match self.current_page_url() {
-            Some(url) if url.starts_with("data:") => "New Tab".to_string(),
-            Some(url) => url,
-            None => "Search or enter address".to_string(),
+        match self.tab_page_url(self.active_tab) {
+            Some(url) => address_display::format(&url, &self.localization.text("new-tab")),
+            None => self.localization.text("address-placeholder"),
         }
     }
 
+    fn set_renderer_current_address(&mut self) {
+        let value = match self.tab_page_url(self.active_tab) {
+            Some(url) if url.starts_with("data:") || url == "about:blank" => {
+                self.localization.text("new-tab")
+            }
+            Some(url) => url,
+            None => self.localization.text("address-placeholder"),
+        };
+        self.set_renderer_address(&value);
+    }
+
     pub(crate) fn update_active_tab_title(&mut self, title: String) -> bool {
-        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == self.active_tab)
+        self.update_tab_title(self.active_tab, title)
+    }
+
+    pub(crate) fn update_tab_title(&mut self, tab_id: u64, title: String) -> bool {
+        let title = bounded_title(&title);
+        let tab = self
+            .tabs
+            .iter_mut()
+            .chain(
+                self.inactive_spaces
+                    .iter_mut()
+                    .flat_map(|space| space.tabs.iter_mut()),
+            )
+            .find(|tab| tab.id == tab_id);
+        if let Some(tab) = tab
             && !title.trim().is_empty()
             && tab.title != title
         {
@@ -266,6 +888,41 @@ impl BrowserShell {
             return true;
         }
         false
+    }
+
+    pub(crate) fn history_context(&self, tab_id: u64) -> Option<(&str, &str, &str)> {
+        if let Some(tab) = self.tabs.iter().find(|tab| tab.id == tab_id) {
+            return Some((&self.profile_id, &self.space_id, &tab.stable_id));
+        }
+        self.inactive_spaces.iter().find_map(|space| {
+            space.tabs.iter().find(|tab| tab.id == tab_id).map(|tab| {
+                (
+                    self.profile_id.as_str(),
+                    space.id.as_str(),
+                    tab.stable_id.as_str(),
+                )
+            })
+        })
+    }
+
+    pub(crate) fn tab_page_url(&self, tab_id: u64) -> Option<String> {
+        let tab = self.tabs.iter().find(|tab| tab.id == tab_id).or_else(|| {
+            self.inactive_spaces
+                .iter()
+                .flat_map(|space| &space.tabs)
+                .find(|tab| tab.id == tab_id)
+        })?;
+        let live = if tab_id == self.active_tab {
+            self.navigation_core
+                .borrow()
+                .as_ref()
+                .and_then(|core| core.snapshot().url)
+        } else {
+            tab.session
+                .as_ref()
+                .and_then(|session| session.snapshot().url)
+        };
+        live.or_else(|| tab.restored_url.clone())
     }
 
     fn run_navigation_command(
@@ -287,6 +944,75 @@ impl BrowserShell {
             .borrow()
             .as_ref()
             .and_then(|core| core.snapshot().url)
+    }
+
+    pub(crate) fn saved_session(&self) -> SavedSession {
+        let save_space = |id: &str,
+                          name: &str,
+                          appearance: SpaceAppearance,
+                          active_tab_id: u64,
+                          tabs: &[BrowserTab],
+                          recently_closed: &[SavedClosedTab]| SavedSpace {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            appearance,
+            active_tab_id,
+            tabs: tabs
+                .iter()
+                .map(|tab| SavedTab {
+                    id: tab.stable_id.clone(),
+                    runtime_id: tab.id,
+                    title: tab.title.clone(),
+                    url: self
+                        .tab_page_url(tab.id)
+                        .filter(|url| {
+                            url::Url::parse(url)
+                                .is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https"))
+                        })
+                        .or_else(|| tab.pinned_url.clone()),
+                    pinned_url: tab.pinned_url.clone(),
+                })
+                .collect(),
+            recently_closed: recently_closed.to_vec(),
+        };
+        let spaces = self
+            .space_order
+            .iter()
+            .filter_map(|id| {
+                if id == &self.space_id {
+                    Some(save_space(
+                        id,
+                        &self.space_name,
+                        self.appearance,
+                        self.active_tab,
+                        &self.tabs,
+                        &self.recently_closed,
+                    ))
+                } else {
+                    self.inactive_spaces
+                        .iter()
+                        .find(|space| &space.id == id)
+                        .map(|space| {
+                            save_space(
+                                &space.id,
+                                &space.name,
+                                space.appearance,
+                                space.active_tab,
+                                &space.tabs,
+                                &space.recently_closed,
+                            )
+                        })
+                }
+            })
+            .collect();
+        SavedSession {
+            version: 1,
+            profile_id: self.profile_id.clone(),
+            sidebar_open: self.sidebar_open,
+            active_space_id: self.space_id.clone(),
+            spaces,
+            next_tab_id: self.next_tab_id,
+        }
     }
 }
 
@@ -314,11 +1040,25 @@ impl Render for BrowserShell {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(0x202328))
+            .bg(rgb(self.appearance.theme.background()))
             // Use an explicit system-installed family while validating text rendering.
             .text_size(px(15.))
             .text_color(rgb(0xe6e7e9))
-            .child(toolbar::render(self, cx))
+            .child(toolbar::render(self, window, cx))
             .child(sidebar::render(self, window, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bounded_title;
+    use watra_engine_api::MAX_PAGE_TITLE_CHARS;
+
+    #[test]
+    fn page_title_limit_keeps_unicode_characters_intact() {
+        let title = "🔥".repeat(MAX_PAGE_TITLE_CHARS + 1);
+        let bounded = bounded_title(&title);
+        assert_eq!(bounded.chars().count(), MAX_PAGE_TITLE_CHARS);
+        assert_eq!(bounded, "🔥".repeat(MAX_PAGE_TITLE_CHARS));
     }
 }

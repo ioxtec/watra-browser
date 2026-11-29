@@ -1,0 +1,295 @@
+use super::BrowserShell;
+use crate::space_appearance::{SpaceIcon, SpaceTheme};
+use gpui::{prelude::*, *};
+
+struct SpaceNameTooltip(String);
+
+impl Render for SpaceNameTooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .bg(rgb(0x292d33))
+            .border_1()
+            .border_color(rgb(0x505762))
+            .text_sm()
+            .text_color(rgb(0xe6e7e9))
+            .child(self.0.clone())
+    }
+}
+
+/// Keep space navigation anchored below the tab list, as a compact icon dock.
+pub(super) fn dock(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl IntoElement {
+    let spaces = shell
+        .spaces()
+        .into_iter()
+        .map(|(id, name, appearance, active)| (id.to_owned(), name.to_owned(), appearance, active))
+        .collect::<Vec<_>>();
+    let can_add = spaces.len() < 20;
+    let icons_fit = spaces.len() <= ((shell.sidebar_width - 84.) / 36.).floor().max(1.) as usize;
+    let new_space_label = shell.localization.text("new-space");
+    div()
+        .id("space-dock")
+        .h(px(46.))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap_1()
+        .border_t_1()
+        .border_color(rgb(0x41464e))
+        // Balance the add button so the space icons stay centered in the sidebar.
+        .child(div().w(px(32.)).flex_shrink_0())
+        .child(
+            div()
+                .id("space-dock-icons")
+                .flex_1()
+                .min_w(px(0.))
+                .flex()
+                .when(icons_fit, |icons| icons.justify_center())
+                .gap_1()
+                .overflow_x_scroll()
+                .track_scroll(&shell.space_scroll)
+                .children(spaces.into_iter().map(|(id, name, appearance, active)| {
+                    let switch_id = id.clone();
+                    div()
+                        .id(ElementId::Name(format!("space-dock-{id}").into()))
+                        .size(px(32.))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .text_size(px(18.))
+                        .text_color(rgb(appearance.theme.accent()))
+                        .when(active, |button| button.bg(rgb(0x41464e)))
+                        .when(!active, |button| {
+                            button.hover(|style| style.bg(rgb(0x30363d)))
+                        })
+                        .tooltip(move |_, cx| cx.new(|_| SpaceNameTooltip(name.clone())).into())
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |shell, _, window, cx| {
+                                cx.stop_propagation();
+                                if !active {
+                                    shell.switch_space(&switch_id, window);
+                                    cx.notify();
+                                }
+                            }),
+                        )
+                        // A secondary click edits the selected space's appearance.
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |shell, _, window, cx| {
+                                cx.stop_propagation();
+                                shell.edit_space(&id, window);
+                                cx.notify();
+                            }),
+                        )
+                        .child(appearance.icon.glyph())
+                })),
+        )
+        .when(can_add, |dock| {
+            dock.child(
+                div()
+                    .id("add-space")
+                    .size(px(32.))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .text_size(px(21.))
+                    .text_color(rgb(0xb4bbc4))
+                    .hover(|style| style.bg(rgb(0x30363d)))
+                    .tooltip(move |_, cx| {
+                        cx.new(|_| SpaceNameTooltip(new_space_label.clone())).into()
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|shell, _, window, cx| {
+                            cx.stop_propagation();
+                            shell.create_space(window);
+                            cx.notify();
+                        }),
+                    )
+                    .child("+"),
+            )
+        })
+        .when(!can_add, |dock| {
+            dock.child(div().w(px(32.)).flex_shrink_0())
+        })
+}
+
+/// The picker stays inside the sidebar so the native CEF child cannot cover it.
+pub(super) fn picker(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl IntoElement {
+    let selected_icon = shell.appearance.icon;
+    let selected_theme = shell.appearance.theme;
+    let heading = shell.localization.text("space-appearance");
+    let icon_heading = shell.localization.text("space-icon");
+    let color_heading = shell.localization.text("space-color");
+    let close_label = shell.localization.text("close-space-confirm");
+    let close_button_label = close_label.clone();
+    let close_prompt = shell.localization.text("close-space-prompt");
+    let close_cancel = shell.localization.text("close-space-cancel");
+    let space_name = shell.space_name.clone();
+    let space_id = shell.space_id.clone();
+    let can_close = shell.space_order.len() > 1;
+
+    div()
+        .id("space-appearance-picker")
+        .absolute()
+        .bottom(px(54.))
+        .left(px(10.))
+        .right(px(10.))
+        .p_3()
+        .rounded(px(13.))
+        .border_1()
+        .border_color(rgb(0x505762))
+        .bg(rgb(0x292d33))
+        .shadow_lg()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(div().font_weight(FontWeight::MEDIUM).child(heading))
+                .child(
+                    div()
+                        .id("close-space-picker")
+                        .cursor_pointer()
+                        .text_color(rgb(0xaeb6c0))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|shell, _, _, cx| {
+                                cx.stop_propagation();
+                                shell.space_picker_open = false;
+                                cx.notify();
+                            }),
+                        )
+                        .child("×"),
+                ),
+        )
+        .child(
+            div()
+                .text_sm()
+                .text_color(rgb(0xaeb6c0))
+                .child(space_name.clone()),
+        )
+        .child(
+            div()
+                .text_sm()
+                .text_color(rgb(0xaeb6c0))
+                .child(icon_heading),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_1()
+                .children(SpaceIcon::ALL.into_iter().map(|icon| {
+                    div()
+                        .id(ElementId::Name(format!("space-icon-{icon:?}").into()))
+                        .size(px(36.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .text_size(px(19.))
+                        .when(icon == selected_icon, |button| button.bg(rgb(0x49515b)))
+                        .hover(|style| style.bg(rgb(0x3b434c)))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |shell, _, _, cx| {
+                                cx.stop_propagation();
+                                shell.set_space_icon(icon);
+                                cx.notify();
+                            }),
+                        )
+                        .child(icon.glyph())
+                })),
+        )
+        .child(
+            div()
+                .text_sm()
+                .text_color(rgb(0xaeb6c0))
+                .child(color_heading),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .children(SpaceTheme::ALL.into_iter().map(|theme| {
+                    div()
+                        .id(ElementId::Name(format!("space-color-{theme:?}").into()))
+                        .size(px(27.))
+                        .rounded_full()
+                        .bg(rgb(theme.accent()))
+                        .cursor_pointer()
+                        .when(theme == selected_theme, |button| {
+                            button.border_2().border_color(rgb(0xffffff))
+                        })
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |shell, _, _, cx| {
+                                cx.stop_propagation();
+                                shell.set_space_theme(theme);
+                                cx.notify();
+                            }),
+                        )
+                })),
+        )
+        .when(can_close, |picker| {
+            picker.child(
+                div()
+                    .id("close-current-space")
+                    .mt_1()
+                    .cursor_pointer()
+                    .text_sm()
+                    .text_color(rgb(0xf0a7a7))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |_, _, window, cx| {
+                            cx.stop_propagation();
+                            let answer = window.prompt(
+                                PromptLevel::Warning,
+                                &close_prompt,
+                                Some(&space_name),
+                                &[
+                                    PromptButton::ok(close_label.clone()),
+                                    PromptButton::cancel(close_cancel.clone()),
+                                ],
+                                cx,
+                            );
+                            let id = space_id.clone();
+                            window
+                                .spawn(cx, async move |cx| {
+                                    let response = answer.await.ok();
+                                    // Native NSAlert responses start at 1000; other GPUI
+                                    // platforms return the button's zero-based index.
+                                    if matches!(response, Some(0 | 1000)) {
+                                        let _ = cx.update_root(|view, window, app| {
+                                            if let Ok(shell) = view.downcast::<BrowserShell>() {
+                                                shell.update(app, |shell, cx| {
+                                                    shell.close_space(&id, window);
+                                                    shell.space_picker_open = false;
+                                                    cx.notify();
+                                                });
+                                            }
+                                        });
+                                    }
+                                })
+                                .detach();
+                        }),
+                    )
+                    .child(close_button_label),
+            )
+        })
+}

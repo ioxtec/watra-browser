@@ -1,8 +1,8 @@
 // Native window hit testing and cursor updates use AppKit FFI.
 #![allow(unsafe_code)]
 
-use super::{BrowserShell, maximum_sidebar_width};
-use crate::diagnostics;
+use super::{BrowserShell, address_display, effective_sidebar_width, maximum_sidebar_width};
+use crate::{address_layout, diagnostics};
 use cocoa::{
     appkit::{NSCursor, NSEvent, NSWindow},
     base::id,
@@ -26,25 +26,32 @@ pub(crate) fn spawn(
             }
             let focus_requested = Cell::new(false);
             let update_result = browser_window.update(cx, |shell, window, cx| {
-                let focus_address = shell.address_focus_pending;
-                shell.address_focus_pending = false;
-                focus_requested.set(focus_address);
+                shell.initialize_renderer(window);
+                // Preserve focus requests until the native editor exists.
+                let focus_address =
+                    shell.address_focus_pending && shell.navigation_core.borrow().is_some();
                 if focus_address {
+                    shell.address_focus_pending = false;
                     diagnostics::event("address.focus.deferred");
                 }
-                shell.initialize_renderer(window);
-                shell.sync_renderer_layout(window);
+                focus_requested.set(focus_address);
+                shell.flush_address_navigation(window);
+                let favicon_revision = shell.favicon_revision.get();
+                if shell.rendered_favicon_revision != favicon_revision {
+                    shell.rendered_favicon_revision = favicon_revision;
+                    cx.notify();
+                }
                 if shell.rendered_address_editing != shell.address_editing.get() {
                     shell.rendered_address_editing = shell.address_editing.get();
                     shell.initialize_renderer(window);
-                    shell.sync_renderer_layout(window);
                     cx.notify();
                 }
                 if let Some(raw_url) = shell.current_page_url() {
                     let is_new_tab = raw_url.starts_with("data:") || raw_url == "about:blank";
-                    let display_url = if is_new_tab { "New Tab" } else { &raw_url };
+                    let new_tab_label = shell.localization.text("new-tab");
+                    let display_url = address_display::format(&raw_url, &new_tab_label);
                     let title = if is_new_tab {
-                        "New Tab".to_string()
+                        new_tab_label.clone()
                     } else {
                         raw_url
                             .split_once("://")
@@ -52,13 +59,16 @@ pub(crate) fn spawn(
                             .unwrap_or(&raw_url)
                             .to_string()
                     };
-                    let title_changed = shell.update_active_tab_title(title);
                     if shell.address_url != display_url {
-                        shell.address_url = display_url.to_string();
-                        shell.set_renderer_address(display_url);
+                        shell.update_active_tab_title(title);
+                        shell.address_url = display_url;
                         cx.notify();
-                    } else if title_changed {
-                        cx.notify();
+                    }
+                    let editor_url = if is_new_tab { &new_tab_label } else { &raw_url };
+                    if !shell.address_editing.get()
+                        && shell.address_editor_url.as_str() != editor_url.as_str()
+                    {
+                        shell.set_renderer_address(editor_url);
                     }
                 }
                 let Ok(handle) = HasWindowHandle::window_handle(window) else {
@@ -101,15 +111,27 @@ pub(crate) fn spawn(
                     let window_size = window.viewport_size();
                     let viewport_width = f32::from(window_size.width) as f64;
                     let viewport_height = f32::from(window_size.height) as f64;
-                    let in_address_bar = mouse.x >= 249.
-                        && mouse.x <= viewport_width - 52.
-                        && mouse.y >= viewport_height - 43.
-                        && mouse.y <= viewport_height - 13.;
+                    let sidebar_width = effective_sidebar_width(
+                        shell.sidebar_open,
+                        shell.sidebar_width,
+                        viewport_width as f32,
+                    );
+                    let address_geometry =
+                        address_layout::address_bar(viewport_width as f32, sidebar_width);
+                    let editor_geometry = address_layout::address_editor(address_geometry);
+                    let in_address_bar = mouse.x >= address_geometry.left as f64
+                        && mouse.x <= address_geometry.right() as f64
+                        && mouse.y
+                            >= viewport_height
+                                - (address_layout::BAR_TOP + address_layout::BAR_HEIGHT) as f64
+                        && mouse.y <= viewport_height - address_layout::BAR_TOP as f64;
                     let in_address_editor = in_address_bar
-                        || (mouse.x >= 242.
-                            && mouse.x <= viewport_width - 56.
-                            && mouse.y >= viewport_height - 203.
-                            && mouse.y <= viewport_height - 13.);
+                        || (mouse.x >= editor_geometry.left as f64
+                            && mouse.x <= editor_geometry.right() as f64
+                            && mouse.y
+                                >= viewport_height
+                                    - (editor_geometry.top + editor_geometry.height) as f64
+                            && mouse.y <= viewport_height - editor_geometry.top as f64);
                     let left_pressed = NSEvent::pressedMouseButtons(cocoa::base::nil) & 1 != 0;
                     if shell.address_editing.get() && left_pressed && !in_address_editor {
                         diagnostics::event("address.editor.closed.outside_click");
