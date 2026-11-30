@@ -20,14 +20,18 @@ impl Render for SpaceNameTooltip {
 }
 
 /// Keep space navigation anchored below the tab list, as a compact icon dock.
-pub(super) fn dock(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl IntoElement {
+pub(super) fn dock(
+    shell: &BrowserShell,
+    sidebar_width: f32,
+    cx: &mut Context<BrowserShell>,
+) -> impl IntoElement {
     let spaces = shell
         .spaces()
         .into_iter()
         .map(|(id, name, appearance, active)| (id.to_owned(), name.to_owned(), appearance, active))
         .collect::<Vec<_>>();
     let can_add = spaces.len() < 20;
-    let icons_fit = spaces.len() <= ((shell.sidebar_width - 84.) / 36.).floor().max(1.) as usize;
+    let icons_fit = spaces.len() <= ((sidebar_width - 84.) / 36.).floor().max(1.) as usize;
     let new_space_label = shell.localization.text("new-space");
     div()
         .id("space-dock")

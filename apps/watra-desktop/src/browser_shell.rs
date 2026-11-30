@@ -17,8 +17,8 @@ use crate::{
     localization::Localization,
     renderer_host::{RendererHost, RendererLayout},
     session_store::{
-        MAX_RECENTLY_CLOSED_TABS, MAX_TABS_PER_SPACE, SavedClosedTab, SavedSession, SavedSpace,
-        SavedTab,
+        MAX_RECENTLY_CLOSED_TABS, MAX_SIDEBAR_WIDTH, MAX_TABS_PER_SPACE, MIN_SIDEBAR_WIDTH,
+        SavedClosedTab, SavedSession, SavedSpace, SavedTab,
     },
     space_appearance::{SpaceAppearance, SpaceIcon, SpaceTheme},
 };
@@ -174,7 +174,11 @@ impl BrowserShell {
         Self {
             renderer,
             sidebar_open: saved.sidebar_open,
-            sidebar_width: 240.,
+            sidebar_width: f32::from(
+                saved
+                    .sidebar_width
+                    .clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH),
+            ),
             resizing_sidebar: false,
             resize_offset: 0.,
             divider_hovered: false,
@@ -1027,6 +1031,7 @@ impl BrowserShell {
             version: 1,
             profile_id: self.profile_id.clone(),
             sidebar_open: self.sidebar_open,
+            sidebar_width: self.sidebar_width.round() as u16,
             active_space_id: self.space_id.clone(),
             spaces,
             next_tab_id: self.next_tab_id,
@@ -1035,7 +1040,7 @@ impl BrowserShell {
 }
 
 pub(super) fn maximum_sidebar_width(available_width: f32) -> f32 {
-    (available_width - 320.).clamp(180., 360.)
+    (available_width - 320.).clamp(f32::from(MIN_SIDEBAR_WIDTH), f32::from(MAX_SIDEBAR_WIDTH))
 }
 
 pub(super) fn effective_sidebar_width(
@@ -1044,7 +1049,10 @@ pub(super) fn effective_sidebar_width(
     available_width: f32,
 ) -> f32 {
     if open {
-        requested_width.clamp(180., maximum_sidebar_width(available_width))
+        requested_width.clamp(
+            f32::from(MIN_SIDEBAR_WIDTH),
+            maximum_sidebar_width(available_width),
+        )
     } else {
         0.
     }

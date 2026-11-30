@@ -1,5 +1,5 @@
 use super::{BrowserShell, address_bar};
-use crate::settings::SettingsView;
+use crate::settings;
 use gpui::{prelude::*, *};
 
 #[derive(Clone, Copy)]
@@ -65,7 +65,6 @@ pub(super) fn render(
     window: &Window,
     cx: &mut Context<BrowserShell>,
 ) -> impl IntoElement {
-    let settings_title = shell.localization.text("settings-title");
     div()
         // Native buttons and toolbar share a center at 27 points.
         .h(px(54.))
@@ -202,42 +201,13 @@ pub(super) fn render(
                 .hover(|style| style.bg(rgb(0x363b42)))
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |shell, _, window, cx| {
+                    cx.listener(|_, _, window, cx| {
                         cx.stop_propagation();
-                        if let Some(existing) = shell.settings_window
-                            && existing
-                                .update(cx, |_, window, _| window.activate_window())
-                                .is_ok()
-                        {
-                            return;
-                        }
-                        let Some(browser_window) =
+                        if let Some(browser_window) =
                             window.window_handle().downcast::<BrowserShell>()
-                        else {
-                            return;
-                        };
-                        let window_title = settings_title.clone();
-                        // Wait until the toolbar releases its borrow of the browser shell.
-                        cx.defer(move |cx| {
-                            let bounds = Bounds::centered(None, size(px(820.), px(620.)), cx);
-                            let opened = cx.open_window(
-                                WindowOptions {
-                                    titlebar: Some(TitlebarOptions {
-                                        title: Some(window_title.into()),
-                                        ..Default::default()
-                                    }),
-                                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                                    window_min_size: Some(size(px(680.), px(480.))),
-                                    ..Default::default()
-                                },
-                                move |_, cx| cx.new(|cx| SettingsView::new(browser_window, cx)),
-                            );
-                            if let Ok(handle) = opened {
-                                let _ = browser_window.update(cx, |shell, _, _| {
-                                    shell.settings_window = Some(handle);
-                                });
-                            }
-                        });
+                        {
+                            cx.defer(move |cx| settings::open(browser_window, cx));
+                        }
                     }),
                 )
                 .child(toolbar_icon(ToolbarIcon::Menu)),

@@ -11,9 +11,15 @@ use uuid::Uuid;
 const FORMAT_VERSION: u32 = 1;
 pub(crate) const MAX_TABS_PER_SPACE: usize = 100;
 pub(crate) const MAX_RECENTLY_CLOSED_TABS: usize = 20;
+pub(crate) const MIN_SIDEBAR_WIDTH: u16 = 180;
+pub(crate) const MAX_SIDEBAR_WIDTH: u16 = 360;
 
 fn default_sidebar_open() -> bool {
     true
+}
+
+fn default_sidebar_width() -> u16 {
+    240
 }
 
 /// Durable browser metadata. Live engine sessions never enter this file.
@@ -23,6 +29,8 @@ pub(crate) struct SavedSession {
     pub(crate) profile_id: String,
     #[serde(default = "default_sidebar_open")]
     pub(crate) sidebar_open: bool,
+    #[serde(default = "default_sidebar_width")]
+    pub(crate) sidebar_width: u16,
     pub(crate) active_space_id: String,
     pub(crate) spaces: Vec<SavedSpace>,
     pub(crate) next_tab_id: u64,
@@ -64,6 +72,7 @@ impl SavedSession {
             version: FORMAT_VERSION,
             profile_id: Uuid::new_v4().to_string(),
             sidebar_open: true,
+            sidebar_width: default_sidebar_width(),
             active_space_id: space_id.clone(),
             spaces: vec![SavedSpace {
                 id: space_id,
@@ -393,17 +402,21 @@ mod tests {
     }
 
     #[test]
-    fn old_sessions_keep_the_sidebar_visible_and_new_choice_round_trips() {
+    fn old_sessions_default_sidebar_layout_and_new_layout_round_trips() {
         let mut session = SavedSession::fresh();
         let mut legacy = serde_json::to_value(&session).unwrap();
         legacy.as_object_mut().unwrap().remove("sidebar_open");
+        legacy.as_object_mut().unwrap().remove("sidebar_width");
         let restored: SavedSession = serde_json::from_value(legacy).unwrap();
         assert!(restored.sidebar_open);
+        assert_eq!(restored.sidebar_width, 240);
 
         session.sidebar_open = false;
+        session.sidebar_width = 325;
         let restored: SavedSession =
             serde_json::from_str(&serde_json::to_string(&session).unwrap()).unwrap();
         assert!(!restored.sidebar_open);
+        assert_eq!(restored.sidebar_width, 325);
     }
 
     #[test]

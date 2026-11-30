@@ -39,6 +39,7 @@ settings-history-detail = Odwiedzone strony są zapisywane lokalnie w profilu. O
 settings-profile = Dane witryn
 settings-profile-detail = Przestrzenie współdzielą obecnie jeden profil CEF, w tym cookies i pamięć podręczną. Organizują karty, ale nie izolują danych witryn.
 settings-shortcut-address = Otwórz edytor adresu
+settings-shortcut-settings = Otwórz ustawienia
 settings-shortcut-new-tab = Nowa karta
 settings-shortcut-close-tab = Zamknij kartę
 settings-shortcut-reopen-tab = Przywróć zamkniętą kartę

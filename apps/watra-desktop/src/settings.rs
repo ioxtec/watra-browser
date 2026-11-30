@@ -5,6 +5,41 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 
+pub(crate) fn open(browser_window: WindowHandle<BrowserShell>, cx: &mut App) {
+    let Ok((existing, title)) = browser_window.read_with(cx, |shell, _| {
+        (
+            shell.settings_window,
+            shell.localization.text("settings-title"),
+        )
+    }) else {
+        return;
+    };
+    if let Some(existing) = existing
+        && existing
+            .update(cx, |_, window, _| window.activate_window())
+            .is_ok()
+    {
+        return;
+    }
+    let bounds = Bounds::centered(None, size(px(820.), px(620.)), cx);
+    if let Ok(handle) = cx.open_window(
+        WindowOptions {
+            titlebar: Some(TitlebarOptions {
+                title: Some(title.into()),
+                ..Default::default()
+            }),
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(680.), px(480.))),
+            ..Default::default()
+        },
+        move |_, cx| cx.new(|cx| SettingsView::new(browser_window, cx)),
+    ) {
+        let _ = browser_window.update(cx, |shell, _, _| {
+            shell.settings_window = Some(handle);
+        });
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
     General,
@@ -263,6 +298,7 @@ impl SettingsView {
                 .flex()
                 .flex_col()
                 .gap_1()
+                .child(self.value_row("settings-shortcut-settings", "⌘ ,".into()))
                 .child(self.value_row("settings-shortcut-address", "⌘ L".into()))
                 .child(self.value_row("settings-shortcut-new-tab", "⌘ T".into()))
                 .child(self.value_row("settings-shortcut-close-tab", "⌘ W".into()))

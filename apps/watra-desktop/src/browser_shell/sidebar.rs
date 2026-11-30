@@ -230,7 +230,7 @@ pub(super) fn render(
                                 ),
                         )
                         // Space switching remains visible while the tab list scrolls.
-                        .child(spaces::dock(shell, cx))
+                        .child(spaces::dock(shell, sidebar_width, cx))
                         .when(shell.space_picker_open, |sidebar| {
                             sidebar.child(spaces::picker(shell, cx))
                         })
@@ -262,8 +262,8 @@ pub(super) fn render(
                     .cursor(CursorStyle::ResizeLeftRight)
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                            this.resize_offset = f32::from(event.position.x) - this.sidebar_width;
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            this.resize_offset = f32::from(event.position.x) - sidebar_width;
                             this.resizing_sidebar = true;
                             cx.notify();
                         }),

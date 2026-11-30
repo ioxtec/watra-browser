@@ -2,7 +2,7 @@
 #![allow(unsafe_code)]
 
 use super::{BrowserShell, address_display, effective_sidebar_width, maximum_sidebar_width};
-use crate::{address_layout, diagnostics};
+use crate::{address_layout, diagnostics, session_store::MIN_SIDEBAR_WIDTH};
 use cocoa::{
     appkit::{NSCursor, NSEvent, NSWindow},
     base::id,
@@ -157,7 +157,7 @@ pub(crate) fn spawn(
                     let was_resize_cursor = shell.divider_hovered || shell.resizing_sidebar;
                     let hovered = shell.sidebar_open
                         && inside_height
-                        && (mouse.x - shell.sidebar_width as f64).abs() <= 6.;
+                        && (mouse.x - f64::from(sidebar_width)).abs() <= 6.;
                     if shell.divider_hovered != hovered {
                         shell.divider_hovered = hovered;
                         cx.notify();
@@ -172,21 +172,16 @@ pub(crate) fn spawn(
                             objc2::msg_send![cursor.cast::<objc2::runtime::AnyObject>(), set];
                     }
                     // A twelve-point hit area surrounds the one-point separator.
-                    if !shell.resizing_sidebar
-                        && shell.sidebar_open
-                        && left_pressed
-                        && inside_height
-                        && (mouse.x - shell.sidebar_width as f64).abs() <= 6.
-                    {
+                    if !shell.resizing_sidebar && left_pressed && hovered {
                         shell.resizing_sidebar = true;
-                        shell.resize_offset = mouse.x as f32 - shell.sidebar_width;
+                        shell.resize_offset = mouse.x as f32 - sidebar_width;
                     }
                     if shell.resizing_sidebar {
                         if left_pressed {
                             let maximum =
                                 maximum_sidebar_width(f32::from(window.viewport_size().width));
-                            shell.sidebar_width =
-                                (mouse.x as f32 - shell.resize_offset).clamp(180., maximum);
+                            shell.sidebar_width = (mouse.x as f32 - shell.resize_offset)
+                                .clamp(f32::from(MIN_SIDEBAR_WIDTH), maximum);
                         } else {
                             shell.resizing_sidebar = false;
                         }

@@ -12,6 +12,7 @@ use crate::{
         renderer_host::{CefRendererDependencies, CefRendererHost},
     },
     session_store::{SavedSession, SessionStore},
+    settings,
 };
 use cef::{ImplBrowser, ImplBrowserHost};
 use gpui::{prelude::*, *};
@@ -35,6 +36,7 @@ actions!(
         NextTab,
         PreviousTab,
         OpenHistory,
+        OpenSettings,
         NewSpace,
         NextSpace,
         PreviousSpace
@@ -63,10 +65,17 @@ pub(crate) fn run() {
     cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
     cef_application::install();
     Application::new().run(|cx: &mut App| {
-        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+        cx.bind_keys([
+            KeyBinding::new("cmd-q", Quit, None),
+            KeyBinding::new("cmd-,", OpenSettings, None),
+        ]);
         cx.set_menus(vec![Menu {
             name: "Watra".into(),
             items: vec![
+                MenuItem::action(
+                    localization.text("settings-shortcut-settings"),
+                    OpenSettings,
+                ),
                 MenuItem::action(localization.text("address-menu-open"), FocusAddress),
                 MenuItem::action(localization.text("history-menu-open"), OpenHistory),
                 MenuItem::action(localization.text("menu-reopen-tab"), ReopenTab),
@@ -264,6 +273,9 @@ pub(crate) fn run() {
             KeyBinding::new("cmd-alt-Right", NextSpace, None),
             KeyBinding::new("cmd-alt-Left", PreviousSpace, None),
         ]);
+        cx.on_action(move |_: &OpenSettings, cx| {
+            cx.defer(move |cx| settings::open(browser_window, cx));
+        });
         let history_for_action = history_store.clone();
         let profile_for_history = saved_session.profile_id.clone();
         cx.on_action(move |_: &OpenHistory, cx| {

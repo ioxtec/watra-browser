@@ -39,6 +39,7 @@ settings-history-detail = Completed page visits are stored locally in your profi
 settings-profile = Site data
 settings-profile-detail = Spaces currently share one CEF profile, including cookies and cache. They organize tabs but do not isolate site data.
 settings-shortcut-address = Open address editor
+settings-shortcut-settings = Open settings
 settings-shortcut-new-tab = New tab
 settings-shortcut-close-tab = Close tab
 settings-shortcut-reopen-tab = Reopen closed tab
