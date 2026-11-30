@@ -10,7 +10,7 @@ const HTML: &str = r##"<!doctype html>
 * { box-sizing: border-box }
 body {
   margin: 0; min-height: 100vh; display: grid; place-items: center;
-  background: {{theme-background}}; color: #e6e7e9;
+  background: {{theme-background}}; color: #f1eded;
   font: 15px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 .home { margin-top: -8vh; text-align: center }
@@ -21,14 +21,15 @@ body {
 }
 .fire svg { position: absolute; inset: 7px; width: 86px; height: 86px; overflow: visible }
 h1 { margin: 0 0 8px; font-size: 23px; font-weight: 500 }
-p { margin: 0 0 28px; color: #9da5b0 }
-.links { display: flex; justify-content: center; gap: 12px }
+p { margin: 0 0 28px; color: #bdb7bc }
+.links { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; padding: 0 16px }
 .links a {
-  min-width: 112px; padding: 14px 20px; border: 1px solid #383d45;
-  border-radius: 14px; background: #292d33; color: #d8dce2;
-  text-decoration: none; transition: background .15s;
+  min-width: 96px; padding: 12px 14px; border: 1px solid #ffffff15;
+  border-radius: 11px; background: #ffffff08; color: #f1eded;
+  text-decoration: none; transition: background .15s, border-color .15s;
 }
-.links a:hover { background: #343a43 }
+.links a:hover { background: #ffffff14; border-color: #ffffff28 }
+@media (prefers-reduced-motion: reduce) { .links a { transition: none } }
 .symbol { display: block; margin-bottom: 7px; font-size: 19px }
 </style>
 <body>
@@ -116,6 +117,6 @@ mod tests {
         assert!(page_url.contains("https%3A%2F%2Fwww.google.com"));
         assert!(page_url.contains("https%3A%2F%2Fwww.youtube.com"));
         assert!(page_url.contains("https%3A%2F%2Fwww.wikipedia.org"));
-        assert!(page_url.contains("%23202328"));
+        assert!(page_url.contains(&format!("%23{:06x}", SpaceTheme::Slate.background())));
     }
 }

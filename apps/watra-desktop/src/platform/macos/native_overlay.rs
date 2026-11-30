@@ -42,3 +42,11 @@ impl NativeOverlayHost {
         }
     }
 }
+
+impl Drop for NativeOverlayHost {
+    fn drop(&mut self) {
+        for layer in &self.layers {
+            layer.removeFromSuperview();
+        }
+    }
+}

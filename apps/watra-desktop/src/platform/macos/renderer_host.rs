@@ -2,8 +2,9 @@
 #![allow(unsafe_code)]
 
 use crate::{
+    address_layout::{ChromeLayout, PAGE_INSET, PAGE_RADIUS, TOOLBAR_HEIGHT},
     browser_session::PageEventQueue,
-    browser_shell::{FaviconStore, effective_sidebar_width},
+    browser_shell::FaviconStore,
     diagnostics,
     platform::macos::address_editor::{AddressEditor, AddressLabels},
     renderer_host::{RendererHost, RendererLayout},
@@ -15,11 +16,11 @@ use ::cef::{
 };
 use cef::rc::Rc as _;
 use cocoa::{
-    appkit::{NSColor, NSEvent, NSView, NSViewHeightSizable, NSViewWidthSizable, NSWindow},
+    appkit::{NSView, NSViewHeightSizable, NSViewWidthSizable},
     base::id,
-    foundation::{NSPoint, NSSize},
 };
 use gpui::{App, Window};
+use objc2_foundation::{NSPoint, NSSize};
 use raw_window_handle::{AppKitWindowHandle, RawWindowHandle};
 use std::{
     cell::{Cell, RefCell},
@@ -33,7 +34,7 @@ use watra_engine_cef::{CefEngine, LiveCefBrowser, create_client};
 struct BrowserTab {
     id: u64,
     browser: Browser,
-    frame: Option<(f64, f64, f64)>,
+    frame: Option<objc2_foundation::NSRect>,
     is_open: Rc<Cell<bool>>,
 }
 
@@ -199,26 +200,7 @@ impl CefRendererHost {
         tab_id: u64,
         initial_url: &str,
     ) -> Option<Box<dyn BrowserEngine>> {
-        let native_window = unsafe { (parent.ns_view.as_ptr() as id).window() };
-        if !native_window.is_null() {
-            unsafe {
-                let background = NSColor::colorWithSRGBRed_green_blue_alpha_(
-                    cocoa::base::nil,
-                    32. / 255.,
-                    35. / 255.,
-                    40. / 255.,
-                    1.,
-                );
-                native_window.setBackgroundColor_(background);
-            }
-        }
-
-        let content_left = if layout.sidebar_open {
-            layout.sidebar_width + 1.
-        } else {
-            0.
-        };
-        let content_top = 70.;
+        let page = ChromeLayout::new(layout.viewport_width, layout.sidebar_width).page;
         let info = cef::WindowInfo {
             runtime_style: cef::RuntimeStyle::ALLOY,
             ..Default::default()
@@ -226,10 +208,10 @@ impl CefRendererHost {
         .set_as_child(
             parent.ns_view.as_ptr().cast(),
             &cef::Rect {
-                x: content_left as i32 + 8,
-                y: 8,
-                width: (layout.viewport_width - content_left - 16.).max(1.) as i32,
-                height: (layout.viewport_height - content_top).max(1.) as i32,
+                x: page.left as i32,
+                y: PAGE_INSET as i32,
+                width: page.width as i32,
+                height: (layout.viewport_height - TOOLBAR_HEIGHT - PAGE_INSET).max(1.) as i32,
             },
         );
         let is_open = Rc::new(Cell::new(true));
@@ -353,6 +335,11 @@ impl RendererHost for CefRendererHost {
             Self::set_tab_visible(tab, tab.id == tab_id);
         }
         self.active_tab = Some(tab_id);
+        if self.address_editing.get()
+            && let Some(address) = &self.address_editor
+        {
+            address.raise();
+        }
     }
 
     fn close_tab(&mut self, tab_id: u64) {
@@ -379,9 +366,10 @@ impl RendererHost for CefRendererHost {
     }
 
     fn sync_layout(&mut self, _: RawWindowHandle, layout: RendererLayout) {
-        if let Some(address) = &self.address_editor {
-            address.update_layout(layout);
-        }
+        let restore_page_focus = self
+            .address_editor
+            .as_ref()
+            .is_some_and(|address| address.update_layout(layout));
         let Some(tab) = self
             .tabs
             .iter_mut()
@@ -392,6 +380,9 @@ impl RendererHost for CefRendererHost {
         let Some(host) = tab.browser.host() else {
             return;
         };
+        if restore_page_focus {
+            host.set_focus(1);
+        }
         let view = host.window_handle() as id;
         if view.is_null() {
             return;
@@ -401,41 +392,41 @@ impl RendererHost for CefRendererHost {
             return;
         };
         let bounds = parent.bounds();
-        let sidebar_width = effective_sidebar_width(
-            layout.sidebar_open,
-            layout.sidebar_width,
-            bounds.size.width as f32,
-        );
-        let content_left = if layout.sidebar_open {
-            sidebar_width + 1.
+        let page = ChromeLayout::new(bounds.size.width as f32, layout.sidebar_width).page;
+        let y = if parent.isFlipped() {
+            TOOLBAR_HEIGHT
         } else {
-            0.
+            PAGE_INSET
         };
-        let content_top = 70.;
-        let frame = (
-            (content_left + 8.) as f64,
-            (bounds.size.width - content_left as f64 - 16.).max(1.),
-            (bounds.size.height - content_top).max(1.),
+        let frame = objc2_foundation::NSRect::new(
+            NSPoint::new(
+                bounds.origin.x + f64::from(page.left),
+                bounds.origin.y + f64::from(y),
+            ),
+            NSSize::new(
+                f64::from(page.width),
+                (bounds.size.height - f64::from(TOOLBAR_HEIGHT + PAGE_INSET)).max(1.),
+            ),
         );
         if tab.frame == Some(frame) {
             return;
         }
-        unsafe {
-            view.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable);
-            view.setFrameOrigin(NSPoint::new(frame.0, 8.));
-            view.setFrameSize(NSSize::new(frame.1, frame.2));
+        if tab.frame.is_none() {
+            unsafe { view.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable) };
             native_view.setWantsLayer(true);
             if let Some(layer) = native_view.layer() {
-                let _: () = objc2::msg_send![&*layer, setCornerRadius: 8.0_f64];
+                unsafe {
+                    let _: () = objc2::msg_send![&*layer, setCornerRadius: f64::from(PAGE_RADIUS)];
+                }
                 layer.setMasksToBounds(true);
             }
         }
+        native_view.setFrame(frame);
         tab.frame = Some(frame);
     }
 
     fn focus_address(&self) {
         if let Some(address) = &self.address_editor {
-            address.update_frame();
             address.focus();
         } else {
             diagnostics::event("address.focus.renderer_unavailable");
@@ -446,14 +437,6 @@ impl RendererHost for CefRendererHost {
         if let Some(address) = &self.address_editor {
             address.set_url(url);
         }
-    }
-
-    fn can_start_window_drag(&self, x: f32, y: f32, viewport_width: f32) -> bool {
-        let address_right = viewport_width - 52.;
-        x >= 100.
-            && y >= 8.
-            && x <= viewport_width - 8.
-            && !((249. ..=address_right).contains(&x) && (13. ..=43.).contains(&y))
     }
 
     fn begin_window_drag(&self, window: &Window, cx: &mut App) {

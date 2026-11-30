@@ -39,7 +39,8 @@ actions!(
         OpenSettings,
         NewSpace,
         NextSpace,
-        PreviousSpace
+        PreviousSpace,
+        ToggleSidebar
     ]
 );
 
@@ -77,6 +78,7 @@ pub(crate) fn run() {
                     OpenSettings,
                 ),
                 MenuItem::action(localization.text("address-menu-open"), FocusAddress),
+                MenuItem::action(localization.text("sidebar-toggle"), ToggleSidebar),
                 MenuItem::action(localization.text("history-menu-open"), OpenHistory),
                 MenuItem::action(localization.text("menu-reopen-tab"), ReopenTab),
                 MenuItem::action(localization.text("menu-quit"), Quit),
@@ -158,8 +160,9 @@ pub(crate) fn run() {
         let page_events: PageEventQueue = Rc::new(RefCell::new(Vec::new()));
         let address_labels = AddressLabels {
             placeholder: localization.text("address-placeholder"),
-            submit_hint: localization.text("address-submit-hint"),
-            go: localization.text("address-go"),
+            search: localization.text("address-search"),
+            open: localization.text("address-open"),
+            dismiss: localization.text("address-dismiss"),
         };
         let renderer = Box::new(CefRendererHost::new(CefRendererDependencies {
             runtime_browsers: runtime_browsers.clone(),
@@ -188,7 +191,7 @@ pub(crate) fn run() {
                     }),
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     // Keep the address field and browser viewport usable at the smallest size.
-                    window_min_size: Some(size(px(1000.), px(520.))),
+                    window_min_size: Some(size(px(760.), px(460.))),
                     ..Default::default()
                 },
                 |_, cx| {
@@ -263,6 +266,7 @@ pub(crate) fn run() {
         }
         cx.bind_keys([
             KeyBinding::new("cmd-l", FocusAddress, None),
+            KeyBinding::new("cmd-s", ToggleSidebar, None),
             KeyBinding::new("cmd-t", NewTab, None),
             KeyBinding::new("cmd-w", CloseTab, None),
             KeyBinding::new("cmd-shift-t", ReopenTab, None),
@@ -338,6 +342,14 @@ pub(crate) fn run() {
             cx.defer(move |cx| {
                 let _ = browser_window.update(cx, |shell, _, cx| {
                     shell.focus_address();
+                    cx.notify();
+                });
+            });
+        });
+        cx.on_action(move |_: &ToggleSidebar, cx| {
+            cx.defer(move |cx| {
+                let _ = browser_window.update(cx, |shell, _, cx| {
+                    shell.set_sidebar_open(!shell.sidebar_open());
                     cx.notify();
                 });
             });

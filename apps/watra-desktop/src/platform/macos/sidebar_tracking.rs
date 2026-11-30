@@ -1,13 +1,15 @@
-// Native window hit testing and cursor updates use AppKit FFI.
+// AppKit pointer tracking continues over the native CEF child view.
 #![allow(unsafe_code)]
 
-use super::{BrowserShell, address_display, effective_sidebar_width, maximum_sidebar_width};
-use crate::{address_layout, diagnostics, session_store::MIN_SIDEBAR_WIDTH};
-use cocoa::{
-    appkit::{NSCursor, NSEvent, NSWindow},
-    base::id,
+use super::{BrowserShell, address_display, maximum_sidebar_width};
+use crate::{
+    address_layout::{BAR_HEIGHT, BAR_TOP, ChromeLayout, TOOLBAR_HEIGHT},
+    diagnostics,
+    platform::macos::address_editor::reduce_motion,
+    session_store::MIN_SIDEBAR_WIDTH,
 };
 use gpui::{App, Timer, WindowHandle};
+use objc2_app_kit::{NSCursor, NSEvent, NSView};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{cell::Cell, rc::Rc, time::Duration};
 
@@ -16,194 +18,214 @@ pub(crate) fn spawn(
     browser_window: WindowHandle<BrowserShell>,
     quitting: Rc<Cell<bool>>,
 ) {
-    // Track the native mouse while dragging across the CEF child view.
-    // GPUI alone cannot receive every movement once the pointer enters CEF.
     cx.spawn(async move |cx| {
+        let mut was_pressed = false;
+        let mut next_motion_check = std::time::Instant::now();
         loop {
             Timer::after(Duration::from_millis(16)).await;
             if quitting.get() {
                 break;
             }
-            let focus_requested = Cell::new(false);
-            let update_result = browser_window.update(cx, |shell, window, cx| {
-                shell.initialize_renderer(window);
-                // Preserve focus requests until the native editor exists.
-                let focus_address =
-                    shell.address_focus_pending && shell.navigation_core.borrow().is_some();
-                if focus_address {
-                    shell.address_focus_pending = false;
-                    diagnostics::event("address.focus.deferred");
+            let focus_requested = browser_window.update(cx, |shell, window, cx| {
+                if std::time::Instant::now() >= next_motion_check {
+                    shell.reduce_motion = reduce_motion();
+                    next_motion_check = std::time::Instant::now() + Duration::from_secs(1);
                 }
-                focus_requested.set(focus_address);
+                let mut redraw = false;
+                let sidebar_progress = shell.sidebar_transition.value();
+                let hover_progress = shell.address_hover.value();
+                if shell.sidebar_progress != sidebar_progress
+                    || shell.address_hover_progress != hover_progress
+                {
+                    shell.sidebar_progress = sidebar_progress;
+                    shell.address_hover_progress = hover_progress;
+                    redraw = true;
+                }
+
+                shell.initialize_renderer(window);
                 shell.flush_address_navigation(window);
+                redraw |= update_page_chrome(shell);
+
                 let favicon_revision = shell.favicon_revision.get();
                 if shell.rendered_favicon_revision != favicon_revision {
                     shell.rendered_favicon_revision = favicon_revision;
-                    cx.notify();
+                    redraw = true;
                 }
+
+                if let Ok(handle) = HasWindowHandle::window_handle(window)
+                    && let RawWindowHandle::AppKit(handle) = handle.as_raw()
+                {
+                    let view = unsafe { &*handle.ns_view.as_ptr().cast::<NSView>() };
+                    if let Some(native_window) = view.window() {
+                        let left_pressed = NSEvent::pressedMouseButtons() & 1 != 0;
+                        let pressed = left_pressed && !was_pressed;
+                        was_pressed = left_pressed;
+                        if native_window.isKeyWindow() {
+                            let mouse = native_window.mouseLocationOutsideOfEventStream();
+                            let position = view.convertPoint_fromView(
+                                objc2_foundation::NSPoint::new(mouse.x, mouse.y),
+                                None,
+                            );
+                            let bounds = view.bounds();
+                            let x = (position.x - bounds.origin.x) as f32;
+                            let y = if view.isFlipped() {
+                                (position.y - bounds.origin.y) as f32
+                            } else {
+                                (bounds.origin.y + bounds.size.height - position.y) as f32
+                            };
+                            redraw |= track_pointer(
+                                shell,
+                                x,
+                                y,
+                                bounds.size.width as f32,
+                                bounds.size.height as f32,
+                                left_pressed,
+                                pressed,
+                            );
+                        } else {
+                            redraw |= shell.resizing_sidebar
+                                || shell.divider_hovered
+                                || shell.address_hovered;
+                            shell.resizing_sidebar = false;
+                            shell.divider_hovered = false;
+                            if shell.address_hovered {
+                                shell.set_address_hovered(false);
+                            }
+                            shell.address_focus_pending = false;
+                            shell.address_editing.set(false);
+                        }
+                    }
+                }
+
                 if shell.rendered_address_editing != shell.address_editing.get() {
                     shell.rendered_address_editing = shell.address_editing.get();
-                    shell.initialize_renderer(window);
+                    shell.sync_renderer_layout(window);
+                    redraw = true;
+                }
+                if redraw {
                     cx.notify();
                 }
-                if let Some(raw_url) = shell.current_page_url() {
-                    let is_new_tab = raw_url.starts_with("data:") || raw_url == "about:blank";
-                    let new_tab_label = shell.localization.text("new-tab");
-                    let display_url = address_display::format(&raw_url, &new_tab_label);
-                    let title = if is_new_tab {
-                        new_tab_label.clone()
-                    } else {
-                        raw_url
-                            .split_once("://")
-                            .map(|(_, remainder)| remainder.split('/').next().unwrap_or(remainder))
-                            .unwrap_or(&raw_url)
-                            .to_string()
-                    };
-                    if shell.address_url != display_url {
-                        shell.update_active_tab_title(title);
-                        shell.address_url = display_url;
-                        cx.notify();
-                    }
-                    let editor_url = if is_new_tab { &new_tab_label } else { &raw_url };
-                    if !shell.address_editing.get()
-                        && shell.address_editor_url.as_str() != editor_url.as_str()
-                    {
-                        shell.set_renderer_address(editor_url);
-                    }
+                if shell.address_focus_pending && shell.navigation_core.borrow().is_some() {
+                    shell.address_focus_pending = false;
+                    return true;
                 }
-                let Ok(handle) = HasWindowHandle::window_handle(window) else {
-                    return;
-                };
-                let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
-                    return;
-                };
-                unsafe {
-                    let native_window = (handle.ns_view.as_ptr() as id).window();
-                    if native_window.is_null() {
-                        return;
-                    }
-                    let mtm = objc2::MainThreadMarker::new()
-                        .expect("Sidebar tracking requires the main thread");
-                    let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
-                    if !app.isActive() || !native_window.isKeyWindow() {
-                        shell.resizing_sidebar = false;
-                        shell.address_focus_pending = false;
-                        focus_requested.set(false);
-                        let had_address_editor = shell.address_editing.get();
-                        if had_address_editor {
-                            diagnostics::event("address.editor.closed.window_inactive");
-                            shell.address_editing.set(false);
-                            shell.rendered_address_editing = false;
-                            shell.sync_renderer_layout(window);
-                        }
-                        let had_hover = shell.address_hovered || shell.divider_hovered;
-                        if shell.address_hovered {
-                            shell.address_hovered = false;
-                            shell.address_hover_generation += 1;
-                        }
-                        if had_hover || had_address_editor {
-                            shell.divider_hovered = false;
-                            cx.notify();
-                        }
-                        return;
-                    }
-                    let mouse = native_window.mouseLocationOutsideOfEventStream();
-                    let window_size = window.viewport_size();
-                    let viewport_width = f32::from(window_size.width) as f64;
-                    let viewport_height = f32::from(window_size.height) as f64;
-                    let sidebar_width = effective_sidebar_width(
-                        shell.sidebar_open,
-                        shell.sidebar_width,
-                        viewport_width as f32,
-                    );
-                    let address_geometry =
-                        address_layout::address_bar(viewport_width as f32, sidebar_width);
-                    let editor_geometry = address_layout::address_editor(address_geometry);
-                    let in_address_bar = mouse.x >= address_geometry.left as f64
-                        && mouse.x <= address_geometry.right() as f64
-                        && mouse.y
-                            >= viewport_height
-                                - (address_layout::BAR_TOP + address_layout::BAR_HEIGHT) as f64
-                        && mouse.y <= viewport_height - address_layout::BAR_TOP as f64;
-                    let in_address_editor = in_address_bar
-                        || (mouse.x >= editor_geometry.left as f64
-                            && mouse.x <= editor_geometry.right() as f64
-                            && mouse.y
-                                >= viewport_height
-                                    - (editor_geometry.top + editor_geometry.height) as f64
-                            && mouse.y <= viewport_height - editor_geometry.top as f64);
-                    let left_pressed = NSEvent::pressedMouseButtons(cocoa::base::nil) & 1 != 0;
-                    if shell.address_editing.get() && left_pressed && !in_address_editor {
-                        diagnostics::event("address.editor.closed.outside_click");
-                        shell.address_editing.set(false);
-                        shell.rendered_address_editing = false;
-                        shell.sync_renderer_layout(window);
-                        cx.notify();
-                    }
-                    let in_address_bar = !shell.address_editing.get() && in_address_bar;
-                    if shell.address_hovered != in_address_bar {
-                        shell.address_hovered = in_address_bar;
-                        shell.address_hover_generation += 1;
-                        cx.notify();
-                    }
-                    if left_pressed && in_address_bar {
-                        diagnostics::event("address.click.detected_by_tracking");
-                        shell.address_editing.set(true);
-                        shell.address_focus_pending = true;
-                        cx.notify();
-                    }
-                    let inside_height = mouse.y >= 0.
-                        && mouse.y < (f32::from(window.viewport_size().height) - 54.) as f64;
-                    let was_resize_cursor = shell.divider_hovered || shell.resizing_sidebar;
-                    let hovered = shell.sidebar_open
-                        && inside_height
-                        && (mouse.x - f64::from(sidebar_width)).abs() <= 6.;
-                    if shell.divider_hovered != hovered {
-                        shell.divider_hovered = hovered;
-                        cx.notify();
-                    }
-                    if hovered || shell.resizing_sidebar {
-                        let cursor = NSCursor::resize_left_right_cursor(cocoa::base::nil);
-                        let _: () =
-                            objc2::msg_send![cursor.cast::<objc2::runtime::AnyObject>(), set];
-                    } else if was_resize_cursor {
-                        let cursor = NSCursor::arrow_cursor(cocoa::base::nil);
-                        let _: () =
-                            objc2::msg_send![cursor.cast::<objc2::runtime::AnyObject>(), set];
-                    }
-                    // A twelve-point hit area surrounds the one-point separator.
-                    if !shell.resizing_sidebar && left_pressed && hovered {
-                        shell.resizing_sidebar = true;
-                        shell.resize_offset = mouse.x as f32 - sidebar_width;
-                    }
-                    if shell.resizing_sidebar {
-                        if left_pressed {
-                            let maximum =
-                                maximum_sidebar_width(f32::from(window.viewport_size().width));
-                            shell.sidebar_width = (mouse.x as f32 - shell.resize_offset)
-                                .clamp(f32::from(MIN_SIDEBAR_WIDTH), maximum);
-                        } else {
-                            shell.resizing_sidebar = false;
-                        }
-                        cx.notify();
-                    }
-                }
+                false
             });
-            match update_result {
-                Ok(()) if focus_requested.get() => {
-                    let window_handle = browser_window;
+            match focus_requested {
+                Ok(true) => {
                     let _ = cx.update(|app| {
                         app.defer(move |app| {
-                            let _ = window_handle.update(app, |shell, _, _| {
+                            let _ = browser_window.update(app, |shell, _, _| {
                                 shell.focus_renderer_address();
                             });
                         });
                     });
                 }
-                Ok(()) => {}
+                Ok(false) => {}
                 Err(_) => break,
             }
         }
     })
     .detach();
+}
+
+fn update_page_chrome(shell: &mut BrowserShell) -> bool {
+    let state = shell.navigation_state();
+    let controls = state
+        .as_ref()
+        .map(|state| (state.can_go_back, state.can_go_forward, state.is_loading));
+    let mut redraw = shell.navigation_controls != controls;
+    shell.navigation_controls = controls;
+    if let Some(raw) = state.and_then(|state| state.url) {
+        let blank = address_display::is_blank(&raw);
+        let new_tab = shell.localization.text("new-tab");
+        let display_url = address_display::format(&raw, &new_tab);
+        if shell.address_url != display_url {
+            let title = if blank {
+                new_tab
+            } else {
+                address_display::location_label(&raw)
+            };
+            shell.update_active_tab_title(title);
+            shell.address_url = display_url;
+            redraw = true;
+        }
+        let editor_url = if blank { "" } else { &raw };
+        if shell.address_editor_url != editor_url {
+            shell.set_renderer_address(editor_url);
+            redraw = true;
+        }
+    }
+    redraw
+}
+
+fn track_pointer(
+    shell: &mut BrowserShell,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    left_pressed: bool,
+    pressed: bool,
+) -> bool {
+    let sidebar_width = shell.visible_sidebar_width(width);
+    let chrome = ChromeLayout::new(width, sidebar_width);
+    let in_bar = (chrome.bar.left..=chrome.bar.right()).contains(&x)
+        && (BAR_TOP..=BAR_TOP + BAR_HEIGHT).contains(&y);
+    let mut redraw = false;
+    if shell.address_editing.get() && pressed && !shell.address_focus_pending {
+        let editor = chrome.editor(1.);
+        let in_editor = (editor.horizontal.left..=editor.horizontal.right()).contains(&x)
+            && (editor.top..=editor.top + editor.height).contains(&y);
+        if !in_editor && !in_bar {
+            diagnostics::event("address.editor.closed.outside_click");
+            shell.address_editing.set(false);
+            shell.address_focus_pending = false;
+            redraw = true;
+        }
+    }
+    let hover = !shell.address_editing.get() && in_bar;
+    if shell.address_hovered != hover {
+        shell.set_address_hovered(hover);
+        redraw = true;
+    }
+    if pressed && hover {
+        shell.focus_address();
+        redraw = true;
+    }
+
+    let was_resize_cursor = shell.divider_hovered || shell.resizing_sidebar;
+    let hovered = shell.sidebar_open
+        && shell.sidebar_progress == 1.
+        && (TOOLBAR_HEIGHT..height).contains(&y)
+        && (x - sidebar_width).abs() <= 5.;
+    if shell.divider_hovered != hovered {
+        shell.divider_hovered = hovered;
+        redraw = true;
+    }
+    if hovered || shell.resizing_sidebar {
+        // Keep the fallback cursor available on macOS releases before columnResizeCursor.
+        #[allow(deprecated)]
+        NSCursor::resizeLeftRightCursor().set();
+    } else if was_resize_cursor {
+        NSCursor::arrowCursor().set();
+    }
+    if !shell.resizing_sidebar && pressed && hovered {
+        shell.resizing_sidebar = true;
+        shell.resize_offset = x - sidebar_width;
+    }
+    if shell.resizing_sidebar {
+        if left_pressed {
+            let width = (x - shell.resize_offset)
+                .clamp(f32::from(MIN_SIDEBAR_WIDTH), maximum_sidebar_width(width));
+            if shell.sidebar_width != width {
+                shell.sidebar_width = width;
+                redraw = true;
+            }
+        } else {
+            shell.resizing_sidebar = false;
+            redraw = true;
+        }
+    }
+    redraw
 }

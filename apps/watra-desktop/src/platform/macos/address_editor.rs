@@ -1,152 +1,200 @@
-// The native address field is an Objective-C target-action bridge.
+// AppKit owns text editing and draws the address panel above the embedded CEF view.
 #![allow(unsafe_code)]
 
 use super::native_overlay::NativeOverlayHost;
 use crate::{
-    address_input::navigation_target, address_layout, diagnostics, renderer_host::RendererLayout,
+    address_input::{Destination, navigation_target},
+    address_layout::{
+        ADDRESS_FONT_SIZE, ADDRESS_ICON_INSET, ADDRESS_TEXT_INSET, BAR_HEIGHT, ChromeLayout,
+    },
+    diagnostics,
+    motion::Transition,
+    renderer_host::RendererLayout,
 };
 use objc2::{
-    DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained,
-    runtime::NSObject, sel,
+    DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+    rc::Retained,
+    runtime::{NSObject, ProtocolObject, Sel},
+    sel,
 };
 use objc2_app_kit::{
-    NSAutoresizingMaskOptions, NSBezelStyle, NSBox, NSBoxType, NSButton, NSColor, NSEventType,
-    NSFocusRingType, NSFont, NSTextField, NSTitlePosition, NSView,
+    NSAppearance, NSAppearanceCustomization, NSAppearanceNameDarkAqua, NSBox, NSBoxType, NSButton,
+    NSCellImagePosition, NSColor, NSControl, NSControlTextEditingDelegate, NSFocusRingType, NSFont,
+    NSImage, NSImageView, NSTextAlignment, NSTextField, NSTextFieldDelegate, NSTextView,
+    NSTitlePosition, NSView, NSWorkspace,
 };
-use objc2_foundation::{NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize, NSString};
+use objc2_foundation::{
+    NSNotification, NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize, NSString,
+};
 use std::{
     cell::{Cell, RefCell},
+    ffi::c_void,
     rc::Rc,
 };
 
-pub struct AddressState {
-    pending_navigation: Rc<RefCell<Option<String>>>,
-    editing: Rc<Cell<bool>>,
-    submit_requested: Rc<Cell<bool>>,
+pub(crate) fn reduce_motion() -> bool {
+    NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
 }
+
+struct AddressState {
+    editing: Rc<Cell<bool>>,
+    pending_navigation: Rc<RefCell<Option<String>>>,
+    submit_requested: Cell<bool>,
+    query_changed: Cell<bool>,
+}
+
 define_class! {
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[ivars = AddressState]
     struct AddressTarget;
+
     unsafe impl NSObjectProtocol for AddressTarget {}
-    impl AddressTarget {
-        #[unsafe(method(submit:))]
-        fn submit(&self, sender: &NSTextField) {
-            self.navigate(sender);
+    unsafe impl NSTextFieldDelegate for AddressTarget {}
+    #[allow(non_snake_case)]
+    unsafe impl NSControlTextEditingDelegate for AddressTarget {
+        #[unsafe(method(controlTextDidChange:))]
+        fn controlTextDidChange(&self, _: &NSNotification) {
+            self.ivars().query_changed.set(true);
         }
 
-        #[unsafe(method(submitButton:))]
-        fn submit_button(&self, _sender: &NSButton) {
+        #[unsafe(method(controlTextDidEndEditing:))]
+        fn controlTextDidEndEditing(&self, _: &NSNotification) {
+            self.ivars().editing.set(false);
+        }
+
+        #[unsafe(method(control:textView:doCommandBySelector:))]
+        unsafe fn control_textView_doCommandBySelector(
+            &self,
+            _: &NSControl,
+            editor: &NSTextView,
+            command: Sel,
+        ) -> bool {
+            if command == sel!(cancelOperation:) {
+                self.ivars().editing.set(false);
+                true
+            } else if command == sel!(insertNewline:) {
+                self.submit(&editor.string().to_string());
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    impl AddressTarget {
+        #[unsafe(method(submitSuggestion:))]
+        fn submit_suggestion(&self, _: &NSButton) {
             self.ivars().submit_requested.set(true);
         }
 
-        #[unsafe(method(closeEditor:))]
-        fn close_editor(&self, _sender: &NSButton) {
+        #[unsafe(method(dismissAddress:))]
+        fn dismiss(&self, _: &NSButton) {
             self.ivars().editing.set(false);
         }
     }
 }
 
 impl AddressTarget {
-    fn navigate(&self, sender: &NSTextField) {
-        // AppKit may send the control action when editing ends; only Return submits.
-        let mtm = MainThreadMarker::new().expect("Address submission requires the main thread");
-        let application = objc2_app_kit::NSApplication::sharedApplication(mtm);
-        let Some(event) = application.currentEvent() else {
-            diagnostics::event("address.action.ignored event=none");
-            return;
-        };
-        let event_type = event.r#type();
-        if event_type != NSEventType::KeyDown {
-            diagnostics::event(&format!("address.action.ignored event_type={event_type:?}"));
-            return;
+    fn submit(&self, input: &str) {
+        if self.ivars().editing.get()
+            && let Some(destination) = navigation_target(input)
+        {
+            self.ivars()
+                .pending_navigation
+                .replace(Some(destination.into_url().to_string()));
+            self.ivars().editing.set(false);
+            diagnostics::event("address.submit");
         }
-        if !matches!(event.keyCode(), 36 | 76) {
-            diagnostics::event("address.action.ignored key=other");
-            return;
+    }
+}
+
+define_class! {
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Rc<Cell<bool>>]
+    struct AddressPanel;
+
+    impl AddressPanel {
+        #[unsafe(method_id(hitTest:))]
+        fn hit_test(&self, point: NSPoint) -> Option<Retained<NSView>> {
+            // Let the underlying page receive input during the closing animation.
+            if !self.ivars().get() {
+                None
+            } else {
+                unsafe { msg_send![super(self), hitTest: point] }
+            }
         }
-        diagnostics::event("address.submit.enter");
-        let Some(destination) = navigation_target(&sender.stringValue().to_string()) else {
-            return;
-        };
-        self.ivars()
-            .pending_navigation
-            .replace(Some(destination.to_string()));
-        self.ivars().editing.set(false);
     }
 }
 
 #[derive(Clone)]
 pub(crate) struct AddressLabels {
     pub(crate) placeholder: String,
-    pub(crate) submit_hint: String,
-    pub(crate) go: String,
+    pub(crate) search: String,
+    pub(crate) open: String,
+    pub(crate) dismiss: String,
 }
 
 pub(crate) struct AddressEditor {
     field: Retained<NSTextField>,
-    panel_extension: Retained<NSBox>,
-    site_label: Retained<NSTextField>,
-    lock_label: Retained<NSTextField>,
-    submit_hint: Retained<NSTextField>,
-    go_button: Retained<NSButton>,
-    close_button: Retained<NSButton>,
+    panel: Retained<AddressPanel>,
+    background: Retained<NSBox>,
+    glyph: Retained<NSImageView>,
+    suggestion_background: Retained<NSBox>,
+    suggestion: Retained<NSButton>,
+    return_key: Retained<NSTextField>,
+    dismiss: Retained<NSButton>,
     overlay_host: NativeOverlayHost,
-    _target: Retained<AddressTarget>,
-    editing: Rc<Cell<bool>>,
-    submit_requested: Rc<Cell<bool>>,
+    target: Retained<AddressTarget>,
     layout: Cell<RendererLayout>,
+    current_url: RefCell<String>,
+    was_open: Cell<bool>,
+    motion: RefCell<Transition>,
+    suggestion_kind: Cell<Option<bool>>,
+    search_image: Option<Retained<NSImage>>,
+    open_image: Option<Retained<NSImage>>,
+    labels: AddressLabels,
 }
+
 impl AddressEditor {
     pub(crate) unsafe fn new(
-        parent: *mut std::ffi::c_void,
+        parent: *mut c_void,
         pending_navigation: Rc<RefCell<Option<String>>>,
         editing: Rc<Cell<bool>>,
         labels: AddressLabels,
         layout: RendererLayout,
     ) -> Self {
-        let mtm = MainThreadMarker::new().expect("Address field requires the main thread");
+        let mtm = MainThreadMarker::new().expect("Address editor requires the main thread");
         let mut overlay_host = unsafe { NativeOverlayHost::new(parent) };
-        let panel_extension = NSBox::initWithFrame(NSBox::alloc(mtm), NSRect::default());
-        panel_extension.setBoxType(NSBoxType::Custom);
-        panel_extension.setTitlePosition(NSTitlePosition::NoTitle);
-        panel_extension.setTransparent(false);
-        panel_extension.setBorderWidth(0.);
-        panel_extension.setCornerRadius(18.);
-        panel_extension.setFillColor(&NSColor::colorWithSRGBRed_green_blue_alpha(
-            0x2b as f64 / 255.,
-            0x2d as f64 / 255.,
-            0x31 as f64 / 255.,
-            1.,
-        ));
-        panel_extension.setHidden(true);
-        overlay_host.add_layer(&panel_extension);
+        let panel = AddressPanel::alloc(mtm).set_ivars(editing.clone());
+        let panel: Retained<AddressPanel> =
+            unsafe { msg_send![super(panel), initWithFrame: NSRect::default()] };
+        panel.setAppearance(
+            NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua }).as_deref(),
+        );
+        panel.setWantsLayer(true);
+        panel.setHidden(true);
+        if let Some(layer) = panel.layer() {
+            unsafe {
+                let _: () = msg_send![&*layer, setShadowOpacity: 0.48_f32];
+                let _: () = msg_send![&*layer, setShadowRadius: 15.0_f64];
+                let _: () = msg_send![&*layer, setShadowOffset: NSSize::new(0., -6.)];
+            }
+        }
 
-        // AppKit labels and buttons keep the whole expanded editor above CEF.
-        let site_label = NSTextField::labelWithString(&NSString::from_str("◎"), mtm);
-        site_label.setTextColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(
-            0.62, 0.66, 0.71, 1.,
-        )));
-        site_label.setFont(Some(&NSFont::systemFontOfSize(15.)));
-        site_label.setHidden(true);
-        overlay_host.add_layer(&site_label);
+        let background = box_view(mtm, 13., 0x302b33, 1.);
+        background.setBorderWidth(1.);
+        background.setBorderColor(&color(0xffffff, 0.13));
+        panel.addSubview(&background);
 
-        let lock_label = NSTextField::labelWithString(&NSString::from_str("🔒"), mtm);
-        lock_label.setFont(Some(&NSFont::systemFontOfSize(12.)));
-        lock_label.setHidden(true);
-        overlay_host.add_layer(&lock_label);
-
-        let submit_hint =
-            NSTextField::labelWithString(&NSString::from_str(&labels.submit_hint), mtm);
-        submit_hint.setTextColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(
-            0.62, 0.66, 0.71, 1.,
-        )));
-        submit_hint.setFont(Some(&NSFont::systemFontOfSize(13.)));
-        submit_hint.setHidden(true);
-        overlay_host.add_layer(&submit_hint);
-
-        let submit_requested = Rc::new(Cell::new(false));
+        let target = AddressTarget::alloc(mtm).set_ivars(AddressState {
+            editing,
+            pending_navigation,
+            submit_requested: Cell::new(false),
+            query_changed: Cell::new(true),
+        });
+        let target: Retained<AddressTarget> = unsafe { msg_send![super(target), init] };
 
         let field = NSTextField::textFieldWithString(&NSString::from_str(""), mtm);
         field.setPlaceholderString(Some(&NSString::from_str(&labels.placeholder)));
@@ -154,217 +202,279 @@ impl AddressEditor {
         field.setBordered(false);
         field.setFocusRingType(NSFocusRingType::None);
         field.setDrawsBackground(false);
-        // Keep the editor aligned with the floating address panel as the window grows.
-        field.setAutoresizingMask(
-            NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewMinYMargin,
-        );
-        field.setTextColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(
-            0.90, 0.91, 0.92, 1.,
-        )));
-        field.setFont(Some(&NSFont::systemFontOfSize(13.)));
-        field.setHidden(true);
-        let target = AddressTarget::alloc(mtm).set_ivars(AddressState {
-            pending_navigation,
-            editing: editing.clone(),
-            submit_requested: submit_requested.clone(),
-        });
-        let target: Retained<AddressTarget> = unsafe { msg_send![super(target), init] };
-        unsafe {
-            field.setTarget(Some(&target));
-            field.setAction(Some(sel!(submit:)));
-        }
-        let go_button = unsafe {
-            NSButton::buttonWithTitle_target_action(
-                &NSString::from_str(&labels.go),
-                Some(&*target),
-                Some(sel!(submitButton:)),
-                mtm,
-            )
-        };
-        go_button.setBezelStyle(NSBezelStyle::Push);
-        go_button.setFont(Some(&NSFont::systemFontOfSize(14.)));
-        go_button.setHidden(true);
-        overlay_host.add_layer(&go_button);
+        field.setUsesSingleLineMode(true);
+        field.setFont(Some(&NSFont::systemFontOfSize(f64::from(
+            ADDRESS_FONT_SIZE,
+        ))));
+        field.setTextColor(Some(&color(0xf1eded, 1.)));
+        unsafe { field.setDelegate(Some(ProtocolObject::from_ref(&*target))) };
 
-        let close_button = unsafe {
-            NSButton::buttonWithTitle_target_action(
-                &NSString::from_str("×"),
-                Some(&*target),
-                Some(sel!(closeEditor:)),
-                mtm,
-            )
-        };
-        close_button.setBezelStyle(NSBezelStyle::Circular);
-        close_button.setBordered(false);
-        close_button.setFont(Some(&NSFont::systemFontOfSize(14.)));
-        close_button.setHidden(true);
-        overlay_host.add_layer(&close_button);
-        overlay_host.add_layer(&field);
+        let search_image = symbol("magnifyingglass");
+        let open_image = symbol("arrow.up.right");
+        let glyph = NSImageView::initWithFrame(NSImageView::alloc(mtm), NSRect::default());
+        glyph.setImage(search_image.as_deref());
+        glyph.setContentTintColor(Some(&color(0xc6b9c4, 1.)));
+        panel.addSubview(&glyph);
 
+        let dismiss = button(mtm, "esc", &target, sel!(dismissAddress:));
+        dismiss.setFont(Some(&NSFont::monospacedSystemFontOfSize_weight(10., 0.)));
+        dismiss.setToolTip(Some(&NSString::from_str(&labels.dismiss)));
+        panel.addSubview(&dismiss);
+        panel.addSubview(&field);
+
+        let suggestion_background = box_view(mtm, 8., 0xf3d5b2, 0.115);
+        panel.addSubview(&suggestion_background);
+
+        let suggestion = button(mtm, &labels.search, &target, sel!(submitSuggestion:));
+        suggestion.setAlignment(NSTextAlignment::Left);
+        suggestion.setFont(Some(&NSFont::systemFontOfSize(13.)));
+        suggestion.setImagePosition(NSCellImagePosition::ImageLeft);
+        suggestion.setImage(search_image.as_deref());
+        panel.addSubview(&suggestion);
+
+        let return_key = NSTextField::labelWithString(&NSString::from_str("↵"), mtm);
+        return_key.setFont(Some(&NSFont::systemFontOfSize(15.)));
+        return_key.setTextColor(Some(&color(0xc6b9c4, 1.)));
+        panel.addSubview(&return_key);
+
+        overlay_host.add_layer(&panel);
         Self {
             field,
-            panel_extension,
-            site_label,
-            lock_label,
-            submit_hint,
-            go_button,
-            close_button,
+            panel,
+            background,
+            glyph,
+            suggestion_background,
+            suggestion,
+            return_key,
+            dismiss,
             overlay_host,
-            _target: target,
-            editing,
-            submit_requested,
+            target,
             layout: Cell::new(layout),
+            current_url: RefCell::new(String::new()),
+            was_open: Cell::new(false),
+            motion: RefCell::new(Transition::new(0.)),
+            suggestion_kind: Cell::new(None),
+            search_image,
+            open_image,
+            labels,
         }
     }
-    pub(crate) fn update_layout(&self, layout: RendererLayout) {
+
+    pub(crate) fn update_layout(&self, layout: RendererLayout) -> bool {
         self.layout.set(layout);
-        self.update_frame();
+        self.update_frame()
     }
-    pub(crate) fn update_frame(&self) {
-        if self.submit_requested.replace(false) {
-            self.navigate_current_value();
-        }
 
-        // Use live AppKit bounds rather than a potentially stale GPUI viewport during drag.
-        let Some(parent) = (unsafe { self.field.superview() }) else {
-            return;
-        };
-        let bounds = parent.bounds();
-        let layout = self.layout.get();
-        let sidebar_width = if layout.sidebar_open {
-            layout.sidebar_width
-        } else {
-            0.
-        };
-        let bar = address_layout::address_bar(bounds.size.width as f32, sidebar_width);
-        let panel = address_layout::address_editor(bar);
-        let native_y = |top: f32, height: f32| {
-            if parent.isFlipped() {
-                bounds.origin.y + top as f64
+    pub(crate) fn raise(&self) {
+        self.overlay_host.raise_layers();
+    }
+
+    pub(crate) fn update_frame(&self) -> bool {
+        let state = self.target.ivars();
+        if state.submit_requested.replace(false) {
+            self.target.submit(&self.query());
+        }
+        let open = state.editing.get();
+        let changed = self.was_open.replace(open) != open;
+        let mut restore_page_focus = false;
+        if changed {
+            let duration = if reduce_motion() {
+                0
+            } else if open {
+                180
             } else {
-                bounds.origin.y + bounds.size.height - (top + height) as f64
-            }
-        };
-        let extension_frame = NSRect::new(
-            NSPoint::new(
-                bounds.origin.x + panel.left as f64,
-                native_y(panel.top, panel.height),
-            ),
-            NSSize::new(panel.width as f64, panel.height as f64),
-        );
-        if self.panel_extension.frame() != extension_frame {
-            self.panel_extension.setFrame(extension_frame);
-        }
-
-        // Match the idle text origin while leaving room for the editor actions.
-        let secure = self.field.stringValue().to_string().starts_with("https://");
-        let text_left = bar.text_left(secure);
-        let go_left = panel.right() - 110.;
-        let frame = NSRect::new(
-            NSPoint::new(bounds.origin.x + text_left as f64, native_y(20., 34.)),
-            NSSize::new((go_left - 16. - text_left).max(80.) as f64, 34.),
-        );
-        // Setting an unchanged frame can invalidate AppKit cursor rectangles.
-        let current = self.field.frame();
-        if current.origin.x != frame.origin.x
-            || current.origin.y != frame.origin.y
-            || current.size.width != frame.size.width
-            || current.size.height != frame.size.height
-        {
-            self.field.setFrame(frame);
-        }
-
-        // Keep the actions beside the address and the hint on a quieter second row.
-        self.site_label.setFrame(NSRect::new(
-            NSPoint::new(bounds.origin.x + (bar.left + 8.) as f64, native_y(25., 24.)),
-            NSSize::new(16., 24.),
-        ));
-        self.lock_label.setFrame(NSRect::new(
-            NSPoint::new(
-                bounds.origin.x + (bar.left + 32.) as f64,
-                native_y(25., 24.),
-            ),
-            NSSize::new(16., 24.),
-        ));
-        self.submit_hint.setFrame(NSRect::new(
-            NSPoint::new(
-                bounds.origin.x + (panel.right() - 196.) as f64,
-                native_y(63., 24.),
-            ),
-            NSSize::new(180., 24.),
-        ));
-        self.go_button.setFrame(NSRect::new(
-            NSPoint::new(bounds.origin.x + go_left as f64, native_y(20., 34.)),
-            NSSize::new(64., 34.),
-        ));
-        self.close_button.setFrame(NSRect::new(
-            NSPoint::new(
-                bounds.origin.x + (panel.right() - 36.) as f64,
-                native_y(25., 24.),
-            ),
-            NSSize::new(24., 24.),
-        ));
-
-        let hidden = !self.editing.get();
-        let field_was_hidden = self.field.isHidden();
-        for view in [
-            &*self.panel_extension as &NSView,
-            &*self.site_label,
-            &*self.submit_hint,
-            &*self.go_button,
-            &*self.close_button,
-            &*self.field,
-        ] {
-            if view.isHidden() != hidden {
-                view.setHidden(hidden);
-            }
-        }
-        self.lock_label.setHidden(hidden || !secure);
-        if !hidden {
-            self.overlay_host.raise_layers();
-        }
-        if field_was_hidden != hidden {
-            diagnostics::event(if hidden {
-                "address.native_field.hidden"
+                110
+            };
+            self.motion
+                .borrow_mut()
+                .animate_to(f32::from(open), duration);
+            if open {
+                self.raise();
+                diagnostics::event("address.native_field.visible");
             } else {
-                "address.native_field.visible"
-            });
-        }
-    }
-    pub(crate) fn set_url(&self, url: &str) {
-        self.field.setStringValue(&NSString::from_str(url));
-    }
-    fn navigate_current_value(&self) {
-        let Some(destination) = navigation_target(&self.field.stringValue().to_string()) else {
-            return;
-        };
-        self._target
-            .ivars()
-            .pending_navigation
-            .replace(Some(destination.to_string()));
-        self.editing.set(false);
-    }
-    pub(crate) fn focus(&self) {
-        diagnostics::event("address.focus.begin");
-        self.update_frame();
-        if let Some(window) = self.field.window() {
-            let focused = window.makeFirstResponder(Some(&self.field));
-            diagnostics::event(if focused {
-                "address.focus.first_responder_set"
-            } else {
-                "address.focus.first_responder_rejected"
-            });
-            if focused {
-                if let Some(editor) = self.field.currentEditor() {
-                    let length = self.field.stringValue().length();
-                    editor.setSelectedRange(NSRange::new(0, length));
-                    diagnostics::event("address.focus.text_selected");
-                } else {
-                    diagnostics::event("address.focus.editor_unavailable");
+                diagnostics::event("address.native_field.hidden");
+                if let Some(window) = self.field.window()
+                    && self.field.currentEditor().is_some()
+                {
+                    window.makeFirstResponder(None);
+                    restore_page_focus = window.isKeyWindow();
                 }
             }
-        } else {
-            diagnostics::event("address.focus.no_window");
         }
+        let progress = self.motion.borrow().value();
+        if !open && progress == 0. {
+            if !self.panel.isHidden() {
+                self.panel.setHidden(true);
+            }
+            return restore_page_focus;
+        }
+        let Some(parent) = (unsafe { self.panel.superview() }) else {
+            return restore_page_focus;
+        };
+        let bounds = parent.bounds();
+        let layout = ChromeLayout::new(bounds.size.width as f32, self.layout.get().sidebar_width);
+        let editor = layout.editor(progress);
+        let width = f64::from(editor.horizontal.width);
+        let height = f64::from(editor.height);
+        let top = f64::from(editor.top);
+        let y = if parent.isFlipped() {
+            top
+        } else {
+            bounds.size.height - top - height
+        };
+        set_frame(
+            &self.panel,
+            bounds.origin.x + f64::from(editor.horizontal.left),
+            bounds.origin.y + y,
+            width,
+            height,
+        );
+
+        set_frame(&self.background, 0., 0., width, height);
+        let row_y = 11.;
+        let bar_offset = f64::from(layout.bar.left - editor.horizontal.left);
+        let text_left = bar_offset + f64::from(ADDRESS_TEXT_INSET);
+        let bar_center = height - f64::from(BAR_HEIGHT) / 2.;
+        set_frame(
+            &self.glyph,
+            bar_offset + f64::from(ADDRESS_ICON_INSET),
+            bar_center - 8.,
+            16.,
+            16.,
+        );
+        // NSTextField adds two points of text inset inside its frame.
+        set_frame(
+            &self.field,
+            text_left - 2.,
+            bar_center - 9.,
+            (width - text_left - 45.).max(1.),
+            18.,
+        );
+        set_frame(&self.dismiss, width - 44., bar_center - 11.5, 34., 23.);
+        set_frame(&self.suggestion_background, 8., row_y, width - 16., 35.);
+        set_frame(&self.suggestion, 20., row_y, width - 45., 35.);
+        set_frame(&self.return_key, width - 34., row_y + 8., 18., 20.);
+        self.panel.setAlphaValue(if open {
+            0.82 + f64::from(progress) * 0.18
+        } else {
+            f64::from(progress)
+        });
+        for view in [&*self.field as &NSView, &*self.glyph, &*self.dismiss] {
+            view.setAlphaValue(if open { 1. } else { 0. });
+        }
+        let row_opacity = ((height - 76.) / 24.).clamp(0., 1.);
+        for view in [
+            &*self.suggestion_background as &NSView,
+            &*self.suggestion,
+            &*self.return_key,
+        ] {
+            view.setAlphaValue(row_opacity);
+            view.setHidden(row_opacity == 0.);
+        }
+        if self.panel.isHidden() {
+            self.panel.setHidden(false);
+        }
+        if open && state.query_changed.replace(false) {
+            self.update_suggestion();
+        }
+        restore_page_focus
+    }
+
+    pub(crate) fn set_url(&self, url: &str) {
+        self.current_url.replace(url.to_owned());
+    }
+
+    fn query(&self) -> String {
+        self.field.currentEditor().map_or_else(
+            || self.field.stringValue().to_string(),
+            |editor| editor.string().to_string(),
+        )
+    }
+
+    fn update_suggestion(&self) {
+        let kind = navigation_target(&self.query())
+            .map(|target| matches!(target, Destination::Location(_)));
+        if self.suggestion_kind.replace(kind) != kind {
+            let (label, image) = if kind == Some(true) {
+                (&self.labels.open, self.open_image.as_deref())
+            } else {
+                (&self.labels.search, self.search_image.as_deref())
+            };
+            self.suggestion.setTitle(&NSString::from_str(label));
+            self.suggestion.setImage(image);
+        }
+        self.suggestion.setEnabled(kind.is_some());
+        self.suggestion_background
+            .setFillColor(&color(0xf3d5b2, if kind.is_some() { 0.115 } else { 0.035 }));
+    }
+
+    pub(crate) fn focus(&self) {
+        if !self.target.ivars().editing.get() {
+            return;
+        }
+        if self.field.currentEditor().is_none() {
+            self.field
+                .setStringValue(&NSString::from_str(&self.current_url.borrow()));
+        }
+        self.target.ivars().query_changed.set(true);
+        self.update_frame();
+        let Some(window) = self.field.window() else {
+            return;
+        };
+        if window.makeFirstResponder(Some(&self.field)) {
+            if let Some(editor) = self.field.currentEditor() {
+                editor.setSelectedRange(NSRange::new(0, editor.string().length()));
+            }
+            diagnostics::event("address.focus.first_responder_set");
+        } else {
+            self.target.ivars().editing.set(false);
+            diagnostics::event("address.focus.first_responder_rejected");
+        }
+    }
+}
+
+fn color(rgb: u32, alpha: f64) -> Retained<NSColor> {
+    let channel = |shift: u32| f64::from((rgb >> shift) & 0xff) / 255.;
+    NSColor::colorWithSRGBRed_green_blue_alpha(channel(16), channel(8), channel(0), alpha)
+}
+
+fn box_view(mtm: MainThreadMarker, radius: f64, rgb: u32, alpha: f64) -> Retained<NSBox> {
+    let view = NSBox::initWithFrame(NSBox::alloc(mtm), NSRect::default());
+    view.setBoxType(NSBoxType::Custom);
+    view.setTitlePosition(NSTitlePosition::NoTitle);
+    view.setTransparent(false);
+    view.setBorderWidth(0.);
+    view.setCornerRadius(radius);
+    view.setFillColor(&color(rgb, alpha));
+    view
+}
+
+fn button(
+    mtm: MainThreadMarker,
+    title: &str,
+    target: &AddressTarget,
+    action: Sel,
+) -> Retained<NSButton> {
+    let button = unsafe {
+        NSButton::buttonWithTitle_target_action(
+            &NSString::from_str(title),
+            Some(target),
+            Some(action),
+            mtm,
+        )
+    };
+    button.setBordered(false);
+    button.setRefusesFirstResponder(true);
+    button
+}
+
+fn symbol(name: &str) -> Option<Retained<NSImage>> {
+    NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None)
+}
+
+fn set_frame(view: &NSView, x: f64, y: f64, width: f64, height: f64) {
+    let frame = NSRect::new(NSPoint::new(x, y), NSSize::new(width, height));
+    if view.frame() != frame {
+        view.setFrame(frame);
     }
 }

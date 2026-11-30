@@ -6,7 +6,6 @@ use watra_engine_api::BrowserEngine;
 pub(crate) struct RendererLayout {
     pub(crate) viewport_width: f32,
     pub(crate) viewport_height: f32,
-    pub(crate) sidebar_open: bool,
     pub(crate) sidebar_width: f32,
 }
 
@@ -33,7 +32,6 @@ pub(crate) trait RendererHost {
     fn sync_layout(&mut self, parent: RawWindowHandle, layout: RendererLayout);
     fn focus_address(&self);
     fn set_address(&self, url: &str);
-    fn can_start_window_drag(&self, x: f32, y: f32, viewport_width: f32) -> bool;
     fn begin_window_drag(&self, window: &Window, cx: &mut App);
     fn detach_session(&mut self);
 }

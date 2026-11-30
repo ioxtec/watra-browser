@@ -1,81 +1,38 @@
-use super::{BrowserShell, address_bar};
-use crate::settings;
+use super::{
+    BrowserShell, address_bar,
+    chrome::{self, Icon, Tooltip},
+};
+use crate::{
+    address_layout::{self, ChromeLayout},
+    settings,
+};
 use gpui::{prelude::*, *};
-
-#[derive(Clone, Copy)]
-enum ToolbarIcon {
-    Back,
-    Forward,
-    Reload,
-    Menu,
-}
-
-fn toolbar_icon(icon: ToolbarIcon) -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            let mut path = PathBuilder::stroke(px(1.2));
-            let p = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
-            match icon {
-                ToolbarIcon::Back | ToolbarIcon::Forward => {
-                    let x = |v| {
-                        if matches!(icon, ToolbarIcon::Forward) {
-                            16. - v
-                        } else {
-                            v
-                        }
-                    };
-                    path.move_to(p(x(9.5), 3.));
-                    path.line_to(p(x(4.5), 8.));
-                    path.line_to(p(x(9.5), 13.));
-                    path.move_to(p(x(4.5), 8.));
-                    path.line_to(p(x(14.), 8.));
-                }
-                ToolbarIcon::Reload => {
-                    for i in 0..=28 {
-                        let angle = -0.65 + i as f32 / 28. * 5.3;
-                        let point = p(8. + 5.5 * angle.cos(), 8. + 5.5 * angle.sin());
-                        if i == 0 {
-                            path.move_to(point);
-                        } else {
-                            path.line_to(point);
-                        }
-                    }
-                    path.move_to(p(12.4, 1.5));
-                    path.line_to(p(12.4, 5.5));
-                    path.line_to(p(8.4, 5.5));
-                }
-                ToolbarIcon::Menu => {
-                    for x in [3., 8., 13.] {
-                        path.move_to(p(x, 7.));
-                        path.line_to(p(x, 9.));
-                    }
-                }
-            }
-            if let Ok(path) = path.build() {
-                window.paint_path(path, rgb(0xb8bec8));
-            }
-        },
-    )
-    .size(px(16.))
-}
 
 pub(super) fn render(
     shell: &mut BrowserShell,
-    window: &Window,
+    layout: ChromeLayout,
     cx: &mut Context<BrowserShell>,
 ) -> impl IntoElement {
+    let (can_go_back, can_go_forward, is_loading) = shell.navigation_controls.unwrap_or_default();
+    let (reload_icon, reload_label) = if is_loading {
+        (Icon::Close, "toolbar-stop")
+    } else {
+        (Icon::Reload, "toolbar-reload")
+    };
+    let toggle = if shell.sidebar_open {
+        "sidebar-hide"
+    } else {
+        "sidebar-show"
+    };
     div()
-        // Native buttons and toolbar share a center at 27 points.
-        .h(px(54.))
+        .h(px(address_layout::TOOLBAR_HEIGHT))
+        .flex_shrink_0()
         .relative()
-        .pt(px(13.))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|shell, event: &MouseDownEvent, window, cx| {
-                let x = f32::from(event.position.x);
-                let y = f32::from(event.position.y);
-                if !shell.can_start_window_drag(x, y, f32::from(window.viewport_size().width)) {
+                // Leave AppKit's traffic lights and the window-resize edge alone.
+                if event.position.x < px(82.) || event.position.y < px(6.) {
                     return;
                 }
                 if event.click_count == 2 {
@@ -85,131 +42,123 @@ pub(super) fn render(
                 }
             }),
         )
-        .pl(px(100.))
-        .pr_4()
-        .flex()
-        .items_start()
-        .gap_2()
-        // Sidebar toggle control.
         .child(
-            div()
-                .id("toggle-sidebar")
-                .w(px(28.))
-                .h(px(28.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_md()
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(0x363b42)))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        crate::diagnostics::event("address.click");
-                        cx.stop_propagation();
-                        this.sidebar_open = !this.sidebar_open;
-                        cx.notify();
-                    }),
-                )
-                .child(
-                    div()
-                        .w(px(15.))
-                        .h(px(12.))
-                        .border_1()
-                        .border_color(rgb(0xb8bec8))
-                        .rounded(px(2.))
-                        .child(
-                            div()
-                                .w(px(5.))
-                                .h_full()
-                                .border_r_1()
-                                .border_color(rgb(0xb8bec8)),
-                        ),
-                ),
+            control(
+                "toggle-sidebar",
+                Icon::Sidebar,
+                shell.localization.text(toggle),
+                true,
+            )
+            .absolute()
+            .left(px(address_layout::TOGGLE_LEFT))
+            .top(px(address_layout::BAR_TOP))
+            .when(shell.sidebar_open, |button| button.bg(rgba(chrome::HOVER)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|shell, _, _, cx| {
+                    cx.stop_propagation();
+                    shell.set_sidebar_open(!shell.sidebar_open);
+                    cx.notify();
+                }),
+            ),
         )
-        // Back navigation control.
         .child(
             div()
-                .id("back")
-                .size(px(28.))
-                .text_size(px(26.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.go_back();
-                    }),
-                )
-                .child(toolbar_icon(ToolbarIcon::Back)),
-        )
-        // Forward navigation control.
-        .child(
-            div()
-                .id("forward")
-                .size(px(28.))
-                .text_size(px(26.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.go_forward();
-                    }),
-                )
-                .child(toolbar_icon(ToolbarIcon::Forward)),
-        )
-        // Reload the current page.
-        .child(
-            div()
-                .id("reload")
-                .size(px(28.))
-                .text_size(px(22.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.reload();
-                    }),
-                )
-                .child(toolbar_icon(ToolbarIcon::Reload)),
-        )
-        .child(address_bar::render(shell, window, cx))
-        // Toolbar menu entry point for settings.
-        .child(
-            div()
-                .id("settings-menu")
                 .absolute()
-                .right(px(16.))
-                .top(px(13.))
-                .size(px(28.))
+                .left(px(layout.navigation_left))
+                .top(px(address_layout::BAR_TOP))
                 .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .rounded_md()
-                .hover(|style| style.bg(rgb(0x363b42)))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|_, _, window, cx| {
-                        cx.stop_propagation();
-                        if let Some(browser_window) =
-                            window.window_handle().downcast::<BrowserShell>()
-                        {
-                            cx.defer(move |cx| settings::open(browser_window, cx));
-                        }
-                    }),
-                )
-                .child(toolbar_icon(ToolbarIcon::Menu)),
+                .gap(px(address_layout::CONTROL_GAP))
+                .child(navigation(
+                    "back",
+                    Icon::Back,
+                    "toolbar-back",
+                    can_go_back,
+                    BrowserShell::go_back,
+                    shell,
+                    cx,
+                ))
+                .child(navigation(
+                    "forward",
+                    Icon::Forward,
+                    "toolbar-forward",
+                    can_go_forward,
+                    BrowserShell::go_forward,
+                    shell,
+                    cx,
+                ))
+                .child(navigation(
+                    "reload",
+                    reload_icon,
+                    reload_label,
+                    shell.navigation_controls.is_some(),
+                    BrowserShell::reload,
+                    shell,
+                    cx,
+                )),
         )
+        .child(address_bar::render(shell, layout.bar, cx))
+        .child(
+            control(
+                "settings-menu",
+                Icon::Menu,
+                shell.localization.text("toolbar-settings"),
+                true,
+            )
+            .absolute()
+            .left(px(layout.menu_left))
+            .top(px(address_layout::BAR_TOP))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _, window, cx| {
+                    cx.stop_propagation();
+                    if let Some(browser_window) = window.window_handle().downcast::<BrowserShell>()
+                    {
+                        cx.defer(move |cx| settings::open(browser_window, cx));
+                    }
+                }),
+            ),
+        )
+}
+
+fn control(id: &'static str, icon: Icon, label: String, enabled: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .size(px(address_layout::CONTROL_SIZE))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .when(enabled, |button| {
+            button
+                .cursor_pointer()
+                .hover(|style| style.bg(rgba(chrome::HOVER)))
+                .active(|style| style.bg(rgba(chrome::PRESSED)))
+        })
+        .tooltip(move |_, cx| cx.new(|_| Tooltip(label.clone())).into())
+        .child(chrome::icon(
+            icon,
+            chrome::tint(chrome::MUTED, if enabled { 1. } else { 0.35 }),
+        ))
+}
+
+fn navigation(
+    id: &'static str,
+    icon: Icon,
+    label: &str,
+    enabled: bool,
+    action: fn(&mut BrowserShell),
+    shell: &BrowserShell,
+    cx: &mut Context<BrowserShell>,
+) -> Stateful<Div> {
+    control(id, icon, shell.localization.text(label), enabled).on_mouse_down(
+        MouseButton::Left,
+        cx.listener(move |shell, _, _, cx| {
+            cx.stop_propagation();
+            if enabled {
+                action(shell);
+            }
+        }),
+    )
 }

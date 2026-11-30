@@ -1,27 +1,34 @@
 use super::BrowserShell;
+use crate::browser_shell::chrome::{self, Icon, Tooltip};
 use gpui::{prelude::*, *};
 
-pub(super) struct Tooltip(pub(super) String);
-
-impl Render for Tooltip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .bg(rgb(0x292d33))
-            .border_1()
-            .border_color(rgb(0x505762))
-            .text_sm()
-            .text_color(rgb(0xe6e7e9))
-            .child(self.0.clone())
-    }
-}
-
-/// Fixed size tiles flow into another row as the sidebar narrows.
-pub(super) fn render(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl IntoElement {
-    let mut grid = div().id("pinned-tabs").flex().flex_wrap().gap_1();
-    for tab in shell.tabs.iter().filter(|tab| tab.pinned_url.is_some()) {
+pub(super) fn render(
+    shell: &BrowserShell,
+    width: f32,
+    cx: &mut Context<BrowserShell>,
+) -> Option<impl IntoElement> {
+    const GAP: f32 = 5.;
+    const MIN_TILE_WIDTH: f32 = 40.;
+    let columns = ((width + GAP) / (MIN_TILE_WIDTH + GAP)).floor().max(1.);
+    let tile_width = ((width + GAP) / columns - GAP).floor();
+    let mut tabs = shell
+        .tabs
+        .iter()
+        .filter(|tab| tab.pinned_url.is_some())
+        .peekable();
+    tabs.peek()?;
+    let accent = Hsla::from(rgb(shell.appearance.theme.accent()));
+    let mut grid = div()
+        .id("pinned-tabs")
+        .flex()
+        .flex_wrap()
+        .flex_shrink_0()
+        .gap(px(GAP))
+        .pb(px(8.))
+        .mb(px(4.))
+        .border_b_1()
+        .border_color(rgba(chrome::LINE));
+    for tab in tabs {
         let id = tab.id;
         let active = id == shell.active_tab;
         let favicon = shell.favicons.borrow().get(&id).cloned();
@@ -33,15 +40,25 @@ pub(super) fn render(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
         grid = grid.child(
             div()
                 .id(ElementId::Name(format!("pinned-tab-{id}").into()))
-                .size(px(40.))
+                .w(px(tile_width))
+                .h(px(36.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(8.))
+                .rounded(px(9.))
                 .border_1()
-                .border_color(rgb(if active { 0x9d704e } else { 0x454a50 }))
-                .bg(rgb(if active { 0x45404a } else { 0x34373d }))
-                .hover(|style| style.bg(rgb(0x50535a)))
+                .border_color(if active {
+                    accent.opacity(0.27)
+                } else {
+                    rgba(chrome::LINE).into()
+                })
+                .bg(if active {
+                    accent.opacity(0.155)
+                } else {
+                    chrome::tint(0xffffff, 0.035)
+                })
+                .hover(|style| style.bg(rgba(chrome::HOVER)))
+                .active(|style| style.bg(rgba(chrome::PRESSED)))
                 .cursor_pointer()
                 .tooltip(move |_, cx| cx.new(|_| Tooltip(tooltip.clone())).into())
                 .on_mouse_down(
@@ -59,19 +76,11 @@ pub(super) fn render(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
                         cx.notify();
                     }),
                 )
-                .child(
-                    div()
-                        .size(px(20.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .overflow_hidden()
-                        .when_some(favicon, |tile, icon| tile.child(img(icon).size(px(20.))))
-                        .when(!shell.favicons.borrow().contains_key(&id), |tile| {
-                            tile.text_color(rgb(0xc7ccd3)).child("◉")
-                        }),
-                ),
+                .child(match favicon {
+                    Some(icon) => img(icon).size(px(17.)).into_any_element(),
+                    None => chrome::icon(Icon::Pin, accent).into_any_element(),
+                }),
         );
     }
-    grid
+    Some(grid)
 }

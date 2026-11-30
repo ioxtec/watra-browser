@@ -7,6 +7,7 @@ mod browser_shell;
 mod diagnostics;
 mod history;
 mod localization;
+mod motion;
 mod platform;
 mod renderer_host;
 mod session_store;

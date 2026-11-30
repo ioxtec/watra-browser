@@ -1,6 +1,24 @@
+pub(super) fn is_blank(raw: &str) -> bool {
+    raw.starts_with("data:") || raw == "about:blank"
+}
+
+/// Keep the idle label compact while preserving the host and any explicit port.
+pub(super) fn location_label(raw: &str) -> String {
+    let Ok(url) = url::Url::parse(raw) else {
+        return raw.to_owned();
+    };
+    let Some(host) = url.host_str() else {
+        return raw.to_owned();
+    };
+    match url.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_owned(),
+    }
+}
+
 /// Render international characters in a web URL without changing its navigable form.
 pub(super) fn format(raw: &str, new_tab_label: &str) -> String {
-    if raw.starts_with("data:") || raw == "about:blank" {
+    if is_blank(raw) {
         return new_tab_label.to_owned();
     }
     let Some((scheme, remainder)) = raw.split_once("://") else {

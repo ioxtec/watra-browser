@@ -1,5 +1,6 @@
 mod address_bar;
 mod address_display;
+mod chrome;
 mod new_tab;
 mod pinned_tabs;
 mod sidebar;
@@ -15,6 +16,7 @@ pub(crate) use sidebar_tracking::spawn as start_pointer_tracking;
 use crate::{
     browser_session::NavigationCore,
     localization::Localization,
+    motion::Transition,
     renderer_host::{RendererHost, RendererLayout},
     session_store::{
         MAX_RECENTLY_CLOSED_TABS, MAX_SIDEBAR_WIDTH, MAX_TABS_PER_SPACE, MIN_SIDEBAR_WIDTH,
@@ -96,6 +98,9 @@ pub(crate) struct BrowserShell {
     renderer: Box<dyn RendererHost>,
     sidebar_open: bool,
     sidebar_width: f32,
+    sidebar_transition: Transition,
+    sidebar_progress: f32,
+    reduce_motion: bool,
     resizing_sidebar: bool,
     resize_offset: f32,
     divider_hovered: bool,
@@ -103,7 +108,9 @@ pub(crate) struct BrowserShell {
     address_editing: std::rc::Rc<Cell<bool>>,
     rendered_address_editing: bool,
     address_hovered: bool,
-    address_hover_generation: usize,
+    address_hover: Transition,
+    address_hover_progress: f32,
+    navigation_controls: Option<(bool, bool, bool)>,
     address_focus_pending: bool,
     address_url: String,
     address_editor_url: String,
@@ -111,7 +118,6 @@ pub(crate) struct BrowserShell {
     pub(crate) tabs: Vec<BrowserTab>,
     recently_closed: Vec<SavedClosedTab>,
     pub(crate) active_tab: u64,
-    hovered_tab: Option<u64>,
     next_tab_id: u64,
     profile_id: String,
     space_id: String,
@@ -154,7 +160,7 @@ impl BrowserShell {
         let address_url = restored_url
             .map(|url| address_display::format(url, &new_tab_label))
             .unwrap_or_else(|| localization.text("address-placeholder"));
-        let address_editor_url = restored_url.unwrap_or(&new_tab_label).to_owned();
+        let address_editor_url = restored_url.unwrap_or_default().to_owned();
         let tabs = space.tabs.iter().map(BrowserTab::from).collect();
         let inactive_spaces = saved
             .spaces
@@ -179,6 +185,9 @@ impl BrowserShell {
                     .sidebar_width
                     .clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH),
             ),
+            sidebar_transition: Transition::new(f32::from(saved.sidebar_open)),
+            sidebar_progress: f32::from(saved.sidebar_open),
+            reduce_motion: false,
             resizing_sidebar: false,
             resize_offset: 0.,
             divider_hovered: false,
@@ -187,14 +196,15 @@ impl BrowserShell {
             pending_address_navigation: address.pending_navigation,
             rendered_address_editing: false,
             address_hovered: false,
-            address_hover_generation: 0,
+            address_hover: Transition::new(0.),
+            address_hover_progress: 0.,
+            navigation_controls: None,
             address_focus_pending: false,
             address_url,
             address_editor_url,
             tabs,
             recently_closed: space.recently_closed.clone(),
             active_tab: space.active_tab_id,
-            hovered_tab: None,
             next_tab_id: saved.next_tab_id,
             profile_id: saved.profile_id.clone(),
             space_id: space.id.clone(),
@@ -229,7 +239,39 @@ impl BrowserShell {
     }
 
     pub(crate) fn set_sidebar_open(&mut self, open: bool) {
-        self.sidebar_open = open;
+        if self.sidebar_open != open {
+            self.sidebar_open = open;
+            self.resizing_sidebar = false;
+            self.divider_hovered = false;
+            self.space_picker_open &= open;
+            self.sidebar_transition
+                .animate_to(f32::from(open), if self.reduce_motion { 0 } else { 220 });
+            self.sidebar_progress = self.sidebar_transition.value();
+        }
+    }
+
+    fn set_address_hovered(&mut self, hovered: bool) {
+        self.address_hovered = hovered;
+        self.address_hover
+            .animate_to(f32::from(hovered), if self.reduce_motion { 0 } else { 130 });
+    }
+
+    fn sidebar_full_width(&self, viewport_width: f32) -> f32 {
+        self.sidebar_width.clamp(
+            f32::from(MIN_SIDEBAR_WIDTH),
+            maximum_sidebar_width(viewport_width),
+        )
+    }
+
+    fn visible_sidebar_width(&self, viewport_width: f32) -> f32 {
+        (self.sidebar_full_width(viewport_width) * self.sidebar_progress).round()
+    }
+
+    fn navigation_state(&self) -> Option<watra_engine_api::BrowserSnapshot> {
+        self.navigation_core
+            .borrow()
+            .as_ref()
+            .map(BrowserCore::snapshot)
     }
 
     pub(crate) fn detach_sessions_for_shutdown(&mut self) {
@@ -282,12 +324,7 @@ impl BrowserShell {
         RendererLayout {
             viewport_width: f32::from(window.viewport_size().width),
             viewport_height: f32::from(window.viewport_size().height),
-            sidebar_open: self.sidebar_open,
-            sidebar_width: effective_sidebar_width(
-                self.sidebar_open,
-                self.sidebar_width,
-                f32::from(window.viewport_size().width),
-            ),
+            sidebar_width: self.visible_sidebar_width(f32::from(window.viewport_size().width)),
         }
     }
 
@@ -304,10 +341,6 @@ impl BrowserShell {
         self.renderer.begin_window_drag(window, cx);
     }
 
-    pub(crate) fn can_start_window_drag(&self, x: f32, y: f32, viewport_width: f32) -> bool {
-        self.renderer.can_start_window_drag(x, y, viewport_width)
-    }
-
     pub(crate) fn go_back(&mut self) {
         self.run_navigation_command(|core| core.go_back());
     }
@@ -317,7 +350,13 @@ impl BrowserShell {
     }
 
     pub(crate) fn reload(&mut self) {
-        self.run_navigation_command(|core| core.reload());
+        self.run_navigation_command(|core| {
+            if core.snapshot().is_loading {
+                core.stop()
+            } else {
+                core.reload()
+            }
+        });
     }
 
     pub(crate) fn navigate_to(&mut self, url: &str) {
@@ -393,6 +432,10 @@ impl BrowserShell {
             // Keep the new tab in the model while its CEF context initializes.
             self.initialize_renderer(window);
         }
+        if self.address_editing.replace(false) {
+            self.sync_renderer_layout(window);
+        }
+        self.address_focus_pending = false;
         if let Some(url) = url {
             self.address_url = address_display::format(url, &self.localization.text("new-tab"));
             self.set_renderer_address(url);
@@ -400,7 +443,7 @@ impl BrowserShell {
             self.rendered_address_editing = false;
         } else {
             self.address_url = self.localization.text("address-placeholder");
-            self.set_renderer_address(&self.localization.text("new-tab"));
+            self.set_renderer_address("");
             self.focus_address();
         }
     }
@@ -846,6 +889,8 @@ impl BrowserShell {
             self.renderer.activate_tab(next);
             self.address_url = self.display_current_url();
             self.set_renderer_current_address();
+            self.address_editing.set(false);
+            self.address_focus_pending = false;
             let needs_renderer = self.navigation_core.borrow().is_none();
             if needs_renderer {
                 self.initialize_renderer(window);
@@ -878,11 +923,8 @@ impl BrowserShell {
 
     fn set_renderer_current_address(&mut self) {
         let value = match self.tab_page_url(self.active_tab) {
-            Some(url) if url.starts_with("data:") || url == "about:blank" => {
-                self.localization.text("new-tab")
-            }
-            Some(url) => url,
-            None => self.localization.text("address-placeholder"),
+            Some(url) if !address_display::is_blank(&url) => url,
+            _ => String::new(),
         };
         self.set_renderer_address(&value);
     }
@@ -1043,35 +1085,21 @@ pub(super) fn maximum_sidebar_width(available_width: f32) -> f32 {
     (available_width - 320.).clamp(f32::from(MIN_SIDEBAR_WIDTH), f32::from(MAX_SIDEBAR_WIDTH))
 }
 
-pub(super) fn effective_sidebar_width(
-    open: bool,
-    requested_width: f32,
-    available_width: f32,
-) -> f32 {
-    if open {
-        requested_width.clamp(
-            f32::from(MIN_SIDEBAR_WIDTH),
-            maximum_sidebar_width(available_width),
-        )
-    } else {
-        0.
-    }
-}
-
 impl Render for BrowserShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Reserve a separate content region for the native CEF child view.
+        let viewport_width = f32::from(window.viewport_size().width);
+        let sidebar_width = self.visible_sidebar_width(viewport_width);
+        let layout = crate::address_layout::ChromeLayout::new(viewport_width, sidebar_width);
         div()
             .relative()
             .size_full()
             .flex()
             .flex_col()
             .bg(rgb(self.appearance.theme.background()))
-            // Use an explicit system-installed family while validating text rendering.
             .text_size(px(15.))
-            .text_color(rgb(0xe6e7e9))
-            .child(toolbar::render(self, window, cx))
-            .child(sidebar::render(self, window, cx))
+            .text_color(rgb(chrome::TEXT))
+            .child(toolbar::render(self, layout, cx))
+            .child(sidebar::render(self, sidebar_width, viewport_width, cx))
     }
 }
 

@@ -1,56 +1,91 @@
-/// Geometry shared by the GPUI address display and the native editor.
-pub(crate) const BAR_TOP: f32 = 13.;
+/// Shared window geometry for GPUI, the AppKit editor and the native CEF view.
+pub(crate) const TOOLBAR_HEIGHT: f32 = 54.;
+pub(crate) const BAR_TOP: f32 = 12.;
 pub(crate) const BAR_HEIGHT: f32 = 30.;
+pub(crate) const ADDRESS_ICON_INSET: f32 = 13.;
+pub(crate) const ADDRESS_TEXT_INSET: f32 = 34.;
+pub(crate) const ADDRESS_FONT_SIZE: f32 = 13.;
+pub(crate) const PAGE_INSET: f32 = 8.;
+pub(crate) const PAGE_RADIUS: f32 = 12.;
+pub(crate) const TOGGLE_LEFT: f32 = 87.;
+pub(crate) const CONTROL_SIZE: f32 = 30.;
+pub(crate) const CONTROL_GAP: f32 = 3.;
+pub(crate) const CONTROL_STEP: f32 = CONTROL_SIZE + CONTROL_GAP;
+const NAV_MIN_LEFT: f32 = 128.;
 
 #[derive(Clone, Copy)]
-pub(crate) struct AddressBarBounds {
+pub(crate) struct HorizontalBounds {
     pub(crate) left: f32,
     pub(crate) width: f32,
 }
 
-impl AddressBarBounds {
+impl HorizontalBounds {
     pub(crate) fn right(self) -> f32 {
         self.left + self.width
-    }
-
-    pub(crate) fn text_left(self, secure: bool) -> f32 {
-        // Eight points of padding, then 16-point icons with eight-point gaps.
-        self.left + if secure { 56. } else { 32. }
-    }
-}
-
-pub(crate) fn address_bar(viewport_width: f32, effective_sidebar_width: f32) -> AddressBarBounds {
-    let cef_left = effective_sidebar_width + 9.;
-    let cef_width = (viewport_width - cef_left - 16.).max(0.);
-    let width = cef_width * 0.7;
-    AddressBarBounds {
-        left: cef_left + (cef_width - width) / 2.,
-        width,
     }
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct AddressEditorBounds {
-    pub(crate) left: f32,
+pub(crate) struct ChromeLayout {
+    pub(crate) navigation_left: f32,
+    pub(crate) menu_left: f32,
+    pub(crate) bar: HorizontalBounds,
+    pub(crate) page: HorizontalBounds,
+    viewport_width: f32,
+}
+
+impl ChromeLayout {
+    pub(crate) fn new(viewport_width: f32, sidebar_width: f32) -> Self {
+        let page = HorizontalBounds {
+            left: sidebar_width + PAGE_INSET,
+            width: (viewport_width - sidebar_width - 2. * PAGE_INSET).max(1.),
+        };
+        let navigation_left = (page.left + PAGE_INSET).max(NAV_MIN_LEFT);
+        let menu_left = viewport_width - PAGE_INSET - PAGE_INSET - CONTROL_SIZE;
+        let min_left = navigation_left + 3. * CONTROL_STEP + 10.;
+        let max_right = menu_left - 12.;
+        let width = (page.width * 0.54)
+            .clamp(240., 520.)
+            .min((max_right - min_left).max(1.));
+        let center = page.left + page.width / 2.;
+        let bar = HorizontalBounds {
+            left: (center - width / 2.).clamp(min_left, (max_right - width).max(min_left)),
+            width,
+        };
+        Self {
+            navigation_left,
+            menu_left,
+            bar,
+            page,
+            viewport_width,
+        }
+    }
+
+    pub(crate) fn editor(self, progress: f32) -> EditorBounds {
+        let expanded_width = (self.bar.width + 104.)
+            .max(420.)
+            .min(self.viewport_width - 2. * PAGE_INSET);
+        let center = self.bar.left + self.bar.width / 2.;
+        let expanded_left = (center - expanded_width / 2.).clamp(
+            PAGE_INSET,
+            self.viewport_width - PAGE_INSET - expanded_width,
+        );
+        EditorBounds {
+            horizontal: HorizontalBounds {
+                left: self.bar.left + (expanded_left - self.bar.left) * progress,
+                width: self.bar.width + (expanded_width - self.bar.width) * progress,
+            },
+            top: BAR_TOP,
+            height: BAR_HEIGHT + 70. * progress,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct EditorBounds {
+    pub(crate) horizontal: HorizontalBounds,
     pub(crate) top: f32,
-    pub(crate) width: f32,
     pub(crate) height: f32,
-}
-
-impl AddressEditorBounds {
-    pub(crate) fn right(self) -> f32 {
-        self.left + self.width
-    }
-}
-
-pub(crate) fn address_editor(bar: AddressBarBounds) -> AddressEditorBounds {
-    // A narrow margin makes the idle bar appear to expand into the editor.
-    AddressEditorBounds {
-        left: bar.left - 12.,
-        top: BAR_TOP - 3.,
-        width: bar.width + 24.,
-        height: 190.,
-    }
 }
 
 #[cfg(test)]
@@ -58,21 +93,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn editor_expands_around_centered_address_bar() {
-        let bar = address_bar(1200., 240.);
-        let editor = address_editor(bar);
-
-        assert_eq!(bar.left, 389.25);
-        assert_eq!(bar.width, 654.5);
-        assert_eq!(editor.left, 377.25);
-        assert_eq!(editor.right(), bar.right() + 12.);
-        assert_eq!(editor.top, BAR_TOP - 3.);
+    fn toolbar_controls_do_not_overlap_at_supported_window_and_sidebar_sizes() {
+        for viewport in [760., 1100., 1800.] {
+            for sidebar in [0., 42., 240., 360.] {
+                let layout = ChromeLayout::new(viewport, sidebar);
+                assert!(layout.bar.left > layout.navigation_left + 3. * CONTROL_STEP);
+                assert!(layout.bar.right() < layout.menu_left);
+                assert_eq!(layout.page.left, sidebar + PAGE_INSET);
+                assert_eq!(layout.page.right(), viewport - PAGE_INSET);
+            }
+        }
     }
 
     #[test]
-    fn text_origin_accounts_for_security_icon() {
-        let bar = address_bar(1200., 240.);
-        assert_eq!(bar.text_left(false), 421.25);
-        assert_eq!(bar.text_left(true), 445.25);
+    fn editor_expands_from_the_bar_without_leaving_the_window() {
+        let layout = ChromeLayout::new(760., 360.);
+        assert_eq!(layout.editor(0.).horizontal.left, layout.bar.left);
+        assert_eq!(layout.editor(0.).horizontal.width, layout.bar.width);
+        let expanded = layout.editor(1.);
+        assert!(expanded.horizontal.width > layout.bar.width);
+        assert!(expanded.horizontal.right() <= 760. - PAGE_INSET);
+        assert_eq!(expanded.top, BAR_TOP);
+        assert_eq!(expanded.height, 100.);
     }
 }

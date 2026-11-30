@@ -1,0 +1,180 @@
+use gpui::{prelude::*, *};
+
+pub(super) const TEXT: u32 = 0xf1eded;
+pub(super) const MUTED: u32 = 0xbdb7bc;
+pub(super) const DIM: u32 = 0xa09aa2;
+pub(super) const LINE: u32 = 0xffffff12;
+pub(super) const HOVER: u32 = 0xffffff10;
+pub(super) const PRESSED: u32 = 0xffffff20;
+
+pub(super) fn tint(color: u32, opacity: f32) -> Hsla {
+    Hsla::from(rgb(color)).opacity(opacity)
+}
+
+pub(super) struct Tooltip(pub(super) String);
+
+impl Render for Tooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .bg(rgb(0x302b32))
+            .border_1()
+            .border_color(rgba(LINE))
+            .text_sm()
+            .text_color(rgb(TEXT))
+            .child(self.0.clone())
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Icon {
+    Back,
+    Forward,
+    Reload,
+    Sidebar,
+    Menu,
+    Search,
+    Site,
+    Insecure,
+    Tab,
+    Pin,
+    Close,
+    Add,
+}
+
+pub(super) fn icon(icon: Icon, color: impl Into<Hsla>) -> impl IntoElement {
+    let color = color.into();
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let p = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
+            let mut path = PathBuilder::stroke(px(1.25));
+            match icon {
+                Icon::Back | Icon::Forward => {
+                    let x = |x| {
+                        if matches!(icon, Icon::Forward) {
+                            16. - x
+                        } else {
+                            x
+                        }
+                    };
+                    path.move_to(p(x(8.), 3.5));
+                    path.line_to(p(x(3.5), 8.));
+                    path.line_to(p(x(8.), 12.5));
+                    path.move_to(p(x(4.), 8.));
+                    path.line_to(p(x(13.), 8.));
+                }
+                Icon::Reload => {
+                    path.move_to(p(12.5, 5.));
+                    path.cubic_bezier_to(p(8., 2.75), p(11.25, 3.5), p(10., 2.75));
+                    path.cubic_bezier_to(p(8., 13.25), p(1., 2.75), p(1., 13.25));
+                    path.cubic_bezier_to(p(13., 9.5), p(10.5, 13.25), p(12.25, 11.75));
+                    path.move_to(p(13., 2.));
+                    path.line_to(p(13., 5.75));
+                    path.line_to(p(9.25, 5.75));
+                }
+                Icon::Sidebar => {
+                    path.move_to(p(3.5, 3.));
+                    path.line_to(p(12.5, 3.));
+                    path.curve_to(p(14.5, 5.), p(14.5, 3.));
+                    path.line_to(p(14.5, 11.));
+                    path.curve_to(p(12.5, 13.), p(14.5, 13.));
+                    path.line_to(p(3.5, 13.));
+                    path.curve_to(p(1.5, 11.), p(1.5, 13.));
+                    path.line_to(p(1.5, 5.));
+                    path.curve_to(p(3.5, 3.), p(1.5, 3.));
+                    path.move_to(p(5.75, 3.5));
+                    path.line_to(p(5.75, 12.5));
+                }
+                Icon::Menu => {
+                    for x in [3., 8., 13.] {
+                        path.move_to(p(x - 0.5, 8.));
+                        path.line_to(p(x + 0.5, 8.));
+                    }
+                }
+                Icon::Search => {
+                    circle(&mut path, p, 7., 7., 4.3);
+                    path.move_to(p(10.2, 10.2));
+                    path.line_to(p(13.6, 13.6));
+                }
+                Icon::Site => {
+                    circle(&mut path, p, 8., 8., 5.5);
+                    path.move_to(p(2.5, 8.));
+                    path.line_to(p(13.5, 8.));
+                    path.move_to(p(8., 2.5));
+                    path.cubic_bezier_to(p(8., 13.5), p(4.3, 5.5), p(4.3, 10.5));
+                    path.cubic_bezier_to(p(8., 2.5), p(11.7, 10.5), p(11.7, 5.5));
+                }
+                Icon::Insecure => {
+                    path.move_to(p(8., 2.2));
+                    path.line_to(p(14.5, 13.));
+                    path.line_to(p(1.5, 13.));
+                    path.close();
+                    path.move_to(p(8., 5.8));
+                    path.line_to(p(8., 9.));
+                    path.move_to(p(8., 10.5));
+                    path.line_to(p(8., 11.3));
+                }
+                Icon::Tab => {
+                    path.move_to(p(4., 3.));
+                    path.line_to(p(12., 3.));
+                    path.curve_to(p(13., 4.), p(13., 3.));
+                    path.line_to(p(13., 12.));
+                    path.curve_to(p(12., 13.), p(13., 13.));
+                    path.line_to(p(4., 13.));
+                    path.curve_to(p(3., 12.), p(3., 13.));
+                    path.line_to(p(3., 4.));
+                    path.curve_to(p(4., 3.), p(3., 3.));
+                    path.move_to(p(3., 6.));
+                    path.line_to(p(13., 6.));
+                }
+                Icon::Pin => {
+                    path.move_to(p(5., 3.));
+                    path.line_to(p(11., 3.));
+                    path.line_to(p(10., 7.));
+                    path.line_to(p(12., 9.));
+                    path.line_to(p(12., 10.));
+                    path.line_to(p(4., 10.));
+                    path.line_to(p(4., 9.));
+                    path.line_to(p(6., 7.));
+                    path.close();
+                    path.move_to(p(8., 10.));
+                    path.line_to(p(8., 14.));
+                }
+                Icon::Close => {
+                    path.move_to(p(4.75, 4.75));
+                    path.line_to(p(11.25, 11.25));
+                    path.move_to(p(11.25, 4.75));
+                    path.line_to(p(4.75, 11.25));
+                }
+                Icon::Add => {
+                    path.move_to(p(3.5, 8.));
+                    path.line_to(p(12.5, 8.));
+                    path.move_to(p(8., 3.5));
+                    path.line_to(p(8., 12.5));
+                }
+            }
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color);
+            }
+        },
+    )
+    .size(px(16.))
+}
+
+fn circle(
+    path: &mut PathBuilder,
+    point: impl Fn(f32, f32) -> Point<Pixels>,
+    x: f32,
+    y: f32,
+    r: f32,
+) {
+    path.move_to(point(x + r, y));
+    for step in 1..24 {
+        let angle = std::f32::consts::TAU * step as f32 / 24.;
+        path.line_to(point(x + r * angle.cos(), y + r * angle.sin()));
+    }
+    path.close();
+}

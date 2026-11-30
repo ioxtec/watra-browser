@@ -1,12 +1,26 @@
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Destination {
+    Location(url::Url),
+    Search(url::Url),
+}
+
+impl Destination {
+    pub(crate) fn into_url(self) -> url::Url {
+        match self {
+            Self::Location(url) | Self::Search(url) => url,
+        }
+    }
+}
+
 /// Turn address-bar input into a web destination without accepting local or script URLs.
-pub(crate) fn navigation_target(input: &str) -> Option<url::Url> {
+pub(crate) fn navigation_target(input: &str) -> Option<Destination> {
     let value = input.trim();
     if value.is_empty() {
         return None;
     }
     if let Ok(parsed) = url::Url::parse(value) {
         if matches!(parsed.scheme(), "http" | "https") {
-            return Some(parsed);
+            return Some(Destination::Location(parsed));
         }
         // A dotted scheme can be a host with a port, such as example.com:8080.
         if !parsed.scheme().contains('.') && parsed.scheme() != "localhost" {
@@ -24,31 +38,46 @@ pub(crate) fn navigation_target(input: &str) -> Option<url::Url> {
         && let Ok(parsed) = url::Url::parse(&format!("https://{value}"))
         && parsed.host_str().is_some()
     {
-        return Some(parsed);
+        return Some(Destination::Location(parsed));
     }
     search_target(value)
 }
 
-fn search_target(value: &str) -> Option<url::Url> {
+fn search_target(value: &str) -> Option<Destination> {
     let mut target = url::Url::parse("https://www.google.com/search").ok()?;
     target.query_pairs_mut().append_pair("q", value);
-    Some(target)
+    Some(Destination::Search(target))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::navigation_target;
+    use super::{Destination, navigation_target};
+
+    fn url(input: &str) -> url::Url {
+        navigation_target(input).unwrap().into_url()
+    }
+
+    #[test]
+    fn identifies_the_action_shown_to_the_user() {
+        assert!(matches!(
+            navigation_target("wikipedia.org"),
+            Some(Destination::Location(_))
+        ));
+        assert!(matches!(
+            navigation_target("rust browser"),
+            Some(Destination::Search(_))
+        ));
+        assert!(matches!(
+            navigation_target("https://www.google.com/search?q=rust"),
+            Some(Destination::Location(_))
+        ));
+    }
 
     #[test]
     fn normalizes_host_and_accepts_explicit_web_schemes() {
+        assert_eq!(url(" wikipedia.org ").as_str(), "https://wikipedia.org/");
         assert_eq!(
-            navigation_target(" wikipedia.org ").unwrap().as_str(),
-            "https://wikipedia.org/"
-        );
-        assert_eq!(
-            navigation_target("HTTP://example.com/path")
-                .unwrap()
-                .as_str(),
+            url("HTTP://example.com/path").as_str(),
             "http://example.com/path"
         );
     }
@@ -61,7 +90,7 @@ mod tests {
             "mailto:foo@example.com",
             "file:///private/example.txt",
         ] {
-            let target = navigation_target(input).unwrap();
+            let target = url(input);
             assert_eq!(target.host_str(), Some("www.google.com"));
             assert_eq!(
                 target.query_pairs().find(|(key, _)| key == "q").unwrap().1,
@@ -73,17 +102,11 @@ mod tests {
     #[test]
     fn host_with_port_remains_a_web_destination() {
         assert_eq!(
-            navigation_target("example.com:8080/path").unwrap().as_str(),
+            url("example.com:8080/path").as_str(),
             "https://example.com:8080/path"
         );
-        assert_eq!(
-            navigation_target("LOCALHOST:3000").unwrap().as_str(),
-            "https://localhost:3000/"
-        );
-        assert_eq!(
-            navigation_target("[::1]:3000").unwrap().as_str(),
-            "https://[::1]:3000/"
-        );
+        assert_eq!(url("LOCALHOST:3000").as_str(), "https://localhost:3000/");
+        assert_eq!(url("[::1]:3000").as_str(), "https://[::1]:3000/");
     }
 
     #[test]

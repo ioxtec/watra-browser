@@ -69,7 +69,7 @@ impl SpaceTheme {
 
     pub(crate) fn background(self) -> u32 {
         match self {
-            Self::Slate => 0x202328,
+            Self::Slate => 0x262329,
             Self::Rose => 0x30242c,
             Self::Lavender => 0x29263a,
             Self::Ocean => 0x202c38,

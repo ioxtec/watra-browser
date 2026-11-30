@@ -1,23 +1,9 @@
-use super::BrowserShell;
+use super::{
+    BrowserShell,
+    chrome::{self, Icon, Tooltip},
+};
 use crate::space_appearance::{SpaceIcon, SpaceTheme};
 use gpui::{prelude::*, *};
-
-struct SpaceNameTooltip(String);
-
-impl Render for SpaceNameTooltip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .bg(rgb(0x292d33))
-            .border_1()
-            .border_color(rgb(0x505762))
-            .text_sm()
-            .text_color(rgb(0xe6e7e9))
-            .child(self.0.clone())
-    }
-}
 
 /// Keep space navigation anchored below the tab list, as a compact icon dock.
 pub(super) fn dock(
@@ -35,13 +21,13 @@ pub(super) fn dock(
     let new_space_label = shell.localization.text("new-space");
     div()
         .id("space-dock")
-        .h(px(46.))
+        .h(px(38.))
         .flex_shrink_0()
         .flex()
         .items_center()
         .gap_1()
         .border_t_1()
-        .border_color(rgb(0x41464e))
+        .border_color(rgba(chrome::LINE))
         // Balance the add button so the space icons stay centered in the sidebar.
         .child(div().w(px(32.)).flex_shrink_0())
         .child(
@@ -67,11 +53,13 @@ pub(super) fn dock(
                         .cursor_pointer()
                         .text_size(px(18.))
                         .text_color(rgb(appearance.theme.accent()))
-                        .when(active, |button| button.bg(rgb(0x41464e)))
-                        .when(!active, |button| {
-                            button.hover(|style| style.bg(rgb(0x30363d)))
+                        .when(active, |button| {
+                            button.bg(chrome::tint(appearance.theme.accent(), 0.14))
                         })
-                        .tooltip(move |_, cx| cx.new(|_| SpaceNameTooltip(name.clone())).into())
+                        .when(!active, |button| {
+                            button.hover(|style| style.bg(rgba(chrome::HOVER)))
+                        })
+                        .tooltip(move |_, cx| cx.new(|_| Tooltip(name.clone())).into())
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |shell, _, window, cx| {
@@ -105,10 +93,8 @@ pub(super) fn dock(
                     .cursor_pointer()
                     .text_size(px(21.))
                     .text_color(rgb(0xb4bbc4))
-                    .hover(|style| style.bg(rgb(0x30363d)))
-                    .tooltip(move |_, cx| {
-                        cx.new(|_| SpaceNameTooltip(new_space_label.clone())).into()
-                    })
+                    .hover(|style| style.bg(rgba(chrome::HOVER)))
+                    .tooltip(move |_, cx| cx.new(|_| Tooltip(new_space_label.clone())).into())
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|shell, _, window, cx| {
@@ -117,7 +103,7 @@ pub(super) fn dock(
                             cx.notify();
                         }),
                     )
-                    .child("+"),
+                    .child(chrome::icon(Icon::Add, rgb(chrome::MUTED))),
             )
         })
         .when(!can_add, |dock| {
