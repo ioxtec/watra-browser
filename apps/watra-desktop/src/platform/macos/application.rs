@@ -213,13 +213,19 @@ pub(crate) fn run() {
         // initialize; retry without blocking GPUI's event loop.
         let renderer_retry_requested = quitting.clone();
         cx.spawn(async move |cx| {
-            while !renderer_retry_requested.get() {
+            loop {
                 gpui::Timer::after(std::time::Duration::from_millis(50)).await;
-                let _ = browser_window.update(cx, |shell, window, cx| {
-                    if shell.retry_pending_renderer(window) {
-                        cx.notify();
-                    }
-                });
+                if renderer_retry_requested.get()
+                    || browser_window
+                        .update(cx, |shell, window, cx| {
+                            if shell.retry_pending_renderer(window) {
+                                cx.notify();
+                            }
+                        })
+                        .is_err()
+                {
+                    break;
+                }
             }
         })
         .detach();

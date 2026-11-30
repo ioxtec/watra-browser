@@ -519,6 +519,9 @@ impl BrowserShell {
     }
 
     pub(crate) fn switch_space(&mut self, id: &str, window: &Window) {
+        if self.pending_space_id.as_deref() != Some(id) {
+            self.clear_pending_space_switch();
+        }
         if id != self.space_id {
             self.pending_tab_id = None;
         }
@@ -596,6 +599,8 @@ impl BrowserShell {
         self.set_renderer_current_address();
         self.address_editing.set(false);
         self.rendered_address_editing = false;
+        self.address_focus_pending = false;
+        self.pending_address_navigation.borrow_mut().take();
         if let Some(index) = self.space_order.iter().position(|space_id| space_id == id) {
             self.space_scroll.scroll_to_item(index);
         }
@@ -624,6 +629,7 @@ impl BrowserShell {
             return;
         }
         if space_id == self.space_id {
+            self.switch_space(space_id, window);
             self.navigate_from_address(url, window);
         } else {
             self.pending_space_navigation = Some((space_id.to_owned(), url.to_owned()));
@@ -654,7 +660,8 @@ impl BrowserShell {
     }
 
     pub(crate) fn switch_space_relative(&mut self, direction: isize, window: &Window) {
-        let Some(index) = self.space_order.iter().position(|id| id == &self.space_id) else {
+        let selected = self.pending_space_id.as_deref().unwrap_or(&self.space_id);
+        let Some(index) = self.space_order.iter().position(|id| id == selected) else {
             return;
         };
         let count = self.space_order.len() as isize;
@@ -700,11 +707,22 @@ impl BrowserShell {
             return;
         };
         let space = self.inactive_spaces.remove(index);
+        if self.pending_space_id.as_deref() == Some(id) {
+            self.clear_pending_space_switch();
+            self.pending_space_navigation = None;
+        }
         for tab in space.tabs {
             self.renderer.close_tab(tab.id);
             self.favicons.borrow_mut().remove(&tab.id);
         }
         self.space_order.retain(|space_id| space_id != id);
+    }
+
+    fn clear_pending_space_switch(&mut self) {
+        self.pending_space_id = None;
+        self.pending_space_focus = false;
+        self.pending_space_picker = false;
+        self.pending_closed_space_id = None;
     }
 
     pub(crate) fn activate_tab(&mut self, tab_id: u64, window: &Window) {

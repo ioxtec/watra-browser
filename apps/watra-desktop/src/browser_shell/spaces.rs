@@ -72,10 +72,8 @@ pub(super) fn dock(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl
                             MouseButton::Left,
                             cx.listener(move |shell, _, window, cx| {
                                 cx.stop_propagation();
-                                if !active {
-                                    shell.switch_space(&switch_id, window);
-                                    cx.notify();
-                                }
+                                shell.switch_space(&switch_id, window);
+                                cx.notify();
                             }),
                         )
                         // A secondary click edits the selected space's appearance.

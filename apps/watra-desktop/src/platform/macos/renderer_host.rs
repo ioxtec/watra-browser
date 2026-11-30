@@ -24,7 +24,7 @@ use raw_window_handle::{AppKitWindowHandle, RawWindowHandle};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
 };
 use watra_engine_api::BrowserEngine;
@@ -35,6 +35,57 @@ struct BrowserTab {
     browser: Browser,
     frame: Option<(f64, f64, f64)>,
     is_open: Rc<Cell<bool>>,
+}
+
+struct SpaceRequestContext {
+    context: cef::RequestContext,
+    ready: Rc<Cell<bool>>,
+    expected_cache_path: PathBuf,
+    verified: Cell<Option<bool>>,
+}
+
+impl SpaceRequestContext {
+    fn usable<'a>(
+        &self,
+        space_id: &str,
+        peers: impl Iterator<Item = &'a SpaceRequestContext>,
+    ) -> Option<cef::RequestContext> {
+        if !self.ready.get() {
+            return None;
+        }
+        let valid = self.verified.get().unwrap_or_else(|| {
+            let actual = CefString::from(&self.context.cache_path()).to_string();
+            let valid = self.context.is_global() == 0
+                && same_cache_path(&self.expected_cache_path, &actual)
+                && peers
+                    .filter(|peer| peer.verified.get() == Some(true))
+                    .all(|peer| {
+                        self.context
+                            .is_sharing_with(Some(&mut peer.context.clone()))
+                            == 0
+                    });
+            if !valid {
+                diagnostics::event(&format!("space.context.storage_mismatch id={space_id}"));
+            } else {
+                diagnostics::event(&format!("space.context.isolated id={space_id}"));
+            }
+            self.verified.set(Some(valid));
+            valid
+        });
+        valid.then(|| self.context.clone())
+    }
+}
+
+fn same_cache_path(expected: &Path, actual: &str) -> bool {
+    if actual.is_empty() {
+        return false;
+    }
+    let actual = Path::new(actual);
+    let expected = expected
+        .canonicalize()
+        .unwrap_or_else(|_| expected.to_owned());
+    let actual = actual.canonicalize().unwrap_or_else(|_| actual.to_owned());
+    expected == actual
 }
 
 cef::wrap_request_context_handler! {
@@ -63,7 +114,7 @@ pub(crate) struct CefRendererHost {
     address_labels: AddressLabels,
     page_events: PageEventQueue,
     profile_cache_root: PathBuf,
-    space_contexts: HashMap<String, (cef::RequestContext, Rc<Cell<bool>>)>,
+    space_contexts: HashMap<String, SpaceRequestContext>,
 }
 
 /// Dependencies shared with the application lifecycle and native address editor.
@@ -103,8 +154,13 @@ impl CefRendererHost {
     fn context_for_space(&mut self, space_id: &str) -> Option<cef::RequestContext> {
         // CEF initializes a new disk-backed context asynchronously. The shell
         // retries browser creation after this handler reports readiness.
-        if let Some((context, ready)) = self.space_contexts.get(space_id) {
-            return ready.get().then(|| context.clone());
+        if let Some(context) = self.space_contexts.get(space_id) {
+            return context.usable(
+                space_id,
+                self.space_contexts
+                    .iter()
+                    .filter_map(|(id, peer)| (id != space_id).then_some(peer)),
+            );
         }
         let cache_path = match SessionStore::space_cache_path(&self.profile_cache_root, space_id) {
             Ok(path) => path,
@@ -121,13 +177,18 @@ impl CefRendererHost {
         let ready = Rc::new(Cell::new(false));
         let mut handler = SpaceContextHandler::new(ready.clone());
         let context = cef::request_context_create_context(Some(&settings), Some(&mut handler))?;
-        let actual_path = CefString::from(&context.cache_path()).to_string();
-        diagnostics::event(&format!(
-            "space.context.created id={space_id} cache={actual_path}"
-        ));
-        self.space_contexts
-            .insert(space_id.to_owned(), (context.clone(), ready.clone()));
-        ready.get().then_some(context)
+        diagnostics::event(&format!("space.context.created id={space_id}"));
+        self.space_contexts.insert(
+            space_id.to_owned(),
+            SpaceRequestContext {
+                context,
+                ready,
+                expected_cache_path: cache_path,
+                verified: Cell::new(None),
+            },
+        );
+        // Reuse the same readiness and isolation checks even if CEF initializes inline.
+        self.context_for_space(space_id)
     }
 
     fn create_browser(
@@ -409,5 +470,19 @@ impl RendererHost for CefRendererHost {
         self.tabs.clear();
         self.space_contexts.clear();
         self.active_tab = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_cache_path;
+    use std::path::Path;
+
+    #[test]
+    fn a_space_context_must_use_its_own_persistent_cache() {
+        let expected = Path::new("/tmp/watra/profile/space-a");
+        assert!(same_cache_path(expected, "/tmp/watra/profile/space-a"));
+        assert!(!same_cache_path(expected, "/tmp/watra/profile/space-b"));
+        assert!(!same_cache_path(expected, ""));
     }
 }
