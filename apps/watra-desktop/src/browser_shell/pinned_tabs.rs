@@ -1,4 +1,5 @@
 use super::BrowserShell;
+use crate::address_suggestions::AddressAction;
 use gpui::Window;
 
 /// Compare hosts exactly, apart from the conventional www alias.
@@ -39,11 +40,14 @@ impl BrowserShell {
     }
 
     /// The native address editor queues submissions so tab policy runs here.
-    pub(crate) fn flush_address_navigation(&mut self, window: &Window) {
-        let pending = self.pending_address_navigation.borrow_mut().take();
-        if let Some(url) = pending {
-            self.navigate_from_address(&url, window);
+    pub(crate) fn flush_address_action(&mut self, window: &Window) -> bool {
+        let pending = self.pending_address_action.borrow_mut().take();
+        match pending {
+            Some(AddressAction::Navigate(url)) => self.navigate_from_address(&url, window),
+            Some(AddressAction::SwitchTab(id)) => self.activate_tab(id, window),
+            None => return false,
         }
+        true
     }
 
     pub(crate) fn navigate_from_address(&mut self, url: &str, window: &Window) {

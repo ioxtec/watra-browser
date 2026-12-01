@@ -3,6 +3,7 @@
 
 use crate::{
     address_layout::{ChromeLayout, PAGE_INSET, PAGE_RADIUS, TOOLBAR_HEIGHT},
+    address_suggestions::{AddressAction, TabCandidate},
     browser_session::PageEventQueue,
     browser_shell::FaviconStore,
     diagnostics,
@@ -110,7 +111,7 @@ pub(crate) struct CefRendererHost {
     browsers_closed: Rc<Cell<usize>>,
     favicons: FaviconStore,
     favicon_revision: Rc<Cell<usize>>,
-    pending_address_navigation: Rc<RefCell<Option<String>>>,
+    pending_address_action: Rc<RefCell<Option<AddressAction>>>,
     address_editing: Rc<Cell<bool>>,
     address_labels: AddressLabels,
     page_events: PageEventQueue,
@@ -123,7 +124,7 @@ pub(crate) struct CefRendererDependencies {
     pub(crate) runtime_browsers: Rc<RefCell<Vec<Browser>>>,
     pub(crate) browsers_created: Rc<Cell<usize>>,
     pub(crate) browsers_closed: Rc<Cell<usize>>,
-    pub(crate) pending_address_navigation: Rc<RefCell<Option<String>>>,
+    pub(crate) pending_address_action: Rc<RefCell<Option<AddressAction>>>,
     pub(crate) address_editing: Rc<Cell<bool>>,
     pub(crate) favicons: FaviconStore,
     pub(crate) favicon_revision: Rc<Cell<usize>>,
@@ -143,7 +144,7 @@ impl CefRendererHost {
             browsers_closed: dependencies.browsers_closed,
             favicons: dependencies.favicons,
             favicon_revision: dependencies.favicon_revision,
-            pending_address_navigation: dependencies.pending_address_navigation,
+            pending_address_action: dependencies.pending_address_action,
             address_editing: dependencies.address_editing,
             address_labels: dependencies.address_labels,
             page_events: dependencies.page_events,
@@ -278,7 +279,7 @@ impl CefRendererHost {
             self.address_editor = Some(unsafe {
                 AddressEditor::new(
                     parent.ns_view.as_ptr(),
-                    self.pending_address_navigation.clone(),
+                    self.pending_address_action.clone(),
                     self.address_editing.clone(),
                     self.address_labels.clone(),
                     layout,
@@ -425,12 +426,18 @@ impl RendererHost for CefRendererHost {
         tab.frame = Some(frame);
     }
 
-    fn focus_address(&self) {
+    fn focus_address(&self, tabs: Vec<TabCandidate>, tabs_only: bool) {
         if let Some(address) = &self.address_editor {
-            address.focus();
+            address.focus(tabs, tabs_only);
         } else {
             diagnostics::event("address.focus.renderer_unavailable");
         }
+    }
+
+    fn address_extra_rows(&self) -> usize {
+        self.address_editor
+            .as_ref()
+            .map_or(0, AddressEditor::extra_rows)
     }
 
     fn set_address(&self, url: &str) {

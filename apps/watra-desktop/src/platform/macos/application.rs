@@ -30,6 +30,7 @@ actions!(
     [
         Quit,
         FocusAddress,
+        SearchTabs,
         NewTab,
         CloseTab,
         ReopenTab,
@@ -69,6 +70,7 @@ pub(crate) fn run() {
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new("cmd-,", OpenSettings, None),
+            KeyBinding::new("cmd-shift-a", SearchTabs, None),
         ]);
         cx.set_menus(vec![Menu {
             name: "Watra".into(),
@@ -78,6 +80,7 @@ pub(crate) fn run() {
                     OpenSettings,
                 ),
                 MenuItem::action(localization.text("address-menu-open"), FocusAddress),
+                MenuItem::action(localization.text("address-tab-search"), SearchTabs),
                 MenuItem::action(localization.text("sidebar-toggle"), ToggleSidebar),
                 MenuItem::action(localization.text("history-menu-open"), OpenHistory),
                 MenuItem::action(localization.text("menu-reopen-tab"), ReopenTab),
@@ -154,7 +157,7 @@ pub(crate) fn run() {
         let navigation_core = Rc::new(RefCell::new(None));
         let shell_core = navigation_core.clone();
         let address_editing = Rc::new(Cell::new(false));
-        let pending_address_navigation = Rc::new(RefCell::new(None));
+        let pending_address_action = Rc::new(RefCell::new(None));
         let favicons = Rc::new(RefCell::new(std::collections::HashMap::new()));
         let favicon_revision = Rc::new(Cell::new(0));
         let page_events: PageEventQueue = Rc::new(RefCell::new(Vec::new()));
@@ -163,12 +166,15 @@ pub(crate) fn run() {
             search: localization.text("address-search"),
             open: localization.text("address-open"),
             dismiss: localization.text("address-dismiss"),
+            switch_tab: localization.text("address-switch-tab"),
+            tab_search: localization.text("address-tab-search"),
+            no_tabs: localization.text("address-no-tabs"),
         };
         let renderer = Box::new(CefRendererHost::new(CefRendererDependencies {
             runtime_browsers: runtime_browsers.clone(),
             browsers_created: browsers_created.clone(),
             browsers_closed: browsers_closed.clone(),
-            pending_address_navigation: pending_address_navigation.clone(),
+            pending_address_action: pending_address_action.clone(),
             address_editing: address_editing.clone(),
             favicons: favicons.clone(),
             favicon_revision: favicon_revision.clone(),
@@ -201,7 +207,7 @@ pub(crate) fn run() {
                             shell_core,
                             AddressInteraction {
                                 editing: address_editing,
-                                pending_navigation: pending_address_navigation,
+                                pending_action: pending_address_action,
                             },
                             favicons,
                             favicon_revision,
@@ -342,6 +348,14 @@ pub(crate) fn run() {
             cx.defer(move |cx| {
                 let _ = browser_window.update(cx, |shell, _, cx| {
                     shell.focus_address();
+                    cx.notify();
+                });
+            });
+        });
+        cx.on_action(move |_: &SearchTabs, cx| {
+            cx.defer(move |cx| {
+                let _ = browser_window.update(cx, |shell, _, cx| {
+                    shell.focus_tab_search();
                     cx.notify();
                 });
             });

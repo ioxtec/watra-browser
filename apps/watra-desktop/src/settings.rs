@@ -300,6 +300,7 @@ impl SettingsView {
                 .gap_1()
                 .child(self.value_row("settings-shortcut-settings", "⌘ ,".into()))
                 .child(self.value_row("settings-shortcut-address", "⌘ L".into()))
+                .child(self.value_row("address-tab-search", "⌘ ⇧ A".into()))
                 .child(self.value_row("settings-shortcut-new-tab", "⌘ T".into()))
                 .child(self.value_row("settings-shortcut-close-tab", "⌘ W".into()))
                 .child(self.value_row("settings-shortcut-reopen-tab", "⌘ ⇧ T".into()))

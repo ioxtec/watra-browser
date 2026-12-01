@@ -6061,6 +6061,7 @@ dependencies = [
 name = "watra-desktop"
 version = "0.1.0"
 dependencies = [
+ "block2",
  "cef",
  "cocoa",
  "fluent-bundle",

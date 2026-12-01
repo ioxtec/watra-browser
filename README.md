@@ -17,6 +17,8 @@ Pinned tabs appear as favicon tiles at the top of the sidebar and survive restar
 
 Use **Control-Tab** or **Control-Shift-Tab** to cycle through tabs in the active space. **Command-Shift-T** reopens the most recently closed web page from that space; the last 20 closed pages per space survive restarts.
 
+Use **Command-Shift-A** to search and switch between open tabs in the current space without sending the query to a search engine. The regular address editor (**Command-L**) also shows matching tabs below its navigation action. Use the arrow keys to select a result and press **Return** to open it.
+
 The desktop app saves spaces, each space's open tabs and active tab, its icon and color theme, and the selected space to a private application data directory. The centered icon dock at the bottom of the sidebar switches spaces; hover over an icon to see its name, right-click it to edit its appearance or close the space, and use `+` at the right to add one. On restart the app loads the selected page first and creates other CEF browsers when their tabs or spaces are selected. Session snapshots are stored under `~/Library/Application Support/Watra` on macOS, `%LOCALAPPDATA%\Watra` on Windows, and the XDG data directory on Linux. Page scroll position, form contents, and back/forward entries are not yet restored.
 
 On macOS, use **Command-Option-N** to create a space and **Command-Option-Left/Right** to switch between spaces.

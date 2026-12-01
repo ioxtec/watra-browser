@@ -2,6 +2,7 @@
 
 mod address_input;
 mod address_layout;
+mod address_suggestions;
 mod browser_session;
 mod browser_shell;
 mod diagnostics;

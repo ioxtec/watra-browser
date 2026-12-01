@@ -5,6 +5,7 @@ pub(crate) const BAR_HEIGHT: f32 = 30.;
 pub(crate) const ADDRESS_ICON_INSET: f32 = 13.;
 pub(crate) const ADDRESS_TEXT_INSET: f32 = 34.;
 pub(crate) const ADDRESS_FONT_SIZE: f32 = 13.;
+pub(crate) const ADDRESS_RESULT_STEP: f32 = 39.;
 pub(crate) const PAGE_INSET: f32 = 8.;
 pub(crate) const PAGE_RADIUS: f32 = 12.;
 pub(crate) const TOGGLE_LEFT: f32 = 87.;
@@ -61,7 +62,7 @@ impl ChromeLayout {
         }
     }
 
-    pub(crate) fn editor(self, progress: f32) -> EditorBounds {
+    pub(crate) fn editor(self, progress: f32, extra_rows: usize) -> EditorBounds {
         let expanded_width = (self.bar.width + 104.)
             .max(420.)
             .min(self.viewport_width - 2. * PAGE_INSET);
@@ -76,7 +77,7 @@ impl ChromeLayout {
                 width: self.bar.width + (expanded_width - self.bar.width) * progress,
             },
             top: BAR_TOP,
-            height: BAR_HEIGHT + 70. * progress,
+            height: BAR_HEIGHT + (70. + ADDRESS_RESULT_STEP * extra_rows as f32) * progress,
         }
     }
 }
@@ -108,12 +109,16 @@ mod tests {
     #[test]
     fn editor_expands_from_the_bar_without_leaving_the_window() {
         let layout = ChromeLayout::new(760., 360.);
-        assert_eq!(layout.editor(0.).horizontal.left, layout.bar.left);
-        assert_eq!(layout.editor(0.).horizontal.width, layout.bar.width);
-        let expanded = layout.editor(1.);
+        assert_eq!(layout.editor(0., 0).horizontal.left, layout.bar.left);
+        assert_eq!(layout.editor(0., 0).horizontal.width, layout.bar.width);
+        let expanded = layout.editor(1., 0);
         assert!(expanded.horizontal.width > layout.bar.width);
         assert!(expanded.horizontal.right() <= 760. - PAGE_INSET);
         assert_eq!(expanded.top, BAR_TOP);
         assert_eq!(expanded.height, 100.);
+        assert_eq!(
+            layout.editor(1., 3).height,
+            expanded.height + 3. * ADDRESS_RESULT_STEP
+        );
     }
 }

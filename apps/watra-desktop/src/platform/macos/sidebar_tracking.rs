@@ -43,7 +43,7 @@ pub(crate) fn spawn(
                 }
 
                 shell.initialize_renderer(window);
-                shell.flush_address_navigation(window);
+                redraw |= shell.flush_address_action(window);
                 redraw |= update_page_chrome(shell);
 
                 let favicon_revision = shell.favicon_revision.get();
@@ -174,7 +174,7 @@ fn track_pointer(
         && (BAR_TOP..=BAR_TOP + BAR_HEIGHT).contains(&y);
     let mut redraw = false;
     if shell.address_editing.get() && pressed && !shell.address_focus_pending {
-        let editor = chrome.editor(1.);
+        let editor = chrome.editor(1., shell.renderer.address_extra_rows());
         let in_editor = (editor.horizontal.left..=editor.horizontal.right()).contains(&x)
             && (editor.top..=editor.top + editor.height).contains(&y);
         if !in_editor && !in_bar {

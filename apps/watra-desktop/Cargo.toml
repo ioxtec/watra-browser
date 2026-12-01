@@ -28,6 +28,7 @@ watra-engine-api = { path = "../../crates/watra-engine-api" }
 watra-engine-cef = { path = "../../crates/watra-engine-cef", features = ["cef-runtime"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
 cocoa = "=0.26.0"
 objc2 = "0.6"
 objc2-app-kit = "0.3.2"

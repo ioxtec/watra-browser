@@ -14,6 +14,7 @@ mod toolbar;
 pub(crate) use sidebar_tracking::spawn as start_pointer_tracking;
 
 use crate::{
+    address_suggestions::{AddressAction, TabCandidate},
     browser_session::NavigationCore,
     localization::Localization,
     motion::Transition,
@@ -91,7 +92,7 @@ fn bounded_title(title: &str) -> String {
 /// Shared address editor signals cross the native AppKit and GPUI boundary.
 pub(crate) struct AddressInteraction {
     pub(crate) editing: Rc<Cell<bool>>,
-    pub(crate) pending_navigation: Rc<RefCell<Option<String>>>,
+    pub(crate) pending_action: Rc<RefCell<Option<AddressAction>>>,
 }
 
 pub(crate) struct BrowserShell {
@@ -112,9 +113,10 @@ pub(crate) struct BrowserShell {
     address_hover_progress: f32,
     navigation_controls: Option<(bool, bool, bool)>,
     address_focus_pending: bool,
+    address_tabs_only: bool,
     address_url: String,
     address_editor_url: String,
-    pending_address_navigation: Rc<RefCell<Option<String>>>,
+    pending_address_action: Rc<RefCell<Option<AddressAction>>>,
     pub(crate) tabs: Vec<BrowserTab>,
     recently_closed: Vec<SavedClosedTab>,
     pub(crate) active_tab: u64,
@@ -193,13 +195,14 @@ impl BrowserShell {
             divider_hovered: false,
             navigation_core,
             address_editing: address.editing,
-            pending_address_navigation: address.pending_navigation,
+            pending_address_action: address.pending_action,
             rendered_address_editing: false,
             address_hovered: false,
             address_hover: Transition::new(0.),
             address_hover_progress: 0.,
             navigation_controls: None,
             address_focus_pending: false,
+            address_tabs_only: false,
             address_url,
             address_editor_url,
             tabs,
@@ -229,9 +232,18 @@ impl BrowserShell {
     }
 
     pub(crate) fn focus_address(&mut self) {
+        self.request_address_focus(false);
+    }
+
+    pub(crate) fn focus_tab_search(&mut self) {
+        self.request_address_focus(true);
+    }
+
+    fn request_address_focus(&mut self, tabs_only: bool) {
         self.address_editing.set(true);
         self.rendered_address_editing = true;
         self.address_focus_pending = true;
+        self.address_tabs_only = tabs_only;
     }
 
     pub(crate) fn sidebar_open(&self) -> bool {
@@ -329,7 +341,27 @@ impl BrowserShell {
     }
 
     pub(crate) fn focus_renderer_address(&self) {
-        self.renderer.focus_address();
+        let tabs = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.id != self.active_tab)
+            .filter_map(|tab| {
+                let url = tab
+                    .session
+                    .as_ref()
+                    .and_then(|session| session.snapshot().url);
+                match url.as_deref().or(tab.restored_url.as_deref()) {
+                    Some(url) if !address_display::is_blank(url) => {
+                        TabCandidate::new(tab.id, &tab.title, url)
+                    }
+                    _ => Some(TabCandidate::blank(
+                        tab.id,
+                        &self.localization.text("new-tab"),
+                    )),
+                }
+            })
+            .collect();
+        self.renderer.focus_address(tabs, self.address_tabs_only);
     }
 
     pub(crate) fn set_renderer_address(&mut self, url: &str) {
@@ -647,7 +679,7 @@ impl BrowserShell {
         self.address_editing.set(false);
         self.rendered_address_editing = false;
         self.address_focus_pending = false;
-        self.pending_address_navigation.borrow_mut().take();
+        self.pending_address_action.borrow_mut().take();
         if let Some(index) = self.space_order.iter().position(|space_id| space_id == id) {
             self.space_scroll.scroll_to_item(index);
         }
