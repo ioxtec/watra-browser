@@ -126,8 +126,7 @@ pub(crate) fn spawn(
                     }
                     if left_pressed && in_address_bar {
                         diagnostics::event("address.click.detected_by_tracking");
-                        shell.address_editing.set(true);
-                        shell.address_focus_pending = true;
+                        shell.focus_address();
                         cx.notify();
                     }
                     let inside_height = mouse.y >= 0.

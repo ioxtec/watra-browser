@@ -13,7 +13,18 @@ use std::{
     rc::Rc,
 };
 
-actions!(watra, [Quit, FocusAddress, NewTab, CloseTab]);
+actions!(
+    watra,
+    [
+        Quit,
+        FocusAddress,
+        NewTab,
+        CloseTab,
+        FindInPage,
+        FindNext,
+        FindPrevious
+    ]
+);
 
 pub(crate) fn run() {
     diagnostics::event("cef.loader.begin");
@@ -23,11 +34,19 @@ pub(crate) fn run() {
     cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
     cef_application::install();
     Application::new().run(|cx: &mut App| {
-        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+        cx.bind_keys([
+            KeyBinding::new("cmd-q", Quit, None),
+            KeyBinding::new("cmd-f", FindInPage, None),
+            KeyBinding::new("cmd-g", FindNext, None),
+            KeyBinding::new("cmd-shift-g", FindPrevious, None),
+        ]);
         cx.set_menus(vec![Menu {
             name: "Watra".into(),
             items: vec![
                 MenuItem::action("Open Location…", FocusAddress),
+                MenuItem::action("Find in Page…", FindInPage),
+                MenuItem::action("Find Next", FindNext),
+                MenuItem::action("Find Previous", FindPrevious),
                 MenuItem::action("Quit Watra", Quit),
             ],
         }]);
@@ -99,6 +118,24 @@ pub(crate) fn run() {
                     shell.focus_address();
                     cx.notify();
                 });
+            });
+        });
+        cx.on_action(move |_: &FindInPage, cx| {
+            cx.defer(move |cx| {
+                let _ = browser_window.update(cx, |shell, window, cx| {
+                    shell.focus_find(window);
+                    cx.notify();
+                });
+            });
+        });
+        cx.on_action(move |_: &FindNext, cx| {
+            cx.defer(move |cx| {
+                let _ = browser_window.update(cx, |shell, _, _| shell.step_find(true));
+            });
+        });
+        cx.on_action(move |_: &FindPrevious, cx| {
+            cx.defer(move |cx| {
+                let _ = browser_window.update(cx, |shell, _, _| shell.step_find(false));
             });
         });
         cx.on_action(move |_: &NewTab, cx| {

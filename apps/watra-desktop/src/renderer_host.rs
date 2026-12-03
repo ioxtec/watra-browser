@@ -30,6 +30,9 @@ pub(crate) trait RendererHost {
     fn close_tab(&mut self, tab_id: u64);
     fn sync_layout(&mut self, parent: RawWindowHandle, layout: RendererLayout);
     fn focus_address(&self);
+    fn focus_find(&mut self, parent: RawWindowHandle);
+    fn step_find(&self, forward: bool);
+    fn close_find(&self);
     fn set_address(&self, url: &str);
     fn submit_address(&self);
     fn can_start_window_drag(&self, x: f32, y: f32, viewport_width: f32) -> bool;

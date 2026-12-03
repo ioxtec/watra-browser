@@ -13,6 +13,8 @@ The shared engine API and application core are designed to work across operating
 
 The desktop shell currently supports multiple CEF-backed tabs, tab switching, tab closing, and a local new-tab page with a small set of shortcuts. Each tab owns an independent CEF browser so its page state remains available when switching tabs.
 
+Press **Command-F** to find text in the active page. Press **Return** or **Command-G** for the next match, **Command-Shift-G** for the previous match, and **Escape** to close the search field.
+
 ## Development
 
 Run the macOS application with:

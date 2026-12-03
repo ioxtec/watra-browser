@@ -1,6 +1,7 @@
 // CEF child views are hosted and resized through the AppKit FFI.
 #![allow(unsafe_code)]
 
+use super::native_find::{FindSession, NativeFind};
 use crate::{
     browser_session::NavigationCore,
     browser_shell::effective_sidebar_width,
@@ -33,6 +34,8 @@ pub(crate) struct CefRendererHost {
     tabs: Vec<BrowserTab>,
     active_tab: Option<u64>,
     native_address: Option<NativeAddress>,
+    native_find: Option<NativeFind>,
+    find_session: Rc<FindSession>,
     runtime_browsers: Rc<RefCell<Vec<Browser>>>,
     browsers_created: Rc<Cell<usize>>,
     browsers_closed: Rc<Cell<usize>>,
@@ -52,6 +55,8 @@ impl CefRendererHost {
             tabs: Vec::new(),
             active_tab: None,
             native_address: None,
+            native_find: None,
+            find_session: Rc::default(),
             runtime_browsers,
             browsers_created,
             browsers_closed,
@@ -100,7 +105,15 @@ impl CefRendererHost {
                 height: (layout.viewport_height - content_top).max(1.) as i32,
             },
         );
-        let mut client = create_client(self.browsers_closed.clone());
+        let find_session = Rc::downgrade(&self.find_session);
+        let mut client = create_client(
+            self.browsers_closed.clone(),
+            Rc::new(move |event| {
+                if let Some(session) = find_session.upgrade() {
+                    session.handle_event(event);
+                }
+            }),
+        );
         let browser = cef::browser_host_create_browser_sync(
             Some(&info),
             Some(&mut client),
@@ -171,6 +184,9 @@ impl RendererHost for CefRendererHost {
     }
 
     fn activate_tab(&mut self, tab_id: u64) {
+        if self.active_tab != Some(tab_id) {
+            self.close_find();
+        }
         for tab in &self.tabs {
             Self::set_tab_visible(tab, tab.id == tab_id);
         }
@@ -181,6 +197,9 @@ impl RendererHost for CefRendererHost {
         let Some(index) = self.tabs.iter().position(|tab| tab.id == tab_id) else {
             return;
         };
+        if self.active_tab == Some(tab_id) {
+            self.close_find();
+        }
         let tab = self.tabs.remove(index);
         if let Some(host) = tab.browser.host() {
             let view = unsafe {
@@ -200,6 +219,9 @@ impl RendererHost for CefRendererHost {
     }
 
     fn sync_layout(&mut self, _: RawWindowHandle, layout: RendererLayout) {
+        if let Some(search) = &self.native_find {
+            search.update();
+        }
         if let Some(address) = &self.native_address {
             address.update_frame();
         }
@@ -266,6 +288,33 @@ impl RendererHost for CefRendererHost {
         }
     }
 
+    fn focus_find(&mut self, parent: RawWindowHandle) {
+        let RawWindowHandle::AppKit(parent) = parent else {
+            return;
+        };
+        let Some(tab) = self.tabs.iter().find(|tab| Some(tab.id) == self.active_tab) else {
+            return;
+        };
+        let parent = unsafe { &*parent.ns_view.as_ptr().cast::<objc2_app_kit::NSView>() };
+        let mtm = objc2::MainThreadMarker::new().expect("Find controls require the main thread");
+        let search = self
+            .native_find
+            .get_or_insert_with(|| NativeFind::new(parent, self.find_session.clone(), mtm));
+        search.focus(&tab.browser);
+    }
+
+    fn step_find(&self, forward: bool) {
+        if let Some(search) = &self.native_find {
+            search.step(forward);
+        }
+    }
+
+    fn close_find(&self) {
+        if let Some(search) = &self.native_find {
+            search.close();
+        }
+    }
+
     fn set_address(&self, url: &str) {
         if let Some(address) = &self.native_address {
             address.set_url(url);
@@ -291,6 +340,8 @@ impl RendererHost for CefRendererHost {
     }
 
     fn detach_session(&mut self) {
+        self.close_find();
+        self.native_find.take();
         self.native_address.take();
         for tab in &self.tabs {
             Self::set_tab_visible(tab, false);

@@ -76,9 +76,23 @@ impl BrowserShell {
     }
 
     pub(crate) fn focus_address(&mut self) {
+        self.renderer.close_find();
         self.address_editing.set(true);
         self.rendered_address_editing = true;
         self.address_focus_pending = true;
+    }
+
+    pub(crate) fn focus_find(&mut self, window: &Window) {
+        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+            return;
+        };
+        self.address_focus_pending = false;
+        self.address_editing.set(false);
+        self.renderer.focus_find(handle.as_raw());
+    }
+
+    pub(crate) fn step_find(&self, forward: bool) {
+        self.renderer.step_find(forward);
     }
 
     pub(crate) fn take_browser(&mut self) {
