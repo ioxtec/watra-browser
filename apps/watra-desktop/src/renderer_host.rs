@@ -45,6 +45,9 @@ pub(crate) trait RendererHost {
     fn checkpoint_cookies(&self);
     fn sync_layout(&mut self, parent: RawWindowHandle, layout: RendererLayout);
     fn focus_address(&self, candidates: Vec<AddressCandidate>, tabs_only: bool);
+    fn focus_find(&mut self, parent: RawWindowHandle);
+    fn step_find(&self, forward: bool);
+    fn close_find(&self);
     fn address_extra_rows(&self) -> usize;
     fn set_address(&self, url: &str);
     fn begin_window_drag(&self, window: &Window, cx: &mut App);

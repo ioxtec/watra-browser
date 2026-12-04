@@ -296,10 +296,27 @@ impl BrowserShell {
     }
 
     fn request_address_focus(&mut self, tabs_only: bool) {
+        self.renderer.close_find();
         self.address_editing.set(true);
         self.rendered_address_editing = true;
         self.address_focus_pending = true;
         self.address_tabs_only = tabs_only;
+    }
+
+    pub(crate) fn focus_find(&mut self, window: &Window) {
+        if self.active_renderer_stopped() {
+            return;
+        }
+        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+            return;
+        };
+        self.dismiss_address_editor();
+        self.renderer.focus_find(handle.as_raw());
+        self.sync_renderer_layout(window);
+    }
+
+    pub(crate) fn step_find(&self, forward: bool) {
+        self.renderer.step_find(forward);
     }
 
     pub(crate) fn dismiss_address_editor(&mut self) {

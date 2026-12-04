@@ -25,6 +25,8 @@ Press **Escape** to close an empty New Tab when another tab is open in the curre
 
 Use **Command-Shift-A** to find open and recently closed tabs in the current space. When the search is empty, the most recently used open tabs appear first. Use the arrow keys to select a result and press **Return** to switch to it or reopen it. As you type in the regular address editor (**Command-L**), matching open tabs and recent visits from the current space appear below the web action. Press **Control-Return** to switch directly to the top matching open tab.
 
+Use **Command-F** to find text on the current page. Use **Command-G** and **Command-Shift-G** to move between matches, or **Escape** to close the search field. Switching tabs or loading a different document clears the search.
+
 Use **Command-Option-Up/Down** to reorder the active tab within its pinned or unpinned group. In **Settings → Tabs**, turn on **New tabs at top** to place new and reopened tabs before the other unpinned tabs in the current space.
 
 When the active tab scrolls out of sight, click its icon beside **New Tab** to bring it back into view. Each space keeps its sidebar scroll position while Watra is open.

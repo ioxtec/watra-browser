@@ -125,3 +125,10 @@ history-refresh = Refresh
 history-tab-empty = No visits in this tab yet.
 new-tab-subtitle = A quiet place to start browsing
 shortcuts-label = Shortcuts
+
+find-in-page = Find in Page…
+find-placeholder = Find in page
+find-count = Number of matches
+find-next = Next match
+find-previous = Previous match
+find-close = Close search

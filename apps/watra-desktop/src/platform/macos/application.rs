@@ -37,6 +37,9 @@ actions!(
     [
         Quit,
         FocusAddress,
+        FindInPage,
+        FindNext,
+        FindPrevious,
         SearchTabs,
         CopyPageUrl,
         CopyPageMarkdown,
@@ -232,6 +235,9 @@ pub(crate) fn run() {
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new("cmd-,", OpenSettings, None),
+            KeyBinding::new("cmd-f", FindInPage, None),
+            KeyBinding::new("cmd-g", FindNext, None),
+            KeyBinding::new("cmd-shift-g", FindPrevious, None),
             KeyBinding::new("cmd-l", FocusAddress, None),
             KeyBinding::new("cmd-s", ToggleSidebar, None),
             KeyBinding::new("cmd-w", CloseTab, None),
@@ -312,6 +318,10 @@ pub(crate) fn run() {
                     SelectAllText,
                     OsAction::SelectAll,
                 ),
+                MenuItem::separator(),
+                MenuItem::action(localization.text("find-in-page"), FindInPage),
+                MenuItem::action(localization.text("find-next"), FindNext),
+                MenuItem::action(localization.text("find-previous"), FindPrevious),
             ],
         };
         let navigation_menu = Menu {
@@ -417,6 +427,13 @@ pub(crate) fn run() {
             favicons: favicons.clone(),
             favicon_revision: favicon_revision.clone(),
             address_labels,
+            find_labels: super::native_find::FindLabels {
+                placeholder: localization.text("find-placeholder"),
+                count: localization.text("find-count"),
+                previous: localization.text("find-previous"),
+                next: localization.text("find-next"),
+                close: localization.text("find-close"),
+            },
             background_link_label: localization.text("menu-open-link-in-background"),
             tab_events: tab_events.clone(),
             profile_cache_root: session_store.as_ref().map(|_| profile.clone()),
@@ -571,6 +588,11 @@ pub(crate) fn run() {
         });
         cx.on_action(|_: &FocusAddress, cx| {
             update_front_browser(cx, |shell, _| shell.focus_address())
+        });
+        cx.on_action(|_: &FindInPage, cx| update_front_browser(cx, BrowserShell::focus_find));
+        cx.on_action(|_: &FindNext, cx| update_front_browser(cx, |shell, _| shell.step_find(true)));
+        cx.on_action(|_: &FindPrevious, cx| {
+            update_front_browser(cx, |shell, _| shell.step_find(false))
         });
         cx.on_action(|_: &SearchTabs, cx| {
             update_front_browser(cx, |shell, _| shell.focus_tab_search())

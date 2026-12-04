@@ -125,3 +125,10 @@ history-refresh = Odśwież
 history-tab-empty = Ta karta nie ma jeszcze zapisanych odwiedzin.
 new-tab-subtitle = Spokojne miejsce na początek przeglądania
 shortcuts-label = Skróty
+
+find-in-page = Znajdź na stronie…
+find-placeholder = Znajdź na stronie
+find-count = Liczba wyników
+find-next = Następny wynik
+find-previous = Poprzedni wynik
+find-close = Zamknij wyszukiwanie

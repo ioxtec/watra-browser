@@ -1,6 +1,7 @@
 // CEF child views are hosted and resized through the AppKit FFI.
 #![allow(unsafe_code)]
 
+use super::native_find::{FindLabels, FindSession, NativeFind};
 use crate::{
     address_layout::{ChromeLayout, PAGE_INSET, PAGE_RADIUS, TOOLBAR_HEIGHT},
     address_suggestions::{AddressAction, AddressCandidate},
@@ -35,7 +36,9 @@ use std::{
     time::{Duration, Instant},
 };
 use watra_engine_api::BrowserEngine;
-use watra_engine_cef::{BrowserTracker, CefEngine, LiveCefBrowser, TabLifetime, create_client};
+use watra_engine_cef::{
+    BrowserTracker, CefEngine, LiveCefBrowser, NavigationCallbacks, TabLifetime, create_client,
+};
 
 const SPACE_CONTEXT_RETRY_INTERVAL: Duration = Duration::from_secs(2);
 
@@ -204,6 +207,9 @@ pub(crate) struct CefRendererHost {
     active_tab: Option<u64>,
     focus_after_close: Option<u64>,
     address_editor: Option<AddressEditor>,
+    native_find: Option<NativeFind>,
+    find_session: Rc<FindSession>,
+    find_labels: FindLabels,
     runtime_browsers: Rc<RefCell<Vec<Browser>>>,
     browser_tracker: Rc<BrowserTracker>,
     favicons: FaviconStore,
@@ -227,6 +233,7 @@ pub(crate) struct CefRendererDependencies {
     pub(crate) favicons: FaviconStore,
     pub(crate) favicon_revision: Rc<Cell<usize>>,
     pub(crate) address_labels: AddressLabels,
+    pub(crate) find_labels: FindLabels,
     pub(crate) background_link_label: String,
     pub(crate) tab_events: TabEventQueue,
     pub(crate) profile_cache_root: Option<PathBuf>,
@@ -239,6 +246,9 @@ impl CefRendererHost {
             active_tab: None,
             focus_after_close: None,
             address_editor: None,
+            native_find: None,
+            find_session: Rc::default(),
+            find_labels: dependencies.find_labels,
             runtime_browsers: dependencies.runtime_browsers,
             browser_tracker: dependencies.browser_tracker,
             favicons: dependencies.favicons,
@@ -348,6 +358,7 @@ impl CefRendererHost {
         let favicon_clear_lifetime = lifetime.clone();
         let tab_events = self.tab_events.clone();
         let events_lifetime = lifetime.clone();
+        let find_session = Rc::downgrade(&self.find_session);
         let mut client = create_client(
             lifetime.clone(),
             Rc::new(move |bytes| {
@@ -376,7 +387,14 @@ impl CefRendererHost {
                         .push((tab_id, TabEvent::Page(event)));
                 }
             }),
-            Rc::new(move || navigation_finished.set(true)),
+            NavigationCallbacks {
+                finished: Rc::new(move || navigation_finished.set(true)),
+                find_event: Rc::new(move |event| {
+                    if let Some(session) = find_session.upgrade() {
+                        session.handle_event(event);
+                    }
+                }),
+            },
             self.background_link_label.clone(),
         );
         let previous_focus = if activate {
@@ -422,6 +440,8 @@ impl CefRendererHost {
         self.tabs.push(tab);
         if activate {
             self.activate_tab(tab_id, true);
+        } else if let Some(search) = &self.native_find {
+            search.raise_if_visible();
         }
         eprintln!("CEF browser created for tab {tab_id}");
         diagnostics::event("cef.browser.created");
@@ -479,6 +499,9 @@ impl RendererHost for CefRendererHost {
     }
 
     fn activate_tab(&mut self, tab_id: u64, show_page: bool) {
+        if self.active_tab != Some(tab_id) || !show_page {
+            self.close_find();
+        }
         if self.focus_after_close != Some(tab_id) {
             self.focus_after_close = None;
         }
@@ -541,6 +564,9 @@ impl RendererHost for CefRendererHost {
         let Some(index) = self.tabs.iter().position(|tab| tab.id == tab_id) else {
             return;
         };
+        if self.active_tab == Some(tab_id) {
+            self.close_find();
+        }
         let tab = self.tabs.remove(index);
         if self.active_tab == Some(tab_id) {
             self.focus_after_close = focus_replacement.filter(|_| tab.has_page_focus());
@@ -589,6 +615,9 @@ impl RendererHost for CefRendererHost {
     }
 
     fn sync_layout(&mut self, _: RawWindowHandle, layout: RendererLayout) {
+        if let Some(search) = &self.native_find {
+            search.update();
+        }
         let restore_page_focus = self
             .address_editor
             .as_ref()
@@ -608,7 +637,13 @@ impl RendererHost for CefRendererHost {
             return;
         }
         let native_view = unsafe { &*view.cast::<objc2_app_kit::NSView>() };
-        if restore_page_focus && !native_view.isHidden() {
+        if restore_page_focus
+            && !native_view.isHidden()
+            && !self
+                .native_find
+                .as_ref()
+                .is_some_and(NativeFind::is_visible)
+        {
             host.set_focus(1);
         }
         let Some(parent) = (unsafe { native_view.superview() }) else {
@@ -662,6 +697,37 @@ impl RendererHost for CefRendererHost {
             .map_or(0, AddressEditor::extra_rows)
     }
 
+    fn focus_find(&mut self, parent: RawWindowHandle) {
+        let RawWindowHandle::AppKit(parent) = parent else {
+            return;
+        };
+        let Some(tab) = self.tabs.iter().find(|tab| Some(tab.id) == self.active_tab) else {
+            return;
+        };
+        let mtm = objc2::MainThreadMarker::new().expect("Find controls require the main thread");
+        let search = self.native_find.get_or_insert_with(|| unsafe {
+            NativeFind::new(
+                parent.ns_view.as_ptr(),
+                self.find_session.clone(),
+                &self.find_labels,
+                mtm,
+            )
+        });
+        search.focus(&tab.browser);
+    }
+
+    fn step_find(&self, forward: bool) {
+        if let Some(search) = &self.native_find {
+            search.step(forward);
+        }
+    }
+
+    fn close_find(&self) {
+        if let Some(search) = &self.native_find {
+            search.close();
+        }
+    }
+
     fn set_address(&self, url: &str) {
         if let Some(address) = &self.address_editor {
             address.set_url(url);
@@ -673,6 +739,8 @@ impl RendererHost for CefRendererHost {
     }
 
     fn detach_session(&mut self) {
+        self.close_find();
+        self.native_find.take();
         self.address_editor.take();
         for tab in &self.tabs {
             Self::set_tab_visible(tab, false);

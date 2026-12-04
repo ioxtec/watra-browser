@@ -4,9 +4,10 @@ mod page_keyboard;
 
 use cef::rc::Rc as _;
 use cef::{
-    Browser, Client, DisplayHandler, DownloadImageCallback, ImplBinaryValue, ImplBrowser,
-    ImplBrowserHost, ImplClient, ImplDisplayHandler, ImplDownloadImageCallback, ImplImage,
-    WrapClient, WrapDisplayHandler, WrapDownloadImageCallback,
+    Browser, Client, DisplayHandler, DownloadImageCallback, FindHandler, ImplBinaryValue,
+    ImplBrowser, ImplBrowserHost, ImplClient, ImplDisplayHandler, ImplDownloadImageCallback,
+    ImplFindHandler, ImplImage, WrapClient, WrapDisplayHandler, WrapDownloadImageCallback,
+    WrapFindHandler,
 };
 use cef::{CefString, CefStringList};
 use cef::{
@@ -21,6 +22,45 @@ use watra_engine_api::PageEvent;
 
 pub use lifetime::{BrowserTracker, TabLifetime};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct FindResult {
+    pub browser_id: i32,
+    pub request_id: i32,
+    pub count: i32,
+    pub ordinal: i32,
+}
+
+pub enum FindEvent {
+    Result(FindResult),
+    DocumentChanged { browser_id: i32 },
+}
+
+cef::wrap_find_handler! {
+    struct FindResults { report: Rc<dyn Fn(FindEvent)> }
+    impl FindHandler {
+        fn on_find_result(
+            &self,
+            browser: Option<&mut cef::Browser>,
+            request_id: i32,
+            count: i32,
+            _selection: Option<&cef::Rect>,
+            ordinal: i32,
+            final_update: i32,
+        ) {
+            if let Some(browser) = browser && browser.is_popup() == 0 && final_update != 0 {
+                (self.report)(FindEvent::Result(FindResult {
+                    browser_id: browser.identifier(), request_id, count, ordinal,
+                }));
+            }
+        }
+    }
+}
+
+pub struct NavigationCallbacks {
+    pub finished: Rc<dyn Fn()>,
+    pub find_event: Rc<dyn Fn(FindEvent)>,
+}
+
 struct FaviconState {
     lifetime: Rc<TabLifetime>,
     image: Rc<dyn Fn(Vec<u8>)>,
@@ -34,7 +74,7 @@ cef::wrap_client! {
     struct BrowserClient {
         favicon: Rc<FaviconState>,
         page_event: Rc<dyn Fn(PageEvent)>,
-        navigation_finished: Rc<dyn Fn()>,
+        navigation: Rc<NavigationCallbacks>,
         background_links: cef::ContextMenuHandler,
     }
     impl Client {
@@ -44,9 +84,12 @@ cef::wrap_client! {
         fn load_handler(&self) -> Option<LoadHandler> {
             Some(PageAppearance::new(
                 self.page_event.clone(),
-                self.navigation_finished.clone(),
+                self.navigation.clone(),
                 self.favicon.clone(),
             ))
+        }
+        fn find_handler(&self) -> Option<FindHandler> {
+            Some(FindResults::new(self.navigation.find_event.clone()))
         }
         fn display_handler(&self) -> Option<DisplayHandler> {
             Some(PageDisplay::new(self.favicon.clone(), self.page_event.clone()))
@@ -70,7 +113,7 @@ pub fn create_client(
     favicon_clear: Rc<dyn Fn()>,
     report: Rc<dyn Fn(String)>,
     page_event: Rc<dyn Fn(PageEvent)>,
-    navigation_finished: Rc<dyn Fn()>,
+    navigation: NavigationCallbacks,
     background_link_label: String,
 ) -> cef::Client {
     let background_links = background_links::handler(background_link_label, page_event.clone());
@@ -84,7 +127,7 @@ pub fn create_client(
             origin: RefCell::new(None),
         }),
         page_event,
-        navigation_finished,
+        Rc::new(navigation),
         background_links,
     )
 }
@@ -261,16 +304,18 @@ cef::wrap_download_image_callback! {
 cef::wrap_load_handler! {
     struct PageAppearance {
         page_event: Rc<dyn Fn(PageEvent)>,
-        navigation_finished: Rc<dyn Fn()>,
+        navigation: Rc<NavigationCallbacks>,
         favicon: Rc<FaviconState>,
     }
     impl LoadHandler {
         fn on_load_start(&self, browser: Option<&mut Browser>, frame: Option<&mut cef::Frame>, _transition_type: cef::TransitionType) {
-            if browser.is_some_and(|browser| browser.is_popup() == 0)
+            if let Some(browser) = browser
+                && browser.is_popup() == 0
                 && let Some(frame) = frame
                 && frame.is_main() != 0
             {
                 (self.page_event)(PageEvent::DocumentStarted);
+                (self.navigation.find_event)(FindEvent::DocumentChanged { browser_id: browser.identifier() });
                 self.favicon.generation.set(self.favicon.generation.get().wrapping_add(1));
                 let url = CefString::from(&frame.url()).to_string();
                 let origin = favicon_origin(&url);
@@ -284,7 +329,7 @@ cef::wrap_load_handler! {
                 if status >= 100 {
                     let url = CefString::from(&frame.url()).to_string();
                     if url::Url::parse(&url).is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https")) {
-                        (self.navigation_finished)();
+                        (self.navigation.finished)();
                         // Popups share the request context and can inherit the opener's client.
                         if browser.is_popup() == 0 {
                             (self.page_event)(PageEvent::Loaded { url, http_status: status });
