@@ -360,6 +360,10 @@ impl BrowserShell {
         (self.sidebar_full_width(viewport_width) * self.sidebar_progress).round()
     }
 
+    fn show_toolbar_space_switcher(&self) -> bool {
+        !self.sidebar_open && self.space_order.len() > 1
+    }
+
     fn navigation_state(&self) -> Option<watra_engine_api::BrowserSnapshot> {
         self.navigation_core
             .borrow()
@@ -418,6 +422,7 @@ impl BrowserShell {
             viewport_width: f32::from(window.viewport_size().width),
             viewport_height: f32::from(window.viewport_size().height),
             sidebar_width: self.visible_sidebar_width(f32::from(window.viewport_size().width)),
+            show_space_switcher: self.show_toolbar_space_switcher(),
         }
     }
 
@@ -1401,7 +1406,11 @@ impl Render for BrowserShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport_width = f32::from(window.viewport_size().width);
         let sidebar_width = self.visible_sidebar_width(viewport_width);
-        let layout = crate::address_layout::ChromeLayout::new(viewport_width, sidebar_width);
+        let layout = crate::address_layout::ChromeLayout::new(
+            viewport_width,
+            sidebar_width,
+            self.show_toolbar_space_switcher(),
+        );
         div()
             .relative()
             .size_full()

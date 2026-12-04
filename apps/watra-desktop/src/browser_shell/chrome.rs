@@ -32,6 +32,8 @@ impl Render for Tooltip {
 pub(super) enum Icon {
     Back,
     Forward,
+    ChevronLeft,
+    ChevronRight,
     Reload,
     Sidebar,
     Menu,
@@ -53,9 +55,9 @@ pub(super) fn icon(icon: Icon, color: impl Into<Hsla>) -> impl IntoElement {
             let p = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
             let mut path = PathBuilder::stroke(px(1.25));
             match icon {
-                Icon::Back | Icon::Forward => {
+                Icon::Back | Icon::Forward | Icon::ChevronLeft | Icon::ChevronRight => {
                     let x = |x| {
-                        if matches!(icon, Icon::Forward) {
+                        if matches!(icon, Icon::Forward | Icon::ChevronRight) {
                             16. - x
                         } else {
                             x
@@ -64,8 +66,10 @@ pub(super) fn icon(icon: Icon, color: impl Into<Hsla>) -> impl IntoElement {
                     path.move_to(p(x(8.), 3.5));
                     path.line_to(p(x(3.5), 8.));
                     path.line_to(p(x(8.), 12.5));
-                    path.move_to(p(x(4.), 8.));
-                    path.line_to(p(x(13.), 8.));
+                    if matches!(icon, Icon::Back | Icon::Forward) {
+                        path.move_to(p(x(4.), 8.));
+                        path.line_to(p(x(13.), 8.));
+                    }
                 }
                 Icon::Reload => {
                     path.move_to(p(12.5, 5.));

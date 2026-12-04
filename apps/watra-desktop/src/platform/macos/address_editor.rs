@@ -478,7 +478,12 @@ impl AddressEditor {
             return restore_page_focus;
         };
         let bounds = parent.bounds();
-        let layout = ChromeLayout::new(bounds.size.width as f32, self.layout.get().sidebar_width);
+        let renderer_layout = self.layout.get();
+        let layout = ChromeLayout::new(
+            bounds.size.width as f32,
+            renderer_layout.sidebar_width,
+            renderer_layout.show_space_switcher,
+        );
         if open && state.results_dirty.replace(false) {
             self.target.update_query(&self.query());
             self.update_results();

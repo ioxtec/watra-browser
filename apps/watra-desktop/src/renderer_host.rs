@@ -8,6 +8,7 @@ pub(crate) struct RendererLayout {
     pub(crate) viewport_width: f32,
     pub(crate) viewport_height: f32,
     pub(crate) sidebar_width: f32,
+    pub(crate) show_space_switcher: bool,
 }
 
 /// Native surface lifecycle boundary between shared UI and rendering backends.

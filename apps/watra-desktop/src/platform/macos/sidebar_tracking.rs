@@ -170,7 +170,7 @@ fn track_pointer(
     pressed: bool,
 ) -> bool {
     let sidebar_width = shell.visible_sidebar_width(width);
-    let chrome = ChromeLayout::new(width, sidebar_width);
+    let chrome = ChromeLayout::new(width, sidebar_width, shell.show_toolbar_space_switcher());
     let in_bar = (chrome.bar.left..=chrome.bar.right()).contains(&x)
         && (BAR_TOP..=BAR_TOP + BAR_HEIGHT).contains(&y);
     let mut redraw = false;

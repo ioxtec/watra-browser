@@ -40,7 +40,7 @@ Use **Command-[** or **Command-]** to move through a tab's live navigation histo
 
 The desktop app saves spaces, each space's open tabs and active tab, its icon and color theme, and the selected space to a private application data directory. The centered icon dock at the bottom of the sidebar switches spaces; hover over an icon to see its name, right-click it to edit its appearance or close the space, and use `+` at the right to add one. On restart the app loads the selected page first and creates other CEF browsers when their tabs or spaces are selected. Session snapshots are stored under `~/Library/Application Support/Watra` on macOS, `%LOCALAPPDATA%\Watra` on Windows, and the XDG data directory on Linux. Page scroll position, form contents, and back/forward entries are not yet restored.
 
-On macOS, use **Command-Option-N** to create a space and **Command-Option-Left/Right** to switch between spaces.
+On macOS, use **Command-Option-N** to create a space and **Command-Option-Left/Right** to switch between spaces. When the sidebar is hidden, the arrows beside the current space icon switch spaces from the toolbar.
 
 Open a space's sidebar menu and choose **Rename…** to give it a name. The name is saved together with the space's appearance and tabs.
 

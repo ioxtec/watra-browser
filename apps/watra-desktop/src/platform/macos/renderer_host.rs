@@ -335,7 +335,12 @@ impl CefRendererHost {
         activate: bool,
     ) -> Option<Box<dyn BrowserEngine>> {
         let (mut request_context, navigation_finished) = self.context_for_space(space_id)?;
-        let page = ChromeLayout::new(layout.viewport_width, layout.sidebar_width).page;
+        let page = ChromeLayout::new(
+            layout.viewport_width,
+            layout.sidebar_width,
+            layout.show_space_switcher,
+        )
+        .page;
         let info = cef::WindowInfo {
             runtime_style: cef::RuntimeStyle::ALLOY,
             ..Default::default()
@@ -650,7 +655,12 @@ impl RendererHost for CefRendererHost {
             return;
         };
         let bounds = parent.bounds();
-        let page = ChromeLayout::new(bounds.size.width as f32, layout.sidebar_width).page;
+        let page = ChromeLayout::new(
+            bounds.size.width as f32,
+            layout.sidebar_width,
+            layout.show_space_switcher,
+        )
+        .page;
         let y = if parent.isFlipped() {
             TOOLBAR_HEIGHT
         } else {

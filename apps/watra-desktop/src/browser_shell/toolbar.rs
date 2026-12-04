@@ -98,6 +98,9 @@ pub(super) fn render(
                 )),
         )
         .child(address_bar::render(shell, layout.bar, cx))
+        .when_some(layout.space_switcher_left, |toolbar, left| {
+            toolbar.child(space_switcher(shell, left, cx))
+        })
         .child(
             control(
                 "settings-menu",
@@ -118,6 +121,70 @@ pub(super) fn render(
                     }
                 }),
             ),
+        )
+}
+
+fn space_switcher(
+    shell: &BrowserShell,
+    left: f32,
+    cx: &mut Context<BrowserShell>,
+) -> impl IntoElement {
+    let active_name = shell.active_space_name().to_owned();
+    let appearance = shell.appearance;
+    div()
+        .absolute()
+        .left(px(left))
+        .top(px(address_layout::BAR_TOP))
+        .w(px(address_layout::SPACE_SWITCHER_WIDTH))
+        .h(px(address_layout::CONTROL_SIZE))
+        .flex()
+        .items_center()
+        .rounded(px(8.))
+        .bg(rgba(chrome::HOVER))
+        .child(space_arrow(
+            "toolbar-previous-space",
+            Icon::ChevronLeft,
+            shell.localization.text("space-previous"),
+            -1,
+            cx,
+        ))
+        .child(
+            div()
+                .id("toolbar-current-space")
+                .size(px(address_layout::CONTROL_SIZE))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(17.))
+                .text_color(rgb(appearance.theme.accent()))
+                .tooltip(move |_, cx| cx.new(|_| Tooltip(active_name.clone())).into())
+                .child(appearance.icon.glyph()),
+        )
+        .child(space_arrow(
+            "toolbar-next-space",
+            Icon::ChevronRight,
+            shell.localization.text("space-next"),
+            1,
+            cx,
+        ))
+}
+
+fn space_arrow(
+    id: &'static str,
+    icon: Icon,
+    label: String,
+    direction: isize,
+    cx: &mut Context<BrowserShell>,
+) -> Stateful<Div> {
+    control(id, icon, label, true)
+        .w(px(address_layout::SPACE_SWITCHER_ARROW_WIDTH))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |shell, _, window, cx| {
+                cx.stop_propagation();
+                shell.switch_space_relative(direction, window);
+                cx.notify();
+            }),
         )
 }
 
