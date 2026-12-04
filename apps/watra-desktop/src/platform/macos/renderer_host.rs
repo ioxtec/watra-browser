@@ -3,7 +3,7 @@
 
 use super::native_find::{FindLabels, FindSession, NativeFind};
 use crate::{
-    address_layout::{ChromeLayout, PAGE_INSET, PAGE_RADIUS, TOOLBAR_HEIGHT},
+    address_layout::{ChromeLayout, PAGE_INSET, PAGE_RADIUS},
     address_suggestions::{AddressAction, AddressCandidate},
     browser_session::{TabEvent, TabEventQueue},
     browser_shell::{FaviconStore, new_tab},
@@ -346,7 +346,7 @@ impl CefRendererHost {
                 x: page.left as i32,
                 y: PAGE_INSET as i32,
                 width: page.width as i32,
-                height: (layout.viewport_height - TOOLBAR_HEIGHT - PAGE_INSET).max(1.) as i32,
+                height: (layout.viewport_height - layout.page_top - PAGE_INSET).max(1.) as i32,
             },
         );
         let lifetime = Rc::new(TabLifetime::new(self.browser_tracker.clone()));
@@ -616,7 +616,7 @@ impl RendererHost for CefRendererHost {
 
     fn sync_layout(&mut self, _: RawWindowHandle, layout: RendererLayout) {
         if let Some(search) = &self.native_find {
-            search.update();
+            search.update(layout.page_top);
         }
         let restore_page_focus = self
             .address_editor
@@ -652,7 +652,7 @@ impl RendererHost for CefRendererHost {
         let bounds = parent.bounds();
         let page = ChromeLayout::new(bounds.size.width as f32, layout.sidebar_width).page;
         let y = if parent.isFlipped() {
-            TOOLBAR_HEIGHT
+            layout.page_top
         } else {
             PAGE_INSET
         };
@@ -663,7 +663,7 @@ impl RendererHost for CefRendererHost {
             ),
             NSSize::new(
                 f64::from(page.width),
-                (bounds.size.height - f64::from(TOOLBAR_HEIGHT + PAGE_INSET)).max(1.),
+                (bounds.size.height - f64::from(layout.page_top + PAGE_INSET)).max(1.),
             ),
         );
         if tab.frame == Some(frame) {
@@ -697,7 +697,7 @@ impl RendererHost for CefRendererHost {
             .map_or(0, AddressEditor::extra_rows)
     }
 
-    fn focus_find(&mut self, parent: RawWindowHandle) {
+    fn focus_find(&mut self, parent: RawWindowHandle, page_top: f32) {
         let RawWindowHandle::AppKit(parent) = parent else {
             return;
         };
@@ -713,7 +713,7 @@ impl RendererHost for CefRendererHost {
                 mtm,
             )
         });
-        search.focus(&tab.browser);
+        search.focus(&tab.browser, page_top);
     }
 
     fn step_find(&self, forward: bool) {

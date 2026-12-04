@@ -1,5 +1,10 @@
 /// Shared window geometry for GPUI, the AppKit editor and the native CEF view.
 pub(crate) const TOOLBAR_HEIGHT: f32 = 54.;
+pub(crate) const TAB_STRIP_HEIGHT: f32 = 39.;
+
+pub(crate) fn page_top(top_tabs: bool) -> f32 {
+    TOOLBAR_HEIGHT + if top_tabs { TAB_STRIP_HEIGHT } else { 0. }
+}
 pub(crate) const BAR_TOP: f32 = 12.;
 pub(crate) const BAR_HEIGHT: f32 = 30.;
 pub(crate) const ADDRESS_ICON_INSET: f32 = 13.;

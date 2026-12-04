@@ -8,6 +8,7 @@ pub(crate) struct RendererLayout {
     pub(crate) viewport_width: f32,
     pub(crate) viewport_height: f32,
     pub(crate) sidebar_width: f32,
+    pub(crate) page_top: f32,
 }
 
 /// Native surface lifecycle boundary between shared UI and rendering backends.
@@ -45,7 +46,7 @@ pub(crate) trait RendererHost {
     fn checkpoint_cookies(&self);
     fn sync_layout(&mut self, parent: RawWindowHandle, layout: RendererLayout);
     fn focus_address(&self, candidates: Vec<AddressCandidate>, tabs_only: bool);
-    fn focus_find(&mut self, parent: RawWindowHandle);
+    fn focus_find(&mut self, parent: RawWindowHandle, page_top: f32);
     fn step_find(&self, forward: bool);
     fn close_find(&self);
     fn address_extra_rows(&self) -> usize;

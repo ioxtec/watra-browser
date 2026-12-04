@@ -29,6 +29,8 @@ Use **Command-F** to find text on the current page. Use **Command-G** and **Comm
 
 Use **Command-Option-Up/Down** to reorder the active tab within its pinned or unpinned group. In **Settings → Tabs**, turn on **New tabs at top** to place new and reopened tabs before the other unpinned tabs in the current space.
 
+In **Settings → Tabs**, turn on **Show tabs at the top** for a horizontal tab strip. Watra remembers this layout across restarts. The sidebar remains available for managing spaces.
+
 When the active tab scrolls out of sight, click its icon beside **New Tab** to bring it back into view. Each space keeps its sidebar scroll position while Watra is open.
 
 Right-click a web link and choose **Open Link in Background Tab** to open it in the source space.
