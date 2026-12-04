@@ -1,5 +1,7 @@
 new-tab = New Tab
 tabs-heading = TABS
+toggle-focus-mode = Toggle Focus Mode
+exit-focus-mode = Exit Focus Mode
 spaces-heading = SPACES
 new-space = New Space
 space-name = Space

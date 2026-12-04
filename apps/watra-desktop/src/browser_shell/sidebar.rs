@@ -116,7 +116,7 @@ pub(super) fn render(
                     )
                 })
                 .when(
-                    shell.sidebar_open && shell.sidebar_progress == 1.,
+                    !shell.focus_mode && shell.sidebar_open && shell.sidebar_progress == 1.,
                     |sidebar| {
                         sidebar.child(
                             div()

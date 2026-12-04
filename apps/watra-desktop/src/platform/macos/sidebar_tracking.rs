@@ -171,7 +171,8 @@ fn track_pointer(
 ) -> bool {
     let sidebar_width = shell.visible_sidebar_width(width);
     let chrome = ChromeLayout::new(width, sidebar_width);
-    let in_bar = (chrome.bar.left..=chrome.bar.right()).contains(&x)
+    let in_bar = !shell.focus_mode
+        && (chrome.bar.left..=chrome.bar.right()).contains(&x)
         && (BAR_TOP..=BAR_TOP + BAR_HEIGHT).contains(&y);
     let mut redraw = false;
     if shell.address_editing.get() && pressed && !shell.address_focus_pending {
@@ -196,9 +197,10 @@ fn track_pointer(
     }
 
     let was_resize_cursor = shell.divider_hovered || shell.resizing_sidebar;
-    let hovered = shell.sidebar_open
+    let hovered = !shell.focus_mode
+        && shell.sidebar_open
         && shell.sidebar_progress == 1.
-        && (page_top(shell.top_tabs)..height).contains(&y)
+        && (page_top(shell.show_top_tabs())..height).contains(&y)
         && (x - sidebar_width).abs() <= 5.;
     if shell.divider_hovered != hovered {
         shell.divider_hovered = hovered;

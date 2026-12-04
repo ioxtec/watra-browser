@@ -360,6 +360,7 @@ impl SettingsView {
                 .gap_1()
                 .child(self.value_row("settings-shortcut-settings", "⌘ ,".into()))
                 .child(self.value_row("settings-shortcut-address", "⌘ L".into()))
+                .child(self.value_row("toggle-focus-mode", "⌘ ⇧ F".into()))
                 .child(self.value_row("settings-shortcut-address-tab-match", "⌃ ↵".into()))
                 .child(self.value_row("toolbar-back", "⌘ [".into()))
                 .child(self.value_row("toolbar-forward", "⌘ ]".into()))

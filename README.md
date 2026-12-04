@@ -31,6 +31,8 @@ Use **Command-Option-Up/Down** to reorder the active tab within its pinned or un
 
 In **Settings → Tabs**, turn on **Show tabs at the top** for a horizontal tab strip. Watra remembers this layout across restarts. The sidebar remains available for managing spaces.
 
+Use **Command-Shift-F** to enter or leave Focus Mode. The address and exit buttons remain available above the page, and leaving Focus Mode restores your tab layout and sidebar.
+
 When the active tab scrolls out of sight, click its icon beside **New Tab** to bring it back into view. Each space keeps its sidebar scroll position while Watra is open.
 
 Right-click a web link and choose **Open Link in Background Tab** to open it in the source space.

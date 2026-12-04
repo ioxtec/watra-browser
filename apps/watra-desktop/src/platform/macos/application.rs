@@ -69,7 +69,8 @@ actions!(
         NewSpace,
         NextSpace,
         PreviousSpace,
-        ToggleSidebar
+        ToggleSidebar,
+        ToggleFocusMode
     ]
 );
 
@@ -240,6 +241,7 @@ pub(crate) fn run() {
             KeyBinding::new("cmd-shift-g", FindPrevious, None),
             KeyBinding::new("cmd-l", FocusAddress, None),
             KeyBinding::new("cmd-s", ToggleSidebar, None),
+            KeyBinding::new("cmd-shift-f", ToggleFocusMode, None),
             KeyBinding::new("cmd-w", CloseTab, None),
             KeyBinding::new("cmd-t", NewTab, None),
             KeyBinding::new("cmd-alt-n", NewSpace, None),
@@ -285,6 +287,7 @@ pub(crate) fn run() {
                     ReturnToPinnedAddress,
                 ),
                 MenuItem::action(localization.text("sidebar-toggle"), ToggleSidebar),
+                MenuItem::action(localization.text("toggle-focus-mode"), ToggleFocusMode),
                 MenuItem::action(localization.text("history-menu-open"), OpenHistory),
                 MenuItem::action(localization.text("history-menu-open-tab"), OpenTabHistory),
                 MenuItem::action(localization.text("menu-close"), CloseTab),
@@ -612,6 +615,9 @@ pub(crate) fn run() {
         });
         cx.on_action(|_: &ToggleSidebar, cx| {
             update_front_browser(cx, |shell, _| shell.set_sidebar_open(!shell.sidebar_open()))
+        });
+        cx.on_action(|_: &ToggleFocusMode, cx| {
+            update_front_browser(cx, BrowserShell::toggle_focus_mode)
         });
         cx.on_action(|_: &NewTab, cx| update_front_browser(cx, BrowserShell::create_tab));
         cx.on_action(|_: &NewSpace, cx| update_front_browser(cx, BrowserShell::create_space));

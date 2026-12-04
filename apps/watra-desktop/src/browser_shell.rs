@@ -142,6 +142,7 @@ pub(crate) struct BrowserShell {
     new_tabs_first: bool,
     top_tabs: bool,
     tab_strip: tab_strip::TabStrip,
+    focus_mode: bool,
     sidebar_transition: Transition,
     sidebar_progress: f32,
     reduce_motion: bool,
@@ -243,6 +244,7 @@ impl BrowserShell {
             new_tabs_first: saved.new_tabs_first,
             top_tabs: saved.top_tabs,
             tab_strip: tab_strip::TabStrip::default(),
+            focus_mode: false,
             sidebar_transition: Transition::new(f32::from(saved.sidebar_open)),
             sidebar_progress: f32::from(saved.sidebar_open),
             reduce_motion: false,
@@ -318,7 +320,7 @@ impl BrowserShell {
         self.dismiss_address_editor();
         self.renderer.focus_find(
             handle.as_raw(),
-            crate::address_layout::page_top(self.top_tabs),
+            crate::address_layout::page_top(self.show_top_tabs()),
         );
         self.sync_renderer_layout(window);
     }
@@ -365,7 +367,23 @@ impl BrowserShell {
     }
 
     fn visible_sidebar_width(&self, viewport_width: f32) -> f32 {
+        if self.focus_mode {
+            return 0.;
+        }
         (self.sidebar_full_width(viewport_width) * self.sidebar_progress).round()
+    }
+
+    fn show_top_tabs(&self) -> bool {
+        self.top_tabs && !self.focus_mode
+    }
+
+    pub(crate) fn toggle_focus_mode(&mut self, window: &Window) {
+        self.focus_mode = !self.focus_mode;
+        self.resizing_sidebar = false;
+        self.divider_hovered = false;
+        self.set_address_hovered(false);
+        self.dismiss_address_editor();
+        self.sync_renderer_layout(window);
     }
 
     fn navigation_state(&self) -> Option<watra_engine_api::BrowserSnapshot> {
@@ -426,7 +444,7 @@ impl BrowserShell {
             viewport_width: f32::from(window.viewport_size().width),
             viewport_height: f32::from(window.viewport_size().height),
             sidebar_width: self.visible_sidebar_width(f32::from(window.viewport_size().width)),
-            page_top: crate::address_layout::page_top(self.top_tabs),
+            page_top: crate::address_layout::page_top(self.show_top_tabs()),
         }
     }
 
@@ -1420,8 +1438,13 @@ impl Render for BrowserShell {
             .bg(rgb(self.appearance.theme.background()))
             .text_size(px(15.))
             .text_color(rgb(chrome::TEXT))
-            .child(toolbar::render(self, layout, cx))
-            .when(self.top_tabs, |window| {
+            .when(self.focus_mode, |window| {
+                window.child(toolbar::render_focus(self, cx))
+            })
+            .when(!self.focus_mode, |window| {
+                window.child(toolbar::render(self, layout, cx))
+            })
+            .when(self.show_top_tabs(), |window| {
                 window.child(tab_strip::render(self, cx))
             })
             .child(sidebar::render(self, sidebar_width, viewport_width, cx))

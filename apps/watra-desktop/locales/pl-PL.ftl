@@ -1,5 +1,7 @@
 new-tab = Nowa karta
 tabs-heading = KARTY
+toggle-focus-mode = Przełącz tryb skupienia
+exit-focus-mode = Wyjdź z trybu skupienia
 spaces-heading = PRZESTRZENIE
 new-space = Nowa przestrzeń
 space-name = Przestrzeń
