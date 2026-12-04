@@ -59,6 +59,20 @@ pub(crate) struct SavedSpace {
     pub(crate) tabs: Vec<SavedTab>,
     #[serde(default)]
     pub(crate) recently_closed: Vec<SavedClosedTab>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) tab_groups: Vec<SavedTabGroup>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SavedTabGroup {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    #[serde(default)]
+    pub(crate) theme: crate::space_appearance::SpaceTheme,
+    #[serde(default)]
+    pub(crate) collapsed: bool,
+    #[serde(default)]
+    pub(crate) pinned: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,6 +90,8 @@ pub(crate) struct SavedTab {
     pub(crate) url: Option<String>,
     #[serde(default)]
     pub(crate) pinned_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) group_id: Option<String>,
 }
 
 impl SavedSession {
@@ -100,8 +116,10 @@ impl SavedSession {
                     title: "New Tab".into(),
                     url: None,
                     pinned_url: None,
+                    group_id: None,
                 }],
                 recently_closed: Vec::new(),
+                tab_groups: Vec::new(),
             }],
             next_tab_id: 2,
         }
@@ -134,12 +152,23 @@ impl SavedSession {
                 let mut space_ids = HashSet::new();
                 let mut runtime_ids = HashSet::new();
                 let mut stable_ids = HashSet::new();
+                let mut group_ids = HashSet::new();
                 self.spaces.iter().all(|space| {
+                    let local_groups: HashSet<_> = space
+                        .tab_groups
+                        .iter()
+                        .map(|group| group.id.as_str())
+                        .collect();
                     Uuid::parse_str(&space.id).is_ok_and(|id| space_ids.insert(id))
                         && valid_space_name(&space.name)
                         && !space.tabs.is_empty()
                         && space.tabs.len() <= MAX_TABS_PER_SPACE
                         && space.recently_closed.len() <= MAX_RECENTLY_CLOSED_TABS
+                        && space.tab_groups.len() <= MAX_TABS_PER_SPACE
+                        && space.tab_groups.iter().all(|group| {
+                            valid_space_name(&group.name)
+                                && Uuid::parse_str(&group.id).is_ok_and(|id| group_ids.insert(id))
+                        })
                         && space
                             .tabs
                             .iter()
@@ -149,6 +178,10 @@ impl SavedSession {
                                 && tab.runtime_id < self.next_tab_id
                                 && runtime_ids.insert(tab.runtime_id)
                                 && stable_ids.insert(&tab.id)
+                                && tab
+                                    .group_id
+                                    .as_deref()
+                                    .is_none_or(|id| local_groups.contains(id))
                                 && tab.url.as_deref().is_none_or(|url| {
                                     url::Url::parse(url).is_ok_and(|parsed| {
                                         matches!(parsed.scheme(), "http" | "https")
@@ -707,6 +740,44 @@ mod tests {
     }
 
     #[test]
+    fn tab_groups_round_trip_and_keep_members_in_their_space() {
+        let mut session = SavedSession::fresh();
+        let mut second = session.spaces[0].clone();
+        second.id = Uuid::new_v4().to_string();
+        second.active_tab_id = 2;
+        second.tabs[0].id = Uuid::new_v4().to_string();
+        second.tabs[0].runtime_id = 2;
+        session.spaces.push(second);
+        session.next_tab_id = 3;
+
+        let legacy = serde_json::to_value(&session).unwrap();
+        assert!(legacy["spaces"][0].get("tab_groups").is_none());
+        assert!(legacy["spaces"][0]["tabs"][0].get("group_id").is_none());
+        assert_eq!(
+            serde_json::from_value::<SavedSession>(legacy).unwrap(),
+            session
+        );
+
+        let group = SavedTabGroup {
+            id: Uuid::new_v4().to_string(),
+            name: "Research".into(),
+            theme: SpaceTheme::Ocean,
+            collapsed: true,
+            pinned: true,
+        };
+        session.spaces[0].tab_groups.push(group.clone());
+        session.spaces[0].tabs[0].group_id = Some(group.id.clone());
+        let bytes = serde_json::to_vec(&session).unwrap();
+        assert_eq!(parse_snapshot(&bytes), Some(session.clone()));
+
+        session.spaces[1].tabs[0].group_id = Some(group.id.clone());
+        assert!(session.validate().is_err());
+        session.spaces[1].tabs[0].group_id = None;
+        session.spaces[1].tab_groups.push(group);
+        assert!(session.validate().is_err());
+    }
+
+    #[test]
     fn accepts_multiple_spaces_with_distinct_tabs() {
         let mut session = SavedSession::fresh();
         let second = SavedSpace {
@@ -720,8 +791,10 @@ mod tests {
                 title: "New Tab".into(),
                 url: None,
                 pinned_url: None,
+                group_id: None,
             }],
             recently_closed: Vec::new(),
+            tab_groups: Vec::new(),
         };
         session.spaces.push(second);
         session.next_tab_id = 3;
@@ -766,6 +839,7 @@ mod tests {
                 title: "New Tab".into(),
                 url: None,
                 pinned_url: None,
+                group_id: None,
             });
             session.next_tab_id = runtime_id + 1;
             if session.spaces[0].tabs.len() == MAX_TABS_PER_SPACE {
