@@ -23,6 +23,7 @@ type BrowserSession = BrowserCore<Box<dyn BrowserEngine>>;
 pub(crate) struct BrowserTab {
     pub(crate) id: u64,
     pub(crate) title: String,
+    pub(crate) audio_muted: bool,
     session: Option<BrowserSession>,
 }
 
@@ -68,6 +69,7 @@ impl BrowserShell {
             tabs: vec![BrowserTab {
                 id: 1,
                 title: "New Tab".to_string(),
+                audio_muted: false,
                 session: None,
             }],
             active_tab: 1,
@@ -154,6 +156,24 @@ impl BrowserShell {
         self.run_navigation_command(|core| core.reload());
     }
 
+    pub(crate) fn toggle_active_tab_audio(&mut self) -> bool {
+        let Some(tab) = self.tabs.iter().find(|tab| tab.id == self.active_tab) else {
+            return false;
+        };
+        self.set_tab_audio_muted(tab.id, !tab.audio_muted)
+    }
+
+    pub(crate) fn set_tab_audio_muted(&mut self, tab_id: u64, muted: bool) -> bool {
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) else {
+            return false;
+        };
+        if tab.audio_muted == muted || !self.renderer.set_tab_audio_muted(tab_id, muted) {
+            return false;
+        }
+        tab.audio_muted = muted;
+        true
+    }
+
     pub(crate) fn create_tab(&mut self, window: &Window) {
         let Ok(handle) = HasWindowHandle::window_handle(window) else {
             return;
@@ -186,6 +206,7 @@ impl BrowserShell {
         self.tabs.push(BrowserTab {
             id,
             title: "New Tab".to_string(),
+            audio_muted: false,
             session: Some(BrowserCore::new(engine)),
         });
         self.active_tab = id;

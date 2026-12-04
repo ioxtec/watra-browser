@@ -177,6 +177,19 @@ impl RendererHost for CefRendererHost {
         self.active_tab = Some(tab_id);
     }
 
+    fn set_tab_audio_muted(&self, tab_id: u64, muted: bool) -> bool {
+        let Some(host) = self
+            .tabs
+            .iter()
+            .find(|tab| tab.id == tab_id)
+            .and_then(|tab| tab.browser.host())
+        else {
+            return false;
+        };
+        host.set_audio_muted(i32::from(muted));
+        (host.is_audio_muted() != 0) == muted
+    }
+
     fn close_tab(&mut self, tab_id: u64) {
         let Some(index) = self.tabs.iter().position(|tab| tab.id == tab_id) else {
             return;

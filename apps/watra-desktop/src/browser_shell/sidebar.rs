@@ -96,6 +96,28 @@ pub(super) fn render(
                                         .text_ellipsis()
                                         .child(title),
                                 )
+                                .when(tab.audio_muted, |row| {
+                                    row.child(
+                                        div()
+                                            .id(ElementId::Name(format!("unmute-tab-{id}").into()))
+                                            .flex_shrink_0()
+                                            .rounded_sm()
+                                            .px_1()
+                                            .text_xs()
+                                            .text_color(rgb(0xc4c8cf))
+                                            .hover(|style| style.bg(rgb(0x464c55)))
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(move |shell, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    if shell.set_tab_audio_muted(id, false) {
+                                                        cx.notify();
+                                                    }
+                                                }),
+                                            )
+                                            .child("Muted"),
+                                    )
+                                })
                                 .child(
                                     div()
                                         .id(ElementId::Name(format!("close-tab-{id}").into()))

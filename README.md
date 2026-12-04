@@ -13,6 +13,8 @@ The shared engine API and application core are designed to work across operating
 
 The desktop shell currently supports multiple CEF-backed tabs, tab switching, tab closing, and a local new-tab page with a small set of shortcuts. Each tab owns an independent CEF browser so its page state remains available when switching tabs.
 
+Press **Command-Shift-M** or choose **Watra → Toggle Tab Mute** to change the current tab's audio. Click **Muted** in the sidebar to unmute that tab, including when another tab is selected.
+
 ## Development
 
 Run the macOS application with:

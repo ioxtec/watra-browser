@@ -8,12 +8,37 @@ use crate::{
 };
 use cef::{ImplBrowser, ImplBrowserHost};
 use gpui::{prelude::*, *};
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSApplication, NSView};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
 
-actions!(watra, [Quit, FocusAddress, NewTab, CloseTab]);
+actions!(watra, [Quit, FocusAddress, NewTab, CloseTab, ToggleTabMute]);
+
+fn is_front_browser_window(window: &Window) -> bool {
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return false;
+    };
+    let RawWindowHandle::AppKit(raw) = handle.as_raw() else {
+        return false;
+    };
+    let view = unsafe { &*raw.ns_view.as_ptr().cast::<NSView>() };
+    let Some(owner) = view.window() else {
+        return false;
+    };
+    let mtm = MainThreadMarker::new().expect("AppKit menus run on the main thread");
+    let app = NSApplication::sharedApplication(mtm);
+    app.keyWindow()
+        .or_else(|| {
+            app.orderedWindows()
+                .iter()
+                .find(|window| window.isVisible())
+        })
+        .is_some_and(|front| front.windowNumber() == owner.windowNumber())
+}
 
 pub(crate) fn run() {
     diagnostics::event("cef.loader.begin");
@@ -23,11 +48,15 @@ pub(crate) fn run() {
     cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
     cef_application::install();
     Application::new().run(|cx: &mut App| {
-        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+        cx.bind_keys([
+            KeyBinding::new("cmd-q", Quit, None),
+            KeyBinding::new("cmd-shift-m", ToggleTabMute, None),
+        ]);
         cx.set_menus(vec![Menu {
             name: "Watra".into(),
             items: vec![
                 MenuItem::action("Open Location…", FocusAddress),
+                MenuItem::action("Toggle Tab Mute", ToggleTabMute),
                 MenuItem::action("Quit Watra", Quit),
             ],
         }]);
@@ -115,6 +144,15 @@ pub(crate) fn run() {
                     let active_tab = shell.active_tab;
                     shell.close_tab(active_tab, window);
                     cx.notify();
+                });
+            });
+        });
+        cx.on_action(move |_: &ToggleTabMute, cx| {
+            cx.defer(move |cx| {
+                let _ = browser_window.update(cx, |shell, window, cx| {
+                    if is_front_browser_window(window) && shell.toggle_active_tab_audio() {
+                        cx.notify();
+                    }
                 });
             });
         });
