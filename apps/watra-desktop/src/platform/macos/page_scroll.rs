@@ -12,6 +12,8 @@ use std::{
 };
 
 const SAMPLE_TIMEOUT: Duration = Duration::from_secs(2);
+const RESTORE_TIMEOUT: Duration = Duration::from_secs(2);
+const RESTORE_SCRIPT: &str = include_str!("restore_page_scroll.js");
 
 struct Sample {
     id: i32,
@@ -22,6 +24,7 @@ struct Sample {
 pub(super) struct PageScroll {
     restore: RefCell<Option<(String, ScrollPosition)>>,
     position: RefCell<Option<(String, ScrollPosition)>>,
+    settling_until: Cell<Option<Instant>>,
     pending: RefCell<Option<Sample>>,
     next_id: Cell<i32>,
     loaded: Cell<bool>,
@@ -35,6 +38,7 @@ impl PageScroll {
                     .map(|position| (page.url.into(), position)),
             ),
             position: RefCell::new(None),
+            settling_until: Cell::new(None),
             pending: RefCell::new(None),
             next_id: Cell::new(1),
             loaded: Cell::new(false),
@@ -42,12 +46,20 @@ impl PageScroll {
     }
 
     pub(super) fn document_started(&self) {
-        self.renderer_stopped();
+        self.stop_sampling();
         self.position.take();
     }
 
     pub(super) fn renderer_stopped(&self) {
+        self.stop_sampling();
+        if let Some(position) = self.position.take() {
+            self.restore.replace(Some(position));
+        }
+    }
+
+    fn stop_sampling(&self) {
         self.loaded.set(false);
+        self.settling_until.set(None);
         self.pending.take();
     }
 
@@ -57,26 +69,28 @@ impl PageScroll {
         }
         let loaded = (200..400).contains(&status);
         self.loaded.set(loaded);
-        if loaded
-            && let Some((saved_url, position)) = self.restore.take()
-            && saved_url == url
-        {
+        if let Some((saved_url, position)) = self.take_restore(url, loaded) {
             let ScrollPosition { x, y } = position;
             // Guard against a different document replacing the frame before the script runs.
             let url_literal = serde_json::Value::String(saved_url.clone()).to_string();
-            let script = format!(
-                "if (location.href === {url_literal}) window.scrollTo({{left:{x},top:{y},behavior:'instant'}});"
-            );
-            frame.execute_java_script(Some(&CefString::from(script.as_str())), None, 0);
+            let timeout_ms = RESTORE_TIMEOUT.as_millis();
+            let script = format!("({RESTORE_SCRIPT})({url_literal}, {x}, {y}, {timeout_ms});");
             self.position.replace(Some((saved_url, position)));
-        } else if self
-            .restore
-            .borrow()
+            self.settling_until
+                .set(Some(Instant::now() + RESTORE_TIMEOUT));
+            frame.execute_java_script(Some(&CefString::from(script.as_str())), None, 0);
+        }
+    }
+
+    fn take_restore(&self, url: &str, loaded: bool) -> Option<(String, ScrollPosition)> {
+        let mut restore = self.restore.borrow_mut();
+        if restore
             .as_ref()
             .is_some_and(|(saved_url, _)| saved_url != url)
         {
-            self.restore.take();
+            restore.take();
         }
+        if loaded { restore.take() } else { None }
     }
 
     pub(super) fn position_for(&self, url: &str) -> Option<ScrollPosition> {
@@ -149,8 +163,24 @@ impl PageScroll {
             return;
         }
         if let Some(position) = result.and_then(parse_metrics) {
-            self.position.replace(Some((sample.url, position)));
+            self.record_position(sample.url, position);
         }
+    }
+
+    fn record_position(&self, url: String, position: ScrollPosition) {
+        // Keep the intended offset durable while the initial document can still grow.
+        if self
+            .settling_until
+            .get()
+            .is_some_and(|deadline| Instant::now() < deadline)
+            && self
+                .position_for(&url)
+                .is_some_and(|target| target != position)
+        {
+            return;
+        }
+        self.settling_until.set(None);
+        self.position.replace(Some((url, position)));
     }
 }
 
@@ -203,5 +233,76 @@ cef::wrap_dev_tools_message_observer! {
                 scroll.observed(browser, message_id, result.filter(|_| success != 0));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PAGE: &str = "https://example.test/article";
+    const POSITION: ScrollPosition = ScrollPosition { x: 30, y: 1200 };
+
+    #[test]
+    fn a_stopped_renderer_restores_its_last_sample_on_successful_reload() {
+        let scroll = PageScroll::new(&InitialPage {
+            url: PAGE,
+            scroll_position: None,
+        });
+        scroll.position.replace(Some((PAGE.into(), POSITION)));
+
+        scroll.renderer_stopped();
+        scroll.document_started();
+
+        assert_eq!(scroll.position_for(PAGE), Some(POSITION));
+        assert_eq!(scroll.take_restore(PAGE, false), None);
+        assert_eq!(
+            scroll.take_restore(PAGE, true),
+            Some((PAGE.into(), POSITION))
+        );
+        assert_eq!(scroll.take_restore(PAGE, true), None);
+    }
+
+    #[test]
+    fn a_different_page_discards_the_stopped_renderers_scroll() {
+        let scroll = PageScroll::new(&InitialPage {
+            url: PAGE,
+            scroll_position: None,
+        });
+        scroll.position.replace(Some((PAGE.into(), POSITION)));
+
+        scroll.renderer_stopped();
+        scroll.document_started();
+
+        assert_eq!(
+            scroll.take_restore("https://example.test/other", true),
+            None
+        );
+        assert_eq!(scroll.position_for(PAGE), None);
+    }
+
+    #[test]
+    fn intermediate_layout_samples_do_not_erase_the_offset_being_restored() {
+        let scroll = PageScroll::new(&InitialPage {
+            url: PAGE,
+            scroll_position: None,
+        });
+        let top = ScrollPosition { x: 0, y: 0 };
+        scroll.position.replace(Some((PAGE.into(), POSITION)));
+        scroll
+            .settling_until
+            .set(Some(Instant::now() + RESTORE_TIMEOUT));
+
+        scroll.record_position(PAGE.into(), top);
+        assert_eq!(scroll.position_for(PAGE), Some(POSITION));
+
+        scroll.record_position(PAGE.into(), POSITION);
+        scroll.record_position(PAGE.into(), top);
+        assert_eq!(scroll.position_for(PAGE), None);
+
+        scroll.position.replace(Some((PAGE.into(), POSITION)));
+        scroll.settling_until.set(Some(Instant::now()));
+        scroll.record_position(PAGE.into(), top);
+        assert_eq!(scroll.position_for(PAGE), None);
     }
 }

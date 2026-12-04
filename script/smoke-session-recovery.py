@@ -120,7 +120,7 @@ def serve_fixture(*, storage="cookies"):
     if storage == "history-titles":
         state.update(reload=Event(), version=0)
     if storage == "tab-scroll":
-        state.update(seed=None, redirect=False)
+        state.update(seed=None, redirect=False, layout_delay=0, report_before_layout=False)
     worker_resources = {}
     if storage == "service-worker":
         worker_resources = {
@@ -150,17 +150,28 @@ def serve_fixture(*, storage="cookies"):
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 position = json.dumps(state["seed"])
+                delay = state["layout_delay"]
+                width, height = (40, 40) if delay else (4000, 6000)
+                layout = f"""
+addEventListener('load', () => setTimeout(() => {{
+    Object.assign(document.body.style, {{width: '4000px', height: '6000px'}});
+    setTimeout(reportPosition, 250);
+}}, {delay}));
+""" if delay else "setTimeout(reportPosition, 600);"
+                if state["report_before_layout"]:
+                    layout += "setTimeout(reportPosition, 1350);"
                 self.wfile.write(f"""<!doctype html><title>Tab scroll</title>
-<style>body {{ margin: 0; width: 4000px; height: 6000px; }}</style>
+<style>body {{ margin: 0; width: {width}px; height: {height}px; }}</style>
 <script>
-setTimeout(() => {{
+function reportPosition() {{
     const position = {position};
     if (position) scrollTo(...position);
     requestAnimationFrame(() => fetch("/report", {{
         method: "POST",
         body: JSON.stringify([location.pathname, scrollX, scrollY]),
     }}));
-}}, 600);
+}}
+{layout}
 </script>""".encode())
                 return
             if storage == "navigation" and self.path in (
@@ -870,18 +881,27 @@ def exercise_tab_scroll(executable):
                     raise RuntimeError(f"{phase}: the tab's position did not reach its session snapshot")
 
         verify("scroll-first", first_space, 1, [150, 960], [150, 960], checkpoint=True)
+        state["layout_delay"] = 900
         verify("unvisited-sibling", first_space, 3, None, [0, 0])
+        state["layout_delay"] = 0
         verify("scroll-sibling", first_space, 3, [0, 2400], [0, 2400], checkpoint=True)
         verify("unvisited-second-space", second_space, 2, None, [0, 0])
         verify("scroll-second-space", second_space, 2, [300, 1760], [300, 1760], checkpoint=True)
         verify("restore-first", first_space, 1, None, [150, 960])
         verify("restore-sibling", first_space, 3, None, [0, 2400])
         verify("restore-second-space", second_space, 2, None, [300, 1760])
+        state["layout_delay"] = 1700
+        state["report_before_layout"] = True
+        verify("interrupt-before-layout", second_space, 2, None, [0, 0])
+        state["layout_delay"] = 900
+        state["report_before_layout"] = False
+        verify("restore-after-layout", second_space, 2, None, [300, 1760], checkpoint=True)
+        state["layout_delay"] = 0
         verify("return-first-to-top", first_space, 1, [0, 0], [0, 0], checkpoint=True)
         verify("restore-first-at-top", first_space, 1, None, [0, 0])
         state["redirect"] = True
         verify("redirect-second", second_space, 2, None, [0, 0], "/redirected", checkpoint=True)
-        print("Tabs restored their own scroll positions at the same URL, including after clearing a position", flush=True)
+        print("Tabs restored distinct scroll positions at the same URL, even when interrupted during delayed layout", flush=True)
 
 
 def main():

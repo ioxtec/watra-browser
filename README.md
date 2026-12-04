@@ -40,7 +40,7 @@ Use **Command-[** or **Command-]** to move through a tab's live navigation histo
 
 The desktop app saves spaces, each space's open tabs and active tab, its icon and color theme, and the selected space to a private application data directory. The centered icon dock at the bottom of the sidebar switches spaces; hover over an icon to see its name, right-click it to edit its appearance or close the space, and use `+` at the right to add one. On restart the app loads the selected page first and creates other CEF browsers when their tabs or spaces are selected. Session snapshots are stored under `~/Library/Application Support/Watra` on macOS, `%LOCALAPPDATA%\Watra` on Windows, and the XDG data directory on Linux.
 
-On macOS Watra restores a tab's saved page scroll position when the same web address loads after restart. The position applies to the main document and depends on the page layout at load time. Form contents and Back and Forward entries are still limited to the running session.
+On macOS Watra restores a tab's saved main-document scroll position when the same web address loads after restart or renderer recovery. Watra can wait briefly for the page to finish laying out its content. Form contents and Back and Forward entries are still limited to the running session.
 
 On macOS, use **Command-Option-N** to create a space and **Command-Option-Left/Right** to switch between spaces.
 
