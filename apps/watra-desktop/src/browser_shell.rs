@@ -57,6 +57,7 @@ pub(crate) struct BrowserTab {
     session: Option<BrowserSession>,
     last_active: Option<Instant>,
     renderer_stopped: bool,
+    pub(crate) audio_muted: bool,
 }
 
 struct BrowserSpace {
@@ -94,6 +95,7 @@ impl From<&SavedTab> for BrowserTab {
             session: None,
             last_active: None,
             renderer_stopped: false,
+            audio_muted: false,
         }
     }
 }
@@ -480,6 +482,24 @@ impl BrowserShell {
         if let Ok(request) = watra_engine_api::NavigationRequest::new(url) {
             self.run_navigation_command(|core| core.navigate(request));
         }
+    }
+
+    pub(crate) fn toggle_active_tab_audio(&mut self) -> bool {
+        let Some(tab) = self.tabs.iter().find(|tab| tab.id == self.active_tab) else {
+            return false;
+        };
+        self.set_tab_audio_muted(tab.id, !tab.audio_muted)
+    }
+
+    pub(crate) fn set_tab_audio_muted(&mut self, tab_id: u64, muted: bool) -> bool {
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) else {
+            return false;
+        };
+        if tab.audio_muted == muted || !self.renderer.set_tab_audio_muted(tab_id, muted) {
+            return false;
+        }
+        tab.audio_muted = muted;
+        true
     }
 
     pub(crate) fn create_tab(&mut self, window: &Window) {

@@ -50,6 +50,7 @@ actions!(
         PasteAndGo,
         OpenPageInNewTab,
         ToggleTabPin,
+        ToggleTabMute,
         ReturnToPinnedAddress,
         NewTab,
         CloseTab,
@@ -250,6 +251,7 @@ pub(crate) fn run() {
             KeyBinding::new("cmd-]", GoForward, None),
             KeyBinding::new("cmd-r", ReloadPage, None),
             KeyBinding::new("cmd-shift-d", ToggleTabPin, None),
+            KeyBinding::new("cmd-shift-m", ToggleTabMute, None),
             KeyBinding::new("cmd-alt-r", ReturnToPinnedAddress, None),
             KeyBinding::new("cmd-alt-Up", MoveTabUp, None),
             KeyBinding::new("cmd-alt-Down", MoveTabDown, None),
@@ -271,6 +273,7 @@ pub(crate) fn run() {
                     CopyPageMarkdown,
                 ),
                 MenuItem::action(localization.text("toggle-tab-pin"), ToggleTabPin),
+                MenuItem::action(localization.text("menu-toggle-tab-mute"), ToggleTabMute),
                 MenuItem::action(
                     localization.text("return-to-pinned-address"),
                     ReturnToPinnedAddress,
@@ -576,6 +579,11 @@ pub(crate) fn run() {
         cx.on_action(|_: &CopyPageMarkdown, cx| copy_page_link(cx, LinkFormat::Markdown));
         cx.on_action(|_: &ToggleTabPin, cx| {
             update_front_browser(cx, |shell, _| shell.toggle_active_tab_pin())
+        });
+        cx.on_action(|_: &ToggleTabMute, cx| {
+            update_front_browser(cx, |shell, _| {
+                shell.toggle_active_tab_audio();
+            });
         });
         cx.on_action(|_: &ReturnToPinnedAddress, cx| {
             update_front_browser(cx, BrowserShell::return_to_pinned_address)

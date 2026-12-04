@@ -95,6 +95,16 @@ pub(super) fn render(
                     }),
                 )
                 .child(icon)
+                .when(tab.audio_muted, |tile| {
+                    tile.child(
+                        super::unmute_button(shell, id, cx)
+                            .absolute()
+                            .right(px(1.))
+                            .bottom(px(1.))
+                            .size(px(19.))
+                            .bg(rgb(shell.appearance.theme.background())),
+                    )
+                })
                 .when(active, |tile| {
                     tile.child(shell.tab_list_scroll.measure_active_tab(id))
                 }),

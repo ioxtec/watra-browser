@@ -285,6 +285,35 @@ fn space_header(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl In
         .child(chrome::icon(Icon::Menu, rgb(chrome::DIM)))
 }
 
+fn unmute_button(
+    shell: &BrowserShell,
+    tab_id: u64,
+    cx: &mut Context<BrowserShell>,
+) -> Stateful<Div> {
+    let label = shell.localization.text("tab-unmute");
+    div()
+        .id(ElementId::Name(format!("unmute-tab-{tab_id}").into()))
+        .size(px(22.))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_md()
+        .cursor_pointer()
+        .hover(|style| style.bg(rgba(chrome::PRESSED)))
+        .tooltip(move |_, cx| cx.new(|_| Tooltip(label.clone())).into())
+        .child(chrome::icon(Icon::AudioMuted, rgb(chrome::MUTED)))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |shell, _, _, cx| {
+                cx.stop_propagation();
+                if shell.set_tab_audio_muted(tab_id, false) {
+                    cx.notify();
+                }
+            }),
+        )
+}
+
 fn new_tab(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> Stateful<Div> {
     div()
         .id("new-tab")
@@ -378,6 +407,9 @@ fn tab_row(
                 .text_ellipsis()
                 .child(tab.title.clone()),
         )
+        .when(tab.audio_muted, |row| {
+            row.child(unmute_button(shell, id, cx))
+        })
         .child(
             div()
                 .flex()

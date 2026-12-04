@@ -17,6 +17,8 @@ Pinned tabs appear as favicon tiles at the top of the sidebar and survive restar
 
 Use **Control-Tab** or **Control-Shift-Tab** to cycle through tabs in the active space. Use **Command-1** through **Command-8** to jump to a position in sidebar order, with pinned tabs first. **Command-9** jumps to the last tab. **Command-Shift-T** reopens the most recently closed web page from that space; the last 20 closed pages per space survive restarts.
 
+Use **Command-Shift-M** or **Watra → Toggle Tab Mute** to change the current tab's audio. Click the speaker on a muted row or pinned tile to unmute that tab, including when another tab is selected.
+
 Use **Watra → Close Other Unpinned Tabs** to keep the current tab and pinned tabs in the selected space. Up to 20 closed web pages remain available in that space's tab search.
 
 Press **Escape** to close an empty New Tab when another tab is open in the current space.

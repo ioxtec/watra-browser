@@ -351,6 +351,7 @@ impl SettingsView {
                 .child(self.value_row("return-to-pinned-address", "⌘ ⌥ R".into()))
                 .child(self.value_row("settings-shortcut-new-tab", "⌘ T".into()))
                 .child(self.value_row("settings-shortcut-close-tab", "⌘ W".into()))
+                .child(self.value_row("menu-toggle-tab-mute", "⌘ ⇧ M".into()))
                 .child(self.value_row("settings-shortcut-close-empty-tab", "Esc".into()))
                 .child(self.value_row("settings-shortcut-reopen-tab", "⌘ ⇧ T".into()))
                 .child(self.value_row("settings-shortcut-switch-tab", "⌃ Tab / ⌃ ⇧ Tab".into()))
