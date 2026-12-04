@@ -8,7 +8,10 @@ use crate::{
         ADDRESS_FONT_SIZE, ADDRESS_ICON_INSET, ADDRESS_RESULT_STEP, ADDRESS_TEXT_INSET, BAR_HEIGHT,
         ChromeLayout,
     },
-    address_suggestions::{AddressAction, AddressSuggestions, MAX_TAB_MATCHES, TabCandidate},
+    address_suggestions::{
+        AddressAction, AddressCandidate, AddressSuggestions, CandidateSource, MAX_ADDRESS_MATCHES,
+        TabTarget,
+    },
     diagnostics,
     motion::Transition,
     renderer_host::RendererLayout,
@@ -79,6 +82,13 @@ define_class! {
             if editor.hasMarkedText() {
                 false
             } else if command == sel!(cancelOperation:) {
+                let state = self.ivars();
+                if editor.string().length() == 0 && !state.suggestions.borrow().tabs_only {
+                    state
+                        .pending_action
+                        .borrow_mut()
+                        .get_or_insert(AddressAction::CancelEmpty);
+                }
                 self.ivars().editing.set(false);
                 true
             } else if command == sel!(insertNewline:) {
@@ -102,8 +112,8 @@ define_class! {
             self.ivars().submit_requested.set(true);
         }
 
-        #[unsafe(method(switchToTab:))]
-        fn switch_to_tab(&self, button: &NSButton) {
+        #[unsafe(method(submitResult:))]
+        fn submit_result(&self, button: &NSButton) {
             if let Ok(row) = usize::try_from(button.tag()) {
                 self.submit_row(row);
             }
@@ -117,6 +127,46 @@ define_class! {
 }
 
 impl AddressTarget {
+    fn handle_navigation_key(&self, key: &NSEvent, editor: &NSTextView) -> bool {
+        let modifiers = key.modifierFlags()
+            & (NSEventModifierFlags::Shift
+                | NSEventModifierFlags::Control
+                | NSEventModifierFlags::Option
+                | NSEventModifierFlags::Command);
+        if modifiers == NSEventModifierFlags::Control
+            && matches!(key.keyCode(), 36 | 76)
+            && !self.ivars().suggestions.borrow().tabs_only
+        {
+            self.update_query(&editor.string().to_string());
+            let row = self.ivars().suggestions.borrow().first_open_tab_row();
+            if let Some(row) = row {
+                self.submit_row(row);
+            }
+            return true;
+        }
+        if !modifiers.is_empty() {
+            return false;
+        }
+        let direction = match key.keyCode() {
+            125 => Some(1),
+            126 => Some(-1),
+            _ => match key
+                .characters()
+                .as_deref()
+                .map(NSString::to_string)
+                .as_deref()
+            {
+                Some("\u{f701}" | "\u{1f}") => Some(1),
+                Some("\u{f700}" | "\u{1e}") => Some(-1),
+                _ => None,
+            },
+        };
+        if let Some(direction) = direction {
+            self.move_selection(editor, direction);
+        }
+        direction.is_some()
+    }
+
     fn move_selection(&self, editor: &NSTextView, direction: isize) {
         self.update_query(&editor.string().to_string());
         if self
@@ -172,53 +222,34 @@ pub(crate) struct AddressLabels {
     pub(crate) open: String,
     pub(crate) dismiss: String,
     pub(crate) switch_tab: String,
+    pub(crate) reopen_tab: String,
+    pub(crate) history_result: String,
     pub(crate) tab_search: String,
     pub(crate) no_tabs: String,
 }
 
-struct TabResultRow {
+struct AddressResultRow {
     background: Retained<NSBox>,
     button: Retained<NSButton>,
     hint: Retained<NSTextField>,
 }
 
-/// Handle plain arrow keys before a single-line field can insert their control characters.
+/// Handle navigation keys before AppKit inserts their control characters into the field.
 struct AddressKeyMonitor(Option<Retained<AnyObject>>);
 
 impl AddressKeyMonitor {
     fn new(field: Retained<NSTextField>, target: Retained<AddressTarget>) -> Self {
         let block = RcBlock::new(move |event: NonNull<NSEvent>| {
             let key = unsafe { event.as_ref() };
-            let modifiers = NSEventModifierFlags::Shift
-                | NSEventModifierFlags::Control
-                | NSEventModifierFlags::Option
-                | NSEventModifierFlags::Command;
             if target.ivars().editing.get()
-                && !key.modifierFlags().intersects(modifiers)
                 && field.window().is_some_and(|window| window.isKeyWindow())
                 && let Some(editor) = field
                     .currentEditor()
                     .and_then(|editor| editor.downcast::<NSTextView>().ok())
                 && !editor.hasMarkedText()
+                && target.handle_navigation_key(key, &editor)
             {
-                let direction = match key.keyCode() {
-                    125 => Some(1),
-                    126 => Some(-1),
-                    _ => match key
-                        .characters()
-                        .as_deref()
-                        .map(NSString::to_string)
-                        .as_deref()
-                    {
-                        Some("\u{f701}" | "\u{1f}") => Some(1),
-                        Some("\u{f700}" | "\u{1e}") => Some(-1),
-                        _ => None,
-                    },
-                };
-                if let Some(direction) = direction {
-                    target.move_selection(&editor, direction);
-                    return std::ptr::null_mut();
-                }
+                return std::ptr::null_mut();
             }
             event.as_ptr()
         });
@@ -245,7 +276,7 @@ pub(crate) struct AddressEditor {
     suggestion_background: Retained<NSBox>,
     suggestion: Retained<NSButton>,
     return_key: Retained<NSTextField>,
-    tab_rows: Vec<TabResultRow>,
+    result_rows: Vec<AddressResultRow>,
     dismiss: Retained<NSButton>,
     overlay_host: NativeOverlayHost,
     target: Retained<AddressTarget>,
@@ -255,6 +286,8 @@ pub(crate) struct AddressEditor {
     motion: RefCell<Transition>,
     search_image: Option<Retained<NSImage>>,
     open_image: Option<Retained<NSImage>>,
+    tab_image: Option<Retained<NSImage>>,
+    history_image: Option<Retained<NSImage>>,
     labels: AddressLabels,
 }
 
@@ -340,17 +373,17 @@ impl AddressEditor {
         panel.addSubview(&return_key);
 
         let tab_image = symbol("rectangle.on.rectangle");
-        let tab_rows = (1..=MAX_TAB_MATCHES)
+        let history_image = symbol("clock");
+        let result_rows = (1..=MAX_ADDRESS_MATCHES)
             .map(|index| {
                 let background = box_view(mtm, 8., 0xf3d5b2, 0.115);
                 panel.addSubview(&background);
-                let button = button(mtm, "", &target, sel!(switchToTab:));
+                let button = button(mtm, "", &target, sel!(submitResult:));
                 button.setTag(index as isize);
                 button.setAlignment(NSTextAlignment::Left);
                 button.setFont(Some(&NSFont::systemFontOfSize(13.)));
                 button.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
                 button.setImagePosition(NSCellImagePosition::ImageLeft);
-                button.setImage(tab_image.as_deref());
                 panel.addSubview(&button);
                 let hint =
                     NSTextField::labelWithString(&NSString::from_str(&labels.switch_tab), mtm);
@@ -358,7 +391,7 @@ impl AddressEditor {
                 hint.setFont(Some(&NSFont::systemFontOfSize(11.)));
                 hint.setTextColor(Some(&color(0xc6b9c4, 1.)));
                 panel.addSubview(&hint);
-                TabResultRow {
+                AddressResultRow {
                     background,
                     button,
                     hint,
@@ -376,7 +409,7 @@ impl AddressEditor {
             suggestion_background,
             suggestion,
             return_key,
-            tab_rows,
+            result_rows,
             dismiss,
             overlay_host,
             target,
@@ -386,6 +419,8 @@ impl AddressEditor {
             motion: RefCell::new(Transition::new(0.)),
             search_image,
             open_image,
+            tab_image,
+            history_image,
             labels,
         }
     }
@@ -499,7 +534,7 @@ impl AddressEditor {
         for view in [&*self.field as &NSView, &*self.glyph, &*self.dismiss] {
             view.setAlphaValue(if open { 1. } else { 0. });
         }
-        let show_main_row = !results.tabs_only || results.tab_count() == 0;
+        let show_main_row = !results.tabs_only || results.result_count() == 0;
         let row_visibility = |y: f64| ((y - 2.) / 9.).clamp(0., 1.);
         for view in [&*self.suggestion_background as &NSView, &*self.suggestion] {
             view.setAlphaValue(row_visibility(row_y));
@@ -508,7 +543,7 @@ impl AddressEditor {
         self.return_key.setAlphaValue(row_visibility(row_y));
         self.return_key
             .setHidden(results.selected != 0 || !self.suggestion.isEnabled() || row_y <= 2.);
-        for (index, row) in self.tab_rows.iter().enumerate() {
+        for (index, row) in self.result_rows.iter().enumerate() {
             let offset = index + usize::from(show_main_row);
             let y = row_y - offset as f64 * f64::from(ADDRESS_RESULT_STEP);
             set_frame(&row.background, 8., y, width - 16., 35.);
@@ -516,7 +551,7 @@ impl AddressEditor {
             set_frame(&row.hint, width - 122., y + 9., 104., 18.);
             for view in [&*row.background as &NSView, &*row.button, &*row.hint] {
                 view.setAlphaValue(row_visibility(y));
-                view.setHidden(index >= results.tab_count() || y <= 2.);
+                view.setHidden(index >= results.result_count() || y <= 2.);
             }
         }
         if self.panel.isHidden() {
@@ -558,17 +593,32 @@ impl AddressEditor {
         self.suggestion.setEnabled(kind.is_some());
         self.suggestion_background
             .setFillColor(&result_color(kind.is_some() && results.selected == 0));
-        for (index, row) in self.tab_rows.iter().enumerate() {
+        let quick_switch_row = results.first_open_tab_row();
+        for (index, row) in self.result_rows.iter().enumerate() {
             let row_index = index + 1;
-            if let Some(tab) = results.tab_at_row(row_index) {
-                let label = NSString::from_str(&tab.label());
+            if let Some(candidate) = results.candidate_at_row(row_index) {
+                let label = NSString::from_str(&candidate.label());
                 row.button.setTitle(&label);
                 row.button.setToolTip(Some(&label));
                 let selected = results.selected == row_index;
+                let (action, image) = match &candidate.source {
+                    CandidateSource::Tab(TabTarget::Open(_)) => {
+                        (&self.labels.switch_tab, self.tab_image.as_deref())
+                    }
+                    CandidateSource::Tab(TabTarget::Closed(_)) => {
+                        (&self.labels.reopen_tab, self.tab_image.as_deref())
+                    }
+                    CandidateSource::Visit => {
+                        (&self.labels.history_result, self.history_image.as_deref())
+                    }
+                };
+                row.button.setImage(image);
                 let hint = if selected {
-                    format!("{} ↵", self.labels.switch_tab)
+                    format!("{action} ↵")
+                } else if quick_switch_row == Some(row_index) {
+                    format!("{action} ⌃↵")
                 } else {
-                    self.labels.switch_tab.clone()
+                    action.clone()
                 };
                 row.hint.setStringValue(&NSString::from_str(&hint));
                 row.background.setFillColor(&result_color(selected));
@@ -576,7 +626,7 @@ impl AddressEditor {
         }
     }
 
-    pub(crate) fn focus(&self, tabs: Vec<TabCandidate>, tabs_only: bool) {
+    pub(crate) fn focus(&self, candidates: Vec<AddressCandidate>, tabs_only: bool) {
         let state = self.target.ivars();
         if !state.editing.get() {
             return;
@@ -603,7 +653,7 @@ impl AddressEditor {
         state
             .suggestions
             .borrow_mut()
-            .reset(tabs, &self.query(), tabs_only);
+            .reset(candidates, &self.query(), tabs_only);
         state.results_dirty.set(true);
         self.update_frame();
         let Some(window) = self.field.window() else {

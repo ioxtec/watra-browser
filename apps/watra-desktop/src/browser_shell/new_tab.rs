@@ -1,6 +1,8 @@
 use crate::localization::Localization;
 use crate::space_appearance::SpaceTheme;
 
+const URL_PREFIX: &str = "data:text/html;charset=utf-8;watra-new-tab=1,";
+
 const HTML: &str = r##"<!doctype html>
 <html>
 <meta charset="utf-8">
@@ -10,7 +12,7 @@ const HTML: &str = r##"<!doctype html>
 * { box-sizing: border-box }
 body {
   margin: 0; min-height: 100vh; display: grid; place-items: center;
-  background: {{theme-background}}; color: #f1eded;
+  background: var(--watra-background, {{theme-background}}); color: #f1eded;
   font: 15px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 .home { margin-top: -8vh; text-align: center }
@@ -79,7 +81,7 @@ pub(super) fn url(localization: &Localization, theme: SpaceTheme) -> String {
             "{{shortcuts-label}}",
             &escape_html(&localization.text("shortcuts-label")),
         );
-    let mut url = String::from("data:text/html;charset=utf-8,");
+    let mut url = String::from(URL_PREFIX);
     for byte in html.bytes() {
         if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
             url.push(byte as char);
@@ -89,6 +91,23 @@ pub(super) fn url(localization: &Localization, theme: SpaceTheme) -> String {
         }
     }
     url
+}
+
+pub(crate) fn is_new_tab_url(url: &str) -> bool {
+    url.starts_with(URL_PREFIX)
+}
+
+pub(crate) fn theme_update_script(theme: SpaceTheme) -> String {
+    let background = theme.css_background();
+    // The frame can navigate before CEF runs the script, so check the document again there.
+    format!(
+        r#"(() => {{
+    if (!location.href.startsWith("{URL_PREFIX}")) return;
+    const apply = () => document.documentElement.style.setProperty("--watra-background", "{background}");
+    if (document.documentElement) apply();
+    else document.addEventListener("DOMContentLoaded", apply, {{once: true}});
+}})();"#,
+    )
 }
 
 fn escape_html(value: &str) -> String {
@@ -102,7 +121,7 @@ fn escape_html(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::url;
+    use super::{is_new_tab_url, url};
     use crate::localization::Localization;
     use crate::space_appearance::SpaceTheme;
     use std::str::FromStr;
@@ -113,7 +132,11 @@ mod tests {
         let localization = Localization::for_locale(LanguageIdentifier::from_str("en-US").unwrap());
         let page_url = url(&localization, SpaceTheme::Slate);
 
-        assert!(page_url.starts_with("data:text/html;charset=utf-8,%3C%21doctype%20html%3E"));
+        assert!(is_new_tab_url(&page_url));
+        assert!(page_url.contains("%3C%21doctype%20html%3E"));
+        assert!(!is_new_tab_url(
+            "data:text/html;charset=utf-8,<p>Other page</p>"
+        ));
         assert!(page_url.contains("https%3A%2F%2Fwww.google.com"));
         assert!(page_url.contains("https%3A%2F%2Fwww.youtube.com"));
         assert!(page_url.contains("https%3A%2F%2Fwww.wikipedia.org"));

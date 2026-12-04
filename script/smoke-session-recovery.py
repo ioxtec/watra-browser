@@ -1,0 +1,870 @@
+#!/usr/bin/env python3
+"""Exercise CEF storage recovery in disposable macOS development profiles."""
+
+import argparse
+from contextlib import closing, contextmanager
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from mmap import ACCESS_READ, mmap
+import os
+from pathlib import Path
+from queue import Empty, Queue
+import signal
+import socket
+import sqlite3
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from threading import Event, Thread
+import time
+from uuid import uuid4
+
+
+COOKIE_NAMES = {"watra_persistent", "watra_session"}
+SERVICE_WORKER = """
+self.addEventListener("activate", event => event.waitUntil(self.clients.claim()));
+self.addEventListener("fetch", event => {
+    if (new URL(event.request.url).pathname === "/worker-marker") {
+        event.respondWith(new Response("worker"));
+    }
+});
+"""
+
+
+def indexed_db_page(seed):
+    return """<!doctype html><title>IndexedDB recovery</title><script>
+const seed = """ + json.dumps(seed) + """;
+const report = (before, after) => fetch("/report", {
+    method: "POST",
+    body: (before ?? "") + "|" + (after ?? ""),
+});
+const reportError = event => report("error", event.target.error?.name);
+const open = indexedDB.open("watra-recovery", 1);
+open.onerror = reportError;
+open.onupgradeneeded = () => open.result.createObjectStore("values");
+open.onsuccess = () => {
+    const database = open.result;
+    const transaction = seed === null
+        ? database.transaction("values")
+        : database.transaction("values", "readwrite", {durability: "strict"});
+    transaction.onabort = reportError;
+    const store = transaction.objectStore("values");
+    const before = store.get("marker");
+    if (seed !== null) store.put(seed, "marker");
+    const after = store.get("marker");
+    transaction.oncomplete = () => {
+        database.close();
+        report(before.result, after.result);
+    };
+};
+</script>"""
+
+
+def service_worker_page(seed):
+    return """<!doctype html><title>Service worker recovery</title><script type="module">
+const seed = """ + json.dumps(seed) + """;
+async function snapshot() {
+    const cached = await caches.match("/cache-marker");
+    const fetched = await fetch("/worker-marker");
+    return (cached ? await cached.text() : "") + "/" + await fetched.text();
+}
+let report;
+try {
+    const before = await snapshot();
+    if (seed !== null) {
+        const cache = await caches.open("watra-recovery");
+        await cache.put("/cache-marker", new Response(seed));
+        const workers = navigator.serviceWorker;
+        const controlled = workers.controller || new Promise(resolve =>
+            workers.addEventListener("controllerchange", resolve, {once: true})
+        );
+        await workers.register("/worker.js");
+        await controlled;
+    }
+    report = before + "|" + await snapshot();
+} catch (error) {
+    report = "error|" + error.name;
+}
+fetch("/report", {method: "POST", body: report});
+</script>"""
+
+
+def http_cache_page(_seed):
+    return """<!doctype html><title>HTTP cache recovery</title><script>
+fetch("/cached-marker", {cache: "force-cache"})
+    .then(response => response.text())
+    .catch(error => "error|" + error.name)
+    .then(body => fetch("/report", {method: "POST", body}));
+</script>"""
+
+
+def expected_service_worker_report(before, after):
+    previous = f"{before}/worker" if before else "/network"
+    return f"{previous}|{after}/worker"
+
+
+@contextmanager
+def serve_fixture(*, storage="cookies"):
+    storage_page = {
+        "indexed-db": indexed_db_page,
+        "service-worker": service_worker_page,
+        "http-cache": http_cache_page,
+    }.get(storage)
+    state = {"seed": True if storage_page is None else None, "reports": Queue()}
+    if storage == "navigation":
+        state.update(
+            advance=Event(), advance_location=Event(), asset_requested=Event(), release_asset=Event(),
+            advance_failure=Event(), failed_destination_requested=Event(), failed_destination_online=Event(),
+        )
+    if storage == "history-titles":
+        state.update(reload=Event(), version=0)
+    worker_resources = {}
+    if storage == "service-worker":
+        worker_resources = {
+            "/worker.js": ("text/javascript", SERVICE_WORKER),
+            "/worker-marker": ("text/plain", "network"),
+        }
+
+    class FixtureServer(ThreadingHTTPServer):
+        def handle_error(self, request, client_address):
+            # A forced stop can drop the HTTP connection while the fixture is replying.
+            if not isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+                super().handle_error(request, client_address)
+
+    class Fixture(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_GET(self):
+            if storage == "navigation" and self.path in (
+                "/", "/advance", "/advance-location", "/advance-failure", "/redirect", "/visited", "/slow", "/dropped",
+            ):
+                gate = {
+                    "/advance": "advance",
+                    "/advance-location": "advance_location",
+                    "/advance-failure": "advance_failure",
+                }.get(self.path)
+                if gate:
+                    self.send_response(204 if state[gate].wait(timeout=8) else 408)
+                    self.end_headers()
+                    return
+                if self.path == "/dropped" and not state["failed_destination_online"].is_set():
+                    self.connection.shutdown(socket.SHUT_RDWR)
+                    self.close_connection = True
+                    state["failed_destination_requested"].set()
+                    return
+                if self.path == "/slow":
+                    state["asset_requested"].set()
+                    self.send_response(204 if state["release_asset"].wait(timeout=8) else 408)
+                    self.end_headers()
+                    return
+                if self.path == "/redirect":
+                    self.send_response(302)
+                    self.send_header("Location", "/visited")
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                if self.path == "/":
+                    self.wfile.write(b'''<!doctype html><title>Navigation source</title><script>
+fetch("/advance").then(response => { if (response.ok) location.href = "/redirect"; });
+</script>''')
+                elif self.path == "/dropped":
+                    self.wfile.write(b'''<!doctype html><title>Destination online</title><script>
+fetch("/report", {method: "POST", body: "destination-online"});
+</script>''')
+                else:
+                    self.wfile.write(b'''<!doctype html><title>Navigation destination</title><img src="/slow"><script>
+window.addEventListener("load", () => {
+    document.title = "Visit ready";
+    fetch("/report", {method:"POST", body:"visited" + location.hash});
+    fetch("/advance-location").then(response => {
+        if (response.ok) history.pushState(null, "", "/visited#tab-state");
+    });
+    fetch("/advance-failure").then(response => {
+        if (response.ok) location.assign("/dropped");
+    });
+});
+</script>''')
+                return
+            if storage == "history-titles" and self.path in ("/", "/reload", "/same"):
+                if self.path == "/reload":
+                    self.send_response(204 if state["reload"].wait(timeout=8) else 408)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                if self.path == "/":
+                    self.wfile.write(b'<title>Source</title><script>location.assign("/same");</script>')
+                    return
+                state["version"] += 1
+                version = state["version"]
+                reload = (
+                    'fetch("/reload").then(response => { if (response.ok) location.reload(); });'
+                    if version == 1 else ""
+                )
+                page = f"""<!doctype html><title>Page version {version}</title><script>
+window.addEventListener("load", () => {{
+    fetch("/report", {{method: "POST", body: "{version}"}});
+    {reload}
+}});
+</script>"""
+                self.wfile.write(page.encode())
+                return
+            if storage == "popup" and self.path in ("/", "/popup"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                if self.path == "/popup":
+                    self.send_header("Set-Cookie", "watra_session=fixture; Path=/; HttpOnly")
+                self.end_headers()
+                script = (
+                    'window.open("/popup", "watra-fixture", "width=420,height=300");'
+                    if self.path == "/" and state["seed"]
+                    else 'fetch("/report", {method:"POST", body:"fixture"});'
+                )
+                self.wfile.write(f"<!doctype html><title>Popup recovery</title><script>{script}</script>".encode())
+                return
+            if storage == "http-cache" and self.path == "/cached-marker":
+                body = (state["seed"] or "network").encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "public, max-age=3600")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path in worker_resources:
+                content_type, body = worker_resources[self.path]
+                self.send_response(200)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body.encode())
+                return
+            if self.path != "/":
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            if storage_page is not None:
+                self.end_headers()
+                self.wfile.write(storage_page(state["seed"]).encode())
+                return
+            script = ""
+            if state["seed"]:
+                self.send_header("Set-Cookie", "watra_persistent=fixture; Path=/; HttpOnly; Max-Age=86400")
+                self.send_header("Set-Cookie", "watra_session=fixture; Path=/; HttpOnly")
+                script = 'localStorage.setItem("watra_recovery", "fixture");'
+            self.end_headers()
+            self.wfile.write(f"""<!doctype html><title>Session recovery</title><script>
+{script}
+fetch("/report", {{ method: "POST", body: localStorage.getItem("watra_recovery") || "" }});
+</script>""".encode())
+
+        def do_POST(self):
+            if self.path != "/report":
+                self.send_error(404)
+                return
+            length = int(self.headers.get("Content-Length", 0))
+            if not 0 <= length <= 64:
+                self.send_error(400)
+                return
+            payload = self.rfile.read(length)
+            if storage_page is not None or storage in ("navigation", "history-titles"):
+                state["reports"].put(payload)
+            else:
+                cookies = SimpleCookie(self.headers.get("Cookie", ""))
+                present = {name for name in COOKIE_NAMES if name in cookies and cookies[name].value == "fixture"}
+                state["reports"].put((payload == b"fixture", present))
+            self.send_response(204)
+            self.end_headers()
+
+    with FixtureServer(("127.0.0.1", 0), Fixture) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}/", state
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def seed_session(directory, url):
+    profile, first_space, second_space = (str(uuid4()) for _ in range(3))
+    directory.mkdir(mode=0o700)
+    write_snapshot(directory, 1, {
+        "version": 1,
+        "profile_id": profile,
+        "active_space_id": first_space,
+        "spaces": [
+            {
+                "id": space,
+                "name": f"Fixture space {index}",
+                "active_tab_id": index,
+                "tabs": [{"id": str(uuid4()), "runtime_id": index, "title": "Fixture", "url": url}],
+            }
+            for index, space in enumerate((first_space, second_space), start=1)
+        ],
+        "next_tab_id": 3,
+    })
+    return directory / "profiles" / profile / "cef" / first_space, second_space
+
+
+def write_snapshot(directory, generation, session):
+    snapshot = directory / f"session-{generation:020}.json"
+    snapshot.write_text(json.dumps(session))
+    snapshot.chmod(0o600)
+
+
+def select_space(directory, space):
+    latest = max(directory.glob("session-*.json"))
+    generation = int(latest.stem.removeprefix("session-"))
+    session = json.loads(latest.read_text())
+    session["active_space_id"] = space
+    write_snapshot(directory, generation + 1, session)
+
+
+@contextmanager
+def run_app(executable, root, phase, *, arguments=(), **environment_overrides):
+    environment = dict(os.environ, WATRA_DEV_PROFILE_DIR=str(root), TMPDIR=str(root))
+    environment.update(environment_overrides)
+    # AppKit can prompt to reopen windows after repeated forced stops of the fixture.
+    command = [
+        executable, "-ApplePersistenceIgnoreState", "YES", "--watra-dev-profile",
+        "--disable-background-networking", "--disable-component-update", *arguments,
+    ]
+    with (root / f"{phase}.log").open("w+") as log:
+        with subprocess.Popen(
+            command, env=environment, stdout=log, stderr=log, start_new_session=True,
+        ) as process:
+            try:
+                yield process
+            except Exception:
+                log.seek(0)
+                print(log.read()[-3000:])
+                raise
+            finally:
+                if process.poll() is None:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                process.wait(timeout=10)
+
+
+def await_report(reports, process):
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(f"Watra exited before loading the fixture (status {process.returncode})")
+        try:
+            return reports.get(timeout=0.1)
+        except Empty:
+            continue
+    raise TimeoutError("Watra did not load the fixture within 15 seconds")
+
+
+def await_log_event(log, event, process):
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline and process.poll() is None:
+        if log.is_file():
+            match = next((line for line in log.read_text().splitlines() if event in line), None)
+            if match:
+                return match
+        time.sleep(0.05)
+    raise RuntimeError(f"Watra did not report {event}")
+
+
+def failure_attempts(log, interval_ms):
+    timestamps = []
+    for line in log.read_text().splitlines():
+        if "space.cache.failed" in line:
+            timestamp = line.split(" ", 1)[0]
+            seconds, milliseconds = timestamp.split(".", 1)
+            timestamps.append(int(seconds) * 1000 + int(milliseconds))
+    if not timestamps:
+        raise RuntimeError("Watra did not record the unavailable cache")
+    return sum(timestamp - timestamps[0] < interval_ms for timestamp in timestamps)
+
+
+def read_preferences(profile):
+    preferences = {}
+    for path in (profile / "Preferences", profile / "Secure Preferences"):
+        if path.is_file():
+            data = json.loads(path.read_text())
+            preferences[path.name] = {
+                "restore_on_startup": data.get("session", {}).get("restore_on_startup"),
+                "exit_type": data.get("profile", {}).get("exit_type"),
+            }
+    return preferences
+
+
+def read_cookie_names(profile):
+    cookie_names = set()
+    for path in profile.rglob("Cookies"):
+        with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as db:
+            cookie_names.update(name for (name,) in db.execute(
+                "SELECT name FROM cookies WHERE name IN (?, ?)", tuple(sorted(COOKIE_NAMES))
+            ))
+    return cookie_names
+
+
+def exercise(executable, delay, require_local_storage):
+    with TemporaryDirectory(prefix="watra-recovery-") as temporary, serve_fixture() as (url, state):
+        root = Path(temporary).resolve()
+        directory = root / "Development"
+        profile, second_space = seed_session(directory, url)
+        with run_app(executable, root, "initial") as process:
+            storage, cookies = await_report(state["reports"], process)
+            if not storage or cookies != COOKIE_NAMES:
+                raise RuntimeError("The fixture could not set its synthetic site data")
+            time.sleep(delay)
+            if process.poll() is not None:
+                raise RuntimeError("Watra exited before the forced termination")
+
+        preferences, on_disk = read_preferences(profile), read_cookie_names(profile)
+        print(f"{delay:g}s before restart: cookies={sorted(on_disk)}, preferences={preferences}", flush=True)
+        if on_disk != COOKIE_NAMES:
+            raise RuntimeError("Both fixture cookies must reach disk before testing recovery")
+        state["seed"] = False
+        state["reports"] = Queue()
+        with run_app(executable, root, "restored") as process:
+            storage, restored = await_report(state["reports"], process)
+        print(f"{delay:g}s after restart: cookies={sorted(restored)}, localStorage={storage}", flush=True)
+        if restored != COOKIE_NAMES or (require_local_storage and not storage):
+            diagnostics = directory / "Logs/watra.log"
+            if diagnostics.is_file():
+                print(diagnostics.read_text()[-3000:])
+            raise RuntimeError("The first space did not restore the expected site data")
+
+        select_space(directory, second_space)
+        state["reports"] = Queue()
+        with run_app(executable, root, "second-space") as process:
+            storage, cookies = await_report(state["reports"], process)
+        if storage or cookies:
+            raise RuntimeError("The second space received site data belonging to the first space")
+        print(f"{delay:g}s same origin in a second space: no cookie or localStorage leakage", flush=True)
+
+
+def exercise_storage_retry(executable):
+    with TemporaryDirectory(prefix="watra-retry-") as temporary, serve_fixture() as (url, state):
+        root = Path(temporary).resolve()
+        directory = root / "Development"
+        profile, _ = seed_session(directory, url)
+        unrelated_cache = root / "unrelated-cache"
+        unrelated_cache.mkdir()
+        profile.parent.mkdir(parents=True)
+        profile.symlink_to(unrelated_cache, target_is_directory=True)
+
+        log = directory / "Logs/watra.log"
+        with run_app(executable, root, "blocked-cache") as process:
+            await_log_event(log, "space.storage_notice.shown", process)
+
+            time.sleep(2.3)
+            attempts = failure_attempts(log, interval_ms=2300)
+            print(f"Unavailable cache: {attempts} attempts in 2.3 seconds", flush=True)
+            if attempts > 2:
+                raise RuntimeError("Watra retried the unavailable cache too frequently")
+            if not state["reports"].empty() or list(unrelated_cache.iterdir()):
+                raise RuntimeError("Watra used the linked cache while the Space was unavailable")
+
+            profile.unlink()
+            storage, cookies = await_report(state["reports"], process)
+            await_log_event(log, "space.storage_notice.cleared", process)
+            if not storage or cookies != COOKIE_NAMES:
+                raise RuntimeError("The original space did not recover when its cache became available")
+            print("The original space recovered without restarting Watra", flush=True)
+
+
+def exercise_temporary_profile(executable):
+    with TemporaryDirectory(prefix="watra-temporary-") as temporary:
+        root = Path(temporary).resolve()
+        directory = root / "Development"
+        seed_session(directory, None)
+        snapshot = next(directory.glob("session-*.json"))
+        original_session = snapshot.read_bytes()
+        (directory / "profiles").write_text("fixture")
+
+        log = directory / "Logs/watra.log"
+        with run_app(executable, root, "temporary-profile") as process:
+            await_log_event(log, "session.profile.unavailable", process)
+            event = await_log_event(log, "space.context.isolated storage=memory", process)
+            space_id = event.rsplit("id=", 1)[1]
+            await_log_event(log, "cef.browser.created", process)
+
+        cache_roots = list(root.glob("watra-cef-*"))
+        if len(cache_roots) != 1:
+            raise RuntimeError("The temporary CEF installation cache must stay within the fixture")
+        # CEF can still write installation data to root_cache_path.
+        if (cache_roots[0] / space_id).exists():
+            raise RuntimeError("The temporary space acquired a persistent cache directory")
+        if snapshot.read_bytes() != original_session or len(list(directory.glob("session-*.json"))) != 1:
+            raise RuntimeError("The temporary run wrote to the saved session")
+        print("Unavailable profile: CEF created the temporary space in memory and preserved the snapshot", flush=True)
+
+
+def exercise_profile_lock(executable):
+    with TemporaryDirectory(prefix="watra-profile-lock-") as temporary:
+        root = Path(temporary).resolve()
+        owner_root = root / "owner"
+        independent_root = root / "independent"
+        for profile in (owner_root, independent_root):
+            profile.mkdir(mode=0o700)
+            seed_session(profile / "Development", None)
+
+        created = "CEF browser created for tab 1"
+        with run_app(executable, owner_root, "owner") as owner:
+            await_log_event(owner_root / "owner.log", created, owner)
+            with run_app(executable, owner_root, "contender") as contender:
+                status = contender.wait(timeout=5)
+                output = (owner_root / "contender.log").read_text()
+                if status != 0 or "Watra profile is already open" not in output or created in output:
+                    raise RuntimeError(f"Second instance did not reject the locked profile: {output}")
+
+            with run_app(executable, independent_root, "independent") as independent:
+                await_log_event(independent_root / "independent.log", created, independent)
+                if owner.poll() is not None:
+                    raise RuntimeError("The original instance exited while holding the profile lock")
+
+        with run_app(executable, owner_root, "reopened") as reopened:
+            await_log_event(owner_root / "reopened.log", created, reopened)
+        print("The same profile rejected a second instance, an independent profile opened, and the original reopened after a forced stop", flush=True)
+
+
+def exercise_profile_files(executable):
+    with TemporaryDirectory(prefix="watra-profile-files-") as temporary, serve_fixture() as (url, state):
+        root = Path(temporary).resolve()
+        profile_root = root / "owner"
+        foreign_root = root / "foreign"
+        profile_root.mkdir(mode=0o700)
+        foreign_root.mkdir(mode=0o700)
+        directory = profile_root / "Development"
+        foreign_directory = foreign_root / "Development"
+        owner_cache, _ = seed_session(directory, url)
+        foreign_cache, _ = seed_session(foreign_directory, url + "foreign")
+        foreign_snapshot = next(foreign_directory.glob("session-*.json"))
+        foreign_session = foreign_snapshot.read_bytes()
+        snapshot_link = directory / "session-00000000000000000002.json"
+        os.link(foreign_snapshot, snapshot_link)
+        pipe = directory / "session-00000000000000000003.json"
+        os.mkfifo(pipe, mode=0o600)
+
+        owner_profile = owner_cache.parent.parent
+        owner_profile.mkdir(parents=True, mode=0o700)
+        foreign_history = foreign_directory / "history.sqlite3"
+        with sqlite3.connect(foreign_history) as db:
+            db.execute("CREATE TABLE fixture (value TEXT)")
+        foreign_db = foreign_history.read_bytes()
+        os.link(foreign_history, owner_profile / "history.sqlite3")
+
+        log = directory / "Logs/watra.log"
+        with run_app(executable, profile_root, "validate-files") as process:
+            await_log_event(log, "history.open.failed", process)
+            storage, cookies = await_report(state["reports"], process)
+            if not storage or cookies != COOKIE_NAMES:
+                raise RuntimeError("The owner Space did not open its own page and storage")
+        if (directory / "profiles" / foreign_cache.parent.parent.name).exists():
+            raise RuntimeError("The owner profile used the linked foreign snapshot")
+        if not pipe.is_fifo() or foreign_snapshot.read_bytes() != foreign_session or foreign_history.read_bytes() != foreign_db:
+            raise RuntimeError("The owner profile changed an unrelated file")
+
+        lock = directory / "session.lock"
+        lock.unlink()
+        foreign_lock = foreign_directory / "session.lock"
+        foreign_lock.write_bytes(b"fixture lock")
+        os.link(foreign_lock, lock)
+        with run_app(executable, profile_root, "linked-lock") as process:
+            status = process.wait(timeout=5)
+        output = (profile_root / "linked-lock.log").read_text()
+        if status != 0 or "Watra profile files must be independent regular files" not in output:
+            raise RuntimeError(f"Watra did not reject the linked profile lock: {output}")
+        print("Watra bypassed invalid snapshot entries and refused shared history and lock files", flush=True)
+
+
+def exercise_popup(executable):
+    with TemporaryDirectory(prefix="watra-popup-") as temporary, serve_fixture(storage="popup") as (url, state):
+        root = Path(temporary).resolve()
+        directory = root / "Development"
+        first_cache, second_space = seed_session(directory, url)
+        state["seed"] = True
+        popup_cookie = {"watra_session"}
+        with run_app(executable, root, "popup", arguments=("--disable-popup-blocking",)) as process:
+            _, cookies = await_report(state["reports"], process)
+            if cookies != popup_cookie:
+                raise RuntimeError("The popup did not set its fixture cookie")
+            time.sleep(2)
+
+        history = first_cache.parent.parent / "history.sqlite3"
+        with sqlite3.connect(history.as_uri() + "?mode=ro", uri=True) as db:
+            visit = db.execute("SELECT 1 FROM visits WHERE url = ?", (url + "popup",)).fetchone()
+        if visit:
+            raise RuntimeError("The popup was recorded as a visit in the opener tab")
+
+        state["seed"] = False
+        with run_app(executable, root, "restore-popup-cookie") as process:
+            _, cookies = await_report(state["reports"], process)
+        if cookies != popup_cookie:
+            raise RuntimeError("The opener's Space did not restore the popup cookie")
+        select_space(directory, second_space)
+        with run_app(executable, root, "second-space") as process:
+            _, cookies = await_report(state["reports"], process)
+        if cookies:
+            raise RuntimeError("The second space received cookies set in the popup")
+        print("The popup cookie recovered in the opener's Space and the popup did not appear in the tab's history", flush=True)
+
+
+def wait_for_navigation_snapshot(directory, process, timeout, *, title=None, url=None):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline and process.poll() is None:
+        try:
+            path = max(directory.glob("session-*.json"))
+            tab = json.loads(path.read_text())["spaces"][0]["tabs"][0]
+        except FileNotFoundError:
+            # The saver can remove an older snapshot after it was listed.
+            continue
+        if (title is None or tab["title"] == title) and (url is None or tab["url"] == url):
+            return
+        time.sleep(0.01)
+    raise RuntimeError("The expected navigation checkpoint did not reach disk")
+
+
+def exercise_navigation(executable):
+    with TemporaryDirectory(prefix="watra-navigation-") as temporary, serve_fixture(storage="navigation") as (url, state):
+        root = Path(temporary).resolve()
+        directory = root / "Development"
+        seed_session(directory, url)
+        with run_app(executable, root, "navigation") as process:
+            wait_for_navigation_snapshot(directory, process, 10, title="Navigation source")
+            state["advance"].set()
+            wait_for_navigation_snapshot(directory, process, 0.4, url=url + "visited")
+            if not state["asset_requested"].wait(timeout=1) or not state["reports"].empty():
+                raise RuntimeError("The navigation fixture did not hold the slow resource open")
+
+        state["advance"].clear()
+        state["release_asset"].set()
+        state["reports"] = Queue()
+        with run_app(executable, root, "restore-navigation") as process:
+            if await_report(state["reports"], process) != b"visited":
+                raise RuntimeError("The active tab did not restore its last committed navigation")
+            wait_for_navigation_snapshot(directory, process, 10, title="Visit ready")
+            state["advance_location"].set()
+            wait_for_navigation_snapshot(
+                directory, process, 0.4, title="Visit ready", url=url + "visited#tab-state",
+            )
+        print("The active tab restored the redirected address even though a resource was still loading when Watra stopped", flush=True)
+        state["advance_location"].clear()
+        with run_app(executable, root, "restore-location") as process:
+            if await_report(state["reports"], process) != b"visited#tab-state":
+                raise RuntimeError("The active tab did not restore its same-document address change")
+            state["advance_failure"].set()
+            if not state["failed_destination_requested"].wait(timeout=5):
+                raise RuntimeError("The active tab did not attempt the failing navigation")
+            wait_for_navigation_snapshot(directory, process, 5, url=url + "dropped")
+        print("The active tab restored a same-document address change after a forced stop", flush=True)
+
+        state["failed_destination_online"].set()
+        with run_app(executable, root, "restore-after-failed-navigation") as process:
+            if await_report(state["reports"], process) != b"destination-online":
+                raise RuntimeError("The tab did not restore its committed error-page address")
+        print("A committed error-page address loaded normally when its destination came back online", flush=True)
+
+
+def exercise_history_titles(executable):
+    with TemporaryDirectory(prefix="watra-history-titles-") as temporary, serve_fixture(storage="history-titles") as (url, state):
+        root = Path(temporary).resolve()
+        directory = root / "Development"
+        cache, _ = seed_session(directory, url)
+        seeded = json.loads(max(directory.glob("session-*.json")).read_text())
+        tab_id = seeded["spaces"][0]["tabs"][0]["id"]
+        history = cache.parent.parent / "history.sqlite3"
+
+        with run_app(executable, root, "history-titles") as process:
+            if await_report(state["reports"], process) != b"1":
+                raise RuntimeError("History fixture did not load the first page version")
+            with closing(sqlite3.connect(history.as_uri() + "?mode=ro", uri=True)) as db:
+                def await_visits(version):
+                    deadline = time.monotonic() + 5
+                    while time.monotonic() < deadline and process.poll() is None:
+                        rows = db.execute(
+                            "SELECT space_id, tab_id, title FROM visits WHERE url = ? ORDER BY rowid",
+                            (url + "same",),
+                        ).fetchall()
+                        if len(rows) == version and rows[-1][-1] == f"Page version {version}":
+                            return rows
+                        time.sleep(0.02)
+                    raise RuntimeError(f"History visit for page version {version} did not receive its title")
+
+                if await_visits(1) != [(cache.name, tab_id, "Page version 1")]:
+                    raise RuntimeError("The initial visit had the wrong Space or tab identity")
+                state["reload"].set()
+                if await_report(state["reports"], process) != b"2":
+                    raise RuntimeError("History fixture did not reload the same URL")
+                if await_visits(2) != [
+                    (cache.name, tab_id, "Page version 1"),
+                    (cache.name, tab_id, "Page version 2"),
+                ]:
+                    raise RuntimeError("Reload altered or reassigned the original visit")
+        print("Reloading one URL preserved both visit titles in the original Space and tab", flush=True)
+
+
+def only_renderer_child(process):
+    # The fixture opens a single page and disables Chromium's spare renderer.
+    listing = subprocess.run(
+        ["/bin/ps", "-ax", "-o", "pid=,ppid=,pgid=,command="],
+        capture_output=True, text=True, check=True,
+    )
+    renderers = []
+    for line in listing.stdout.splitlines():
+        fields = line.split(None, 3)
+        if len(fields) == 4:
+            pid, parent, group, command = fields
+            if int(parent) == int(group) == process.pid and "--type=renderer" in command.split():
+                renderers.append(int(pid))
+    if len(renderers) != 1 or os.getpgid(renderers[0]) != process.pid:
+        raise RuntimeError(f"Expected exactly one renderer in the fixture, found {len(renderers)}")
+    return renderers[0]
+
+
+def exercise_renderer_crash(executable):
+    with TemporaryDirectory(prefix="watra-renderer-crash-") as temporary, serve_fixture() as (url, state):
+        root = Path(temporary).resolve()
+        directory = root / "Development"
+        first_cache, second_space = seed_session(directory, url)
+        seeded = json.loads(max(directory.glob("session-*.json")).read_text())
+        log = directory / "Logs/watra.log"
+        arguments = ("--disable-features=SpareRendererForSitePerProcess",)
+        with run_app(executable, root, "renderer-crash", arguments=arguments) as process:
+            _, cookies = await_report(state["reports"], process)
+            if cookies != COOKIE_NAMES:
+                raise RuntimeError("The fixture could not set both cookie types")
+            wait_for_navigation_snapshot(directory, process, 10, title="Session recovery", url=url)
+            state["seed"] = False
+            os.kill(only_renderer_child(process), signal.SIGKILL)
+            await_log_event(log, "tab.renderer.stopped id=1", process)
+            try:
+                state["reports"].get(timeout=1)
+            except Empty:
+                pass
+            else:
+                raise RuntimeError("Watra automatically reloaded the page after the renderer stopped")
+            if process.poll() is not None:
+                raise RuntimeError("Watra exited after its renderer stopped")
+
+        restored = json.loads(max(directory.glob("session-*.json")).read_text())
+        if restored["active_space_id"] != first_cache.name or any(
+            saved["id"] != initial["id"]
+            or saved["active_tab_id"] != initial["active_tab_id"]
+            or [(tab["id"], tab["url"]) for tab in saved["tabs"]] !=
+               [(tab["id"], tab["url"]) for tab in initial["tabs"]]
+            for saved, initial in zip(restored["spaces"], seeded["spaces"], strict=True)
+        ):
+            raise RuntimeError("The renderer stop changed the saved tab or Space identity")
+
+        with run_app(executable, root, "restart-after-renderer-crash") as process:
+            _, cookies = await_report(state["reports"], process)
+            if cookies != COOKIE_NAMES:
+                raise RuntimeError("The original Space lost its cookies after the renderer stopped")
+        select_space(directory, second_space)
+        with run_app(executable, root, "second-space-after-renderer-crash") as process:
+            _, cookies = await_report(state["reports"], process)
+            if cookies:
+                raise RuntimeError("The second Space received the original Space's cookies")
+        print("A stopped renderer left Watra running, preserved both tabs, and kept cookies in the original Space", flush=True)
+
+
+def exercise_site_storage(executable, storage, expected_report):
+    with (
+        TemporaryDirectory(prefix=f"watra-{storage}-") as temporary,
+        serve_fixture(storage=storage) as (url, state),
+    ):
+        root = Path(temporary).resolve()
+        directory = root / "Development"
+        first_cache, second_space = seed_session(directory, url)
+        first_space = first_cache.name
+        for phase, space, seed, before, after in (
+            ("seed-first-space", first_space, "first", None, "first"),
+            ("seed-second-space", second_space, "second", None, "second"),
+            ("restore-first-space", first_space, None, "first", "first"),
+            ("restore-second-space", second_space, None, "second", "second"),
+        ):
+            select_space(directory, space)
+            state["seed"] = seed
+            state["reports"] = Queue()
+            with run_app(executable, root, phase) as process:
+                report = await_report(state["reports"], process)
+                expected = expected_report(before, after).encode()
+                if report != expected:
+                    raise RuntimeError(
+                        f"Unexpected {storage} values during {phase}: {report!r}, expected {expected!r}"
+                    )
+        print(f"Both spaces restored their own {storage} data for the same origin", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bundle", type=Path, help="debug Watra .app built by script/build_and_run.sh --build-only")
+    parser.add_argument("--delay", type=float, action="append", help="seconds after the page sets cookies (default: 2, 8, and 20)")
+    parser.add_argument("--cookies-only", action="store_true", help="record localStorage recovery without requiring it")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--all", action="store_true", help="run cookie recovery and every additional check")
+    checks = [
+        ("--storage-retry", "check recovery from an unavailable Space cache", exercise_storage_retry),
+        ("--temporary-profile", "check in-memory fallback when the profile is unavailable", exercise_temporary_profile),
+        ("--profile-lock", "check exclusive profile ownership across Watra instances", exercise_profile_lock),
+        ("--profile-files", "check that linked profile files are rejected", exercise_profile_files),
+        ("--popup", "check popup cookie recovery and opener history isolation", exercise_popup),
+        ("--navigation", "check the early checkpoint for a page with resources still loading", exercise_navigation),
+        ("--history-titles", "check that reloading a URL keeps both history titles", exercise_history_titles),
+        ("--renderer-crash", "check recovery after stopping the selected page renderer", exercise_renderer_crash),
+        (
+            "--http-cache", "check HTTP cache recovery and isolation across two spaces",
+            lambda executable: exercise_site_storage(
+                executable, "http-cache", lambda _before, after: after,
+            ),
+        ),
+        (
+            "--indexed-db", "check IndexedDB recovery and isolation across two spaces",
+            lambda executable: exercise_site_storage(
+                executable, "indexed-db", lambda before, after: f"{before or ''}|{after}",
+            ),
+        ),
+        (
+            "--service-worker", "check service worker and Cache Storage recovery across two spaces",
+            lambda executable: exercise_site_storage(
+                executable, "service-worker", expected_service_worker_report,
+            ),
+        ),
+    ]
+    for flag, help_text, check in checks:
+        mode.add_argument(flag, dest="check", action="store_const", const=check, help=help_text)
+
+    args = parser.parse_args()
+    executable = args.bundle.resolve() / "Contents/MacOS/watra-desktop"
+    if not executable.is_file():
+        parser.error(f"Watra executable not found: {executable}")
+    with executable.open("rb") as binary, mmap(binary.fileno(), 0, access=ACCESS_READ) as contents:
+        if contents.find(b"WATRA_DEV_PROFILE_DIR must be an absolute path") < 0:
+            parser.error("The bundle does not support isolated development profiles. Rebuild the debug bundle.")
+    if args.check is not None:
+        args.check(executable)
+        return
+    if args.delay is not None and any(not 0 < delay <= 60 for delay in args.delay):
+        parser.error("--delay must be greater than zero and no more than 60 seconds")
+    if args.delay is None:
+        exercise(executable, 2, require_local_storage=False)
+    for delay in args.delay or (8, 20):
+        exercise(executable, delay, require_local_storage=not args.cookies_only)
+    if args.all:
+        for _, _, check in checks:
+            check(executable)
+
+
+if __name__ == "__main__":
+    main()

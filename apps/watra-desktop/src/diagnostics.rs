@@ -1,6 +1,9 @@
+use crate::session_store::{
+    checked_profile_file_metadata, private_directory, profile_file_options,
+};
 use std::{
     env,
-    fs::{self, File, OpenOptions},
+    fs::File,
     io::{self, Write},
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
@@ -8,9 +11,10 @@ use std::{
 };
 
 static LOG_FILE: OnceLock<Mutex<File>> = OnceLock::new();
+const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
 
-pub(crate) fn initialize() -> io::Result<PathBuf> {
-    let directory = log_directory();
+pub(crate) fn initialize(directory: Option<PathBuf>) -> io::Result<PathBuf> {
+    let directory = directory.unwrap_or_else(log_directory);
     let path = directory.join("watra.log");
     let file = open_log_file(&path)?;
     let _ = LOG_FILE.set(Mutex::new(file));
@@ -36,27 +40,18 @@ fn open_log_file(path: &Path) -> io::Result<File> {
             "log path has no parent directory",
         )
     })?;
-    fs::create_dir_all(directory)?;
+    private_directory(directory)?;
+    let file = profile_file_options()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    if checked_profile_file_metadata(&file)?.len() > MAX_LOG_BYTES {
+        file.set_len(0)?;
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(directory, fs::Permissions::from_mode(0o700))?;
-    }
-    let reset_log = fs::metadata(path)
-        .map(|metadata| metadata.len() > 2 * 1024 * 1024)
-        .unwrap_or(false);
-    let mut options = OpenOptions::new();
-    options.create(true).append(true).truncate(reset_log);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let file = options.open(path)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     }
     Ok(file)
 }
@@ -109,7 +104,7 @@ fn log_directory() -> PathBuf {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::open_log_file;
+    use super::{MAX_LOG_BYTES, open_log_file};
     use std::{fs, os::unix::fs::PermissionsExt};
     use uuid::Uuid;
 
@@ -128,6 +123,35 @@ mod tests {
         let file = open_log_file(&path).unwrap();
         assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
         drop(file);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_oversized_log_can_be_reopened() {
+        let root = std::env::temp_dir().join(format!("watra-log-test-{}", Uuid::new_v4()));
+        let path = root.join("watra.log");
+        let file = open_log_file(&path).unwrap();
+        file.set_len(MAX_LOG_BYTES + 1).unwrap();
+        drop(file);
+
+        let file = open_log_file(&path).unwrap();
+        assert_eq!(file.metadata().unwrap().len(), 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_diagnostic_log_cannot_modify_a_linked_file() {
+        let root = std::env::temp_dir().join(format!("watra-log-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let other = root.join("unrelated");
+        let path = root.join("watra.log");
+        fs::write(&other, b"other file").unwrap();
+        std::os::unix::fs::symlink(&other, &path).unwrap();
+        assert!(open_log_file(&path).is_err());
+        fs::remove_file(&path).unwrap();
+        fs::hard_link(&other, &path).unwrap();
+        assert!(open_log_file(&path).is_err());
+        assert_eq!(fs::read(other).unwrap(), b"other file");
         fs::remove_dir_all(root).unwrap();
     }
 }

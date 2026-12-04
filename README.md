@@ -13,19 +13,42 @@ The shared engine API and application core are designed to work across operating
 
 The desktop shell currently supports multiple CEF-backed tabs, tab switching, tab closing, and a local new-tab page with a small set of shortcuts. Each tab owns an independent CEF browser so its page state remains available when switching tabs.
 
-Pinned tabs appear as favicon tiles at the top of the sidebar and survive restarts. Right-click a tile to unpin it. Entering an address outside a pinned tab's host opens a regular tab instead of replacing the pinned shortcut. Settings provide sections for tabs, spaces, privacy, shortcuts, and application details; the browser uses the system language when a translation is available and falls back to English.
+Pinned tabs appear as favicon tiles at the top of the sidebar and survive restarts. Use **Command-Shift-D** to pin or unpin the active tab, or right-click a tile to unpin it. When the active pinned tab is away from its original address, its tile shows a return arrow. Click the arrow or press **Command-Option-R** to return. Entering an address outside a pinned tab's host opens a regular tab instead of replacing the pinned shortcut. Settings provide sections for tabs, spaces, privacy, shortcuts, and application details; the browser uses the system language when a translation is available and falls back to English.
 
-Use **Control-Tab** or **Control-Shift-Tab** to cycle through tabs in the active space. **Command-Shift-T** reopens the most recently closed web page from that space; the last 20 closed pages per space survive restarts.
+Use **Control-Tab** or **Control-Shift-Tab** to cycle through tabs in the active space. Use **Command-1** through **Command-8** to jump to a position in sidebar order, with pinned tabs first. **Command-9** jumps to the last tab. **Command-Shift-T** reopens the most recently closed web page from that space; the last 20 closed pages per space survive restarts.
 
-Use **Command-Shift-A** to search and switch between open tabs in the current space without sending the query to a search engine. The regular address editor (**Command-L**) also shows matching tabs below its navigation action. Use the arrow keys to select a result and press **Return** to open it.
+Use **Watra → Close Other Unpinned Tabs** to keep the current tab and pinned tabs in the selected space. Up to 20 closed web pages remain available in that space's tab search.
+
+Press **Escape** to close an empty New Tab when another tab is open in the current space.
+
+Use **Command-Shift-A** to find open and recently closed tabs in the current space. When the search is empty, the most recently used open tabs appear first. Use the arrow keys to select a result and press **Return** to switch to it or reopen it. As you type in the regular address editor (**Command-L**), matching open tabs and recent visits from the current space appear below the web action. Press **Control-Return** to switch directly to the top matching open tab.
+
+Use **Command-Option-Up/Down** to reorder the active tab within its pinned or unpinned group. In **Settings → Tabs**, turn on **New tabs at top** to place new and reopened tabs before the other unpinned tabs in the current space.
+
+When the active tab scrolls out of sight, click its icon beside **New Tab** to bring it back into view. Each space keeps its sidebar scroll position while Watra is open.
+
+Right-click a web link and choose **Open Link in Background Tab** to open it in the source space.
+Choose **Navigation → Open Current Page in New Tab** to open the current web address in a regular tab in the same space. The new tab starts with its own Back and Forward history.
+
+Use **Command-Shift-C** to copy the current page URL or **Command-Option-Shift-C** to copy a Markdown link with the page title.
+
+Use **Command-[** or **Command-]** to move through a tab's live navigation history and **Command-R** to reload. **Navigation → Paste and Go or Search** opens a clipboard address or searches for clipboard text in the active space.
 
 The desktop app saves spaces, each space's open tabs and active tab, its icon and color theme, and the selected space to a private application data directory. The centered icon dock at the bottom of the sidebar switches spaces; hover over an icon to see its name, right-click it to edit its appearance or close the space, and use `+` at the right to add one. On restart the app loads the selected page first and creates other CEF browsers when their tabs or spaces are selected. Session snapshots are stored under `~/Library/Application Support/Watra` on macOS, `%LOCALAPPDATA%\Watra` on Windows, and the XDG data directory on Linux. Page scroll position, form contents, and back/forward entries are not yet restored.
 
 On macOS, use **Command-Option-N** to create a space and **Command-Option-Left/Right** to switch between spaces.
 
+Open a space's sidebar menu and choose **Rename…** to give it a name. The name is saved together with the space's appearance and tabs.
+
 Each space has its own persistent CEF request context and cache directory. Cookies, local storage, and site sign-ins stay within that space; switching spaces restores its own tabs and web session. The profile-local history database also filters visits by space.
 
-Completed web page loads are recorded in a profile-local SQLite history database. Open the recent history window with **Command-Y** or the Watra menu. The window identifies its space; selecting a visit navigates in that space, even if another space has since become active. Restoring a tab does not create a new visit. History remains local; account synchronization is not implemented.
+If a page's renderer stops, its tab offers **Reload page** to retry using the same space's web session.
+
+If Watra cannot open the saved profile and starts a temporary session, it shows a notice in the sidebar. Each temporary space keeps its site data in memory until Watra exits.
+
+Completed web page loads are recorded in a profile-local SQLite history database. Use **Command-Y** for the current space's history or **Command-Shift-Y** for visits recorded by the current tab, including visits from previous runs. Both actions are available from the Watra menu. Selecting a visit navigates in that window's space, even if another space has since become active. **Command-click** or middle-click a visit to open it in a new tab in that space. Restoring a tab does not create a new visit. History stays on this device.
+
+Select **Refresh** in a History window to reload visits for the space or tab in its heading.
 
 ## Development
 
@@ -48,6 +71,26 @@ cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 CI tests the engine API and core on macOS, Linux, and Windows. The desktop host currently builds only on macOS.
+
+Run the CEF crash-recovery smoke test on macOS with:
+
+```sh
+./script/build_and_run.sh --build-only
+python3 script/smoke-session-recovery.py target/watra/watra-desktop.app
+```
+
+The test starts Watra against a localhost fixture and forcibly stops only the instances it launches. It checks both cookie types after 2 seconds and also requires local storage recovery after 8 and 20 seconds. A second space opens the same origin to check for isolation.
+
+- Use `--http-cache`, `--indexed-db`, or `--service-worker` to test recovery and isolation for the HTTP cache, IndexedDB, or service workers and Cache Storage.
+- Use `--all` to run the default recovery cases and every additional check.
+- Use `--delay 1 --cookies-only` to probe the first checkpoint after navigation.
+- Use `--storage-retry` to check recovery when a space's cache becomes available again, or `--temporary-profile` to check the in-memory fallback.
+- Use `--profile-lock` to verify exclusive access to a profile and reopening it after a forced stop.
+- Use `--profile-files` to check handling of linked files and non-regular snapshot entries.
+- Use `--popup` to verify popup cookie recovery in the opener's space and check that popup visits are absent from the opener tab's history.
+- Use `--navigation` to check recovery after redirects, same-document address changes, and a failed destination that later comes back online.
+- Use `--history-titles` to check that reloading an address keeps each visit's title in the original space and tab.
+- Use `--renderer-crash` to stop a fixture renderer and check tab recovery and cookie isolation after restart.
 
 ## CEF
 

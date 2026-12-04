@@ -86,10 +86,14 @@ impl Section {
 #[derive(Default)]
 struct BrowserSettingsState {
     sidebar_open: bool,
+    new_tabs_first: bool,
+    tab_order_save_failed: bool,
     tab_count: usize,
     space_count: usize,
+    active_space_id: String,
     active_space_name: String,
     appearance: SpaceAppearance,
+    appearance_save_failed: bool,
 }
 
 /// Settings only calls existing browser actions; the browser owns persisted state.
@@ -122,12 +126,16 @@ impl SettingsView {
                 let active = spaces.iter().find(|(_, _, _, selected)| *selected);
                 BrowserSettingsState {
                     sidebar_open: shell.sidebar_open(),
+                    new_tabs_first: shell.new_tabs_first(),
+                    tab_order_save_failed: shell.tab_order_save_failed(),
                     tab_count: shell.tabs.len(),
                     space_count: spaces.len(),
+                    active_space_id: shell.active_space_id().into(),
                     active_space_name: active
                         .map_or(String::new(), |(_, name, _, _)| (*name).into()),
                     appearance: active
                         .map_or(SpaceAppearance::default(), |(_, _, theme, _)| *theme),
+                    appearance_save_failed: shell.space_appearance_save_failed(),
                 }
             })
             .unwrap_or_default()
@@ -214,6 +222,64 @@ impl SettingsView {
             .child(div().text_color(rgb(0xaeb5bf)).child(value))
     }
 
+    fn tab_toggle(
+        &self,
+        id: &'static str,
+        title: &str,
+        detail: &str,
+        on: bool,
+        toggle: fn(&mut BrowserShell),
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let browser_window = self.browser_window;
+        div()
+            .id(id)
+            .p_4()
+            .rounded(px(11.))
+            .bg(rgb(0x2b2e33))
+            .border_1()
+            .border_color(rgb(0x393d43))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .cursor_pointer()
+            .on_click(cx.listener(move |_, _, _, cx| {
+                let _ = browser_window.update(cx, |shell, _, cx| {
+                    toggle(shell);
+                    cx.notify();
+                });
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(self.text(title))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(rgb(0xaeb5bf))
+                            .child(self.text(detail)),
+                    ),
+            )
+            .child(
+                div()
+                    .w(px(46.))
+                    .h(px(26.))
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .bg(rgb(if on { 0x728eaf } else { 0x555a63 }))
+                    .flex()
+                    .items_center()
+                    .when(on, |track| track.justify_end())
+                    .when(!on, |track| track.justify_start())
+                    .px_1()
+                    .child(div().size(px(18.)).rounded_full().bg(rgb(0xffffff))),
+            )
+    }
+
     fn content(&self, state: &BrowserSettingsState, cx: &mut Context<Self>) -> AnyElement {
         match self.section {
             Section::General => div()
@@ -228,63 +294,37 @@ impl SettingsView {
                 .child(self.card("settings-engine", "settings-engine-detail"))
                 .child(self.value_row("settings-current-engine", "CEF".into()))
                 .into_any_element(),
-            Section::Tabs => {
-                let browser_window = self.browser_window;
-                let sidebar_open = state.sidebar_open;
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(
+            Section::Tabs => div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(self.tab_toggle(
+                    "settings-sidebar-toggle",
+                    "settings-show-sidebar",
+                    "settings-show-sidebar-detail",
+                    state.sidebar_open,
+                    |shell| shell.set_sidebar_open(!shell.sidebar_open()),
+                    cx,
+                ))
+                .child(self.tab_toggle(
+                    "settings-new-tabs-first-toggle",
+                    "settings-new-tabs-first",
+                    "settings-new-tabs-first-detail",
+                    state.new_tabs_first,
+                    |shell| shell.set_new_tabs_first(!shell.new_tabs_first()),
+                    cx,
+                ))
+                .when(state.tab_order_save_failed, |section| {
+                    section.child(
                         div()
-                            .id("settings-sidebar-toggle")
-                            .p_4()
-                            .rounded(px(11.))
-                            .bg(rgb(0x2b2e33))
-                            .border_1()
-                            .border_color(rgb(0x393d43))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                let _ = browser_window.update(cx, |shell, _, cx| {
-                                    shell.set_sidebar_open(!sidebar_open);
-                                    cx.notify();
-                                });
-                                cx.notify();
-                            }))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_1()
-                                    .child(self.text("settings-show-sidebar"))
-                                    .child(
-                                        div()
-                                            .text_size(px(13.))
-                                            .text_color(rgb(0xaeb5bf))
-                                            .child(self.text("settings-show-sidebar-detail")),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .w(px(46.))
-                                    .h(px(26.))
-                                    .rounded_full()
-                                    .bg(rgb(if sidebar_open { 0x728eaf } else { 0x555a63 }))
-                                    .flex()
-                                    .items_center()
-                                    .when(sidebar_open, |track| track.justify_end())
-                                    .when(!sidebar_open, |track| track.justify_start())
-                                    .px_1()
-                                    .child(div().size(px(18.)).rounded_full().bg(rgb(0xffffff))),
-                            ),
+                            .text_sm()
+                            .text_color(rgb(0xffb7a9))
+                            .child(self.text("tab-order-save-failed")),
                     )
-                    .child(self.card("settings-session", "settings-session-detail"))
-                    .child(self.value_row("settings-open-tabs", state.tab_count.to_string()))
-                    .into_any_element()
-            }
+                })
+                .child(self.card("settings-session", "settings-session-detail"))
+                .child(self.value_row("settings-open-tabs", state.tab_count.to_string()))
+                .into_any_element(),
             Section::Spaces => self.spaces_content(state, cx).into_any_element(),
             Section::Privacy => div()
                 .flex()
@@ -300,12 +340,25 @@ impl SettingsView {
                 .gap_1()
                 .child(self.value_row("settings-shortcut-settings", "⌘ ,".into()))
                 .child(self.value_row("settings-shortcut-address", "⌘ L".into()))
+                .child(self.value_row("settings-shortcut-address-tab-match", "⌃ ↵".into()))
+                .child(self.value_row("toolbar-back", "⌘ [".into()))
+                .child(self.value_row("toolbar-forward", "⌘ ]".into()))
+                .child(self.value_row("toolbar-reload", "⌘ R".into()))
                 .child(self.value_row("address-tab-search", "⌘ ⇧ A".into()))
+                .child(self.value_row("menu-copy-page-url", "⌘ ⇧ C".into()))
+                .child(self.value_row("menu-copy-page-markdown", "⌘ ⌥ ⇧ C".into()))
+                .child(self.value_row("toggle-tab-pin", "⌘ ⇧ D".into()))
+                .child(self.value_row("return-to-pinned-address", "⌘ ⌥ R".into()))
                 .child(self.value_row("settings-shortcut-new-tab", "⌘ T".into()))
                 .child(self.value_row("settings-shortcut-close-tab", "⌘ W".into()))
+                .child(self.value_row("settings-shortcut-close-empty-tab", "Esc".into()))
                 .child(self.value_row("settings-shortcut-reopen-tab", "⌘ ⇧ T".into()))
                 .child(self.value_row("settings-shortcut-switch-tab", "⌃ Tab / ⌃ ⇧ Tab".into()))
+                .child(self.value_row("settings-shortcut-tab-number", "⌘ 1–9".into()))
+                .child(self.value_row("menu-move-tab-up", "⌘ ⌥ ↑".into()))
+                .child(self.value_row("menu-move-tab-down", "⌘ ⌥ ↓".into()))
                 .child(self.value_row("settings-shortcut-history", "⌘ Y".into()))
+                .child(self.value_row("settings-shortcut-tab-history", "⇧ ⌘ Y".into()))
                 .child(self.value_row("settings-shortcut-new-space", "⌘ ⌥ N".into()))
                 .child(self.value_row("settings-shortcut-switch-space", "⌘ ⌥ ← / →".into()))
                 .into_any_element(),
@@ -324,6 +377,7 @@ impl SettingsView {
         let browser_window = self.browser_window;
         let mut icons = div().flex().flex_wrap().gap_2();
         for icon in SpaceIcon::ALL {
+            let space_id = state.active_space_id.clone();
             icons = icons.child(
                 div()
                     .id(ElementId::Name(format!("settings-icon-{icon:?}").into()))
@@ -342,7 +396,7 @@ impl SettingsView {
                     })
                     .on_click(cx.listener(move |_, _, _, cx| {
                         let _ = browser_window.update(cx, |shell, _, cx| {
-                            shell.set_space_icon(icon);
+                            shell.set_space_icon(&space_id, icon);
                             cx.notify();
                         });
                         cx.notify();
@@ -353,6 +407,7 @@ impl SettingsView {
 
         let mut colors = div().flex().flex_wrap().gap_2();
         for theme in SpaceTheme::ALL {
+            let space_id = state.active_space_id.clone();
             colors = colors.child(
                 div()
                     .id(ElementId::Name(format!("settings-theme-{theme:?}").into()))
@@ -365,7 +420,7 @@ impl SettingsView {
                     })
                     .on_click(cx.listener(move |_, _, _, cx| {
                         let _ = browser_window.update(cx, |shell, _, cx| {
-                            shell.set_space_theme(theme);
+                            shell.set_space_theme(&space_id, theme);
                             cx.notify();
                         });
                         cx.notify();
@@ -380,6 +435,14 @@ impl SettingsView {
             .child(self.card("settings-spaces-info", "settings-spaces-detail"))
             .child(self.value_row("settings-active-space", state.active_space_name.clone()))
             .child(self.value_row("settings-space-count", state.space_count.to_string()))
+            .when(state.appearance_save_failed, |section| {
+                section.child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(0xa6abb4))
+                        .child(self.text("space-appearance-save-failed")),
+                )
+            })
             .child(
                 div()
                     .mt_3()

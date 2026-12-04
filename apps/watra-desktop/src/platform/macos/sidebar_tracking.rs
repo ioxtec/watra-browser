@@ -42,8 +42,9 @@ pub(crate) fn spawn(
                     redraw = true;
                 }
 
-                shell.initialize_renderer(window);
                 redraw |= shell.flush_address_action(window);
+                shell.initialize_renderer(window);
+                redraw |= shell.update_space_storage_issue();
                 redraw |= update_page_chrome(shell);
 
                 let favicon_revision = shell.favicon_revision.get();
@@ -105,7 +106,7 @@ pub(crate) fn spawn(
                 if redraw {
                     cx.notify();
                 }
-                if shell.address_focus_pending && shell.navigation_core.borrow().is_some() {
+                if shell.address_focus_pending {
                     shell.address_focus_pending = false;
                     return true;
                 }

@@ -3,8 +3,9 @@
 
 use cef::rc::Rc as _;
 use cef::{
-    App, BrowserProcessHandler, ImplApp, ImplBrowserProcessHandler, WrapApp,
-    WrapBrowserProcessHandler, wrap_app, wrap_browser_process_handler,
+    App, BrowserProcessHandler, CefString, CommandLine, ImplApp, ImplBrowserProcessHandler,
+    ImplCommandLine, ImplPreferenceRegistrar, ImplValue, PreferenceRegistrar, PreferencesType,
+    WrapApp, WrapBrowserProcessHandler, wrap_app, wrap_browser_process_handler,
 };
 use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained,
@@ -63,8 +64,32 @@ impl PumpSchedule {
     }
 }
 wrap_browser_process_handler! {
-    struct PumpBrowserProcess { schedule: Arc<PumpSchedule> }
+    struct PumpBrowserProcess {
+        schedule: Arc<PumpSchedule>,
+        restore_session_cookies: bool,
+    }
     impl BrowserProcessHandler {
+        fn on_register_custom_preferences(
+            &self,
+            kind: PreferencesType,
+            registrar: Option<&mut PreferenceRegistrar>,
+        ) {
+            if !self.restore_session_cookies || kind != PreferencesType::REQUEST_CONTEXT {
+                return;
+            }
+            let (Some(registrar), Some(mut value)) = (registrar, cef::value_create()) else {
+                return;
+            };
+            // Match Chromium's SessionStartupPref::kPrefValueLast before profile prefs reach disk.
+            let name = CefString::from("session.restore_on_startup");
+            // The Rust wrapper passes a null output pointer for CefString::default().
+            let mut error = CefString::from("");
+            value.set_int(1);
+            if registrar.set_default_preference(Some(&name), Some(&mut value), Some(&mut error)) == 0 {
+                crate::diagnostics::event(&format!("session.cef_restore_default.failed={error}"));
+            }
+        }
+
         fn on_schedule_message_pump_work(&self, delay_ms: i64) {
             // CEF may request work from any thread; native dispatch stays on the main thread.
             self.schedule.request(delay_ms);
@@ -72,15 +97,40 @@ wrap_browser_process_handler! {
     }
 }
 wrap_app! {
-    struct PumpApplication { schedule: Arc<PumpSchedule> }
+    struct PumpApplication {
+        schedule: Arc<PumpSchedule>,
+        development_profile: bool,
+        restore_session_cookies: bool,
+    }
     impl App {
+        fn on_before_command_line_processing(
+            &self,
+            process_type: Option<&CefString>,
+            command_line: Option<&mut CommandLine>,
+        ) {
+            if process_type.is_some_and(|kind| !kind.to_string().is_empty()) {
+                return;
+            }
+            if let Some(command_line) = command_line {
+                let mock_keychain = CefString::from("use-mock-keychain");
+                // Tie Chromium's cookie encryption mode to the selected Watra profile.
+                command_line.remove_switch(Some(&mock_keychain));
+                if self.development_profile {
+                    command_line.append_switch(Some(&mock_keychain));
+                }
+            }
+        }
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
-            Some(PumpBrowserProcess::new(self.schedule.clone()))
+            Some(PumpBrowserProcess::new(self.schedule.clone(), self.restore_session_cookies))
         }
     }
 }
-pub(crate) fn application(schedule: Arc<PumpSchedule>) -> App {
-    PumpApplication::new(schedule)
+pub(crate) fn application(
+    schedule: Arc<PumpSchedule>,
+    development_profile: bool,
+    restore_session_cookies: bool,
+) -> App {
+    PumpApplication::new(schedule, development_profile, restore_session_cookies)
 }
 
 pub struct PumpState {

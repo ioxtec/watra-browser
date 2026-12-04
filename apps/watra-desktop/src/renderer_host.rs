@@ -1,4 +1,4 @@
-use crate::address_suggestions::TabCandidate;
+use crate::{address_suggestions::AddressCandidate, space_appearance::SpaceTheme};
 use gpui::{App, Window};
 use raw_window_handle::RawWindowHandle;
 use watra_engine_api::BrowserEngine;
@@ -19,7 +19,9 @@ pub(crate) trait RendererHost {
         space_id: &str,
         tab_id: u64,
         initial_url: &str,
+        address: &str,
     ) -> Option<Box<dyn BrowserEngine>>;
+    /// Prepares a browser without changing the visible tab.
     fn create_tab(
         &mut self,
         parent: RawWindowHandle,
@@ -28,10 +30,20 @@ pub(crate) trait RendererHost {
         tab_id: u64,
         initial_url: &str,
     ) -> Option<Box<dyn BrowserEngine>>;
-    fn activate_tab(&mut self, tab_id: u64);
-    fn close_tab(&mut self, tab_id: u64);
+    fn activate_tab(&mut self, tab_id: u64, show_page: bool);
+    fn close_tab(
+        &mut self,
+        tab_id: u64,
+        space_id: &str,
+        stable_id: &str,
+        focus_replacement: Option<u64>,
+    );
+    fn release_space(&mut self, space_id: &str);
+    fn update_new_tab_theme(&self, space_id: &str, theme: SpaceTheme);
+    fn space_storage_unavailable(&self, space_id: &str) -> bool;
+    fn checkpoint_cookies(&self);
     fn sync_layout(&mut self, parent: RawWindowHandle, layout: RendererLayout);
-    fn focus_address(&self, tabs: Vec<TabCandidate>, tabs_only: bool);
+    fn focus_address(&self, candidates: Vec<AddressCandidate>, tabs_only: bool);
     fn address_extra_rows(&self) -> usize;
     fn set_address(&self, url: &str);
     fn begin_window_drag(&self, window: &Window, cx: &mut App);

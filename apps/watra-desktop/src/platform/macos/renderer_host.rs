@@ -3,17 +3,19 @@
 
 use crate::{
     address_layout::{ChromeLayout, PAGE_INSET, PAGE_RADIUS, TOOLBAR_HEIGHT},
-    address_suggestions::{AddressAction, TabCandidate},
-    browser_session::PageEventQueue,
-    browser_shell::FaviconStore,
+    address_suggestions::{AddressAction, AddressCandidate},
+    browser_session::{TabEvent, TabEventQueue},
+    browser_shell::{FaviconStore, new_tab},
     diagnostics,
     platform::macos::address_editor::{AddressEditor, AddressLabels},
     renderer_host::{RendererHost, RendererLayout},
     session_store::SessionStore,
+    space_appearance::SpaceTheme,
 };
 use ::cef::{
-    Browser, CefString, ImplBrowser, ImplBrowserHost, ImplRequestContext,
-    ImplRequestContextHandler, RequestContextHandler, WrapRequestContextHandler,
+    Browser, CefString, ImplBrowser, ImplBrowserHost, ImplCookieManager, ImplFrame,
+    ImplRequestContext, ImplRequestContextHandler, RequestContextHandler,
+    WrapRequestContextHandler,
 };
 use cef::rc::Rc as _;
 use cocoa::{
@@ -21,32 +23,119 @@ use cocoa::{
     base::id,
 };
 use gpui::{App, Window};
+use objc2::rc::Retained;
 use objc2_foundation::{NSPoint, NSSize};
 use raw_window_handle::{AppKitWindowHandle, RawWindowHandle};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
+    io,
     path::{Path, PathBuf},
     rc::Rc,
+    time::{Duration, Instant},
 };
 use watra_engine_api::BrowserEngine;
-use watra_engine_cef::{CefEngine, LiveCefBrowser, create_client};
+use watra_engine_cef::{BrowserTracker, CefEngine, LiveCefBrowser, TabLifetime, create_client};
+
+const SPACE_CONTEXT_RETRY_INTERVAL: Duration = Duration::from_secs(2);
 
 struct BrowserTab {
     id: u64,
+    space_id: String,
     browser: Browser,
     frame: Option<objc2_foundation::NSRect>,
-    is_open: Rc<Cell<bool>>,
+    lifetime: Rc<TabLifetime>,
+}
+
+impl BrowserTab {
+    fn view(&self) -> Option<Retained<objc2_app_kit::NSView>> {
+        let host = self.browser.host()?;
+        unsafe { Retained::retain(host.window_handle().cast()) }
+    }
+
+    fn has_page_focus(&self) -> bool {
+        let Some(view) = self.view() else {
+            return false;
+        };
+        view.window()
+            .and_then(|window| window.firstResponder())
+            .and_then(|responder| responder.downcast::<objc2_app_kit::NSView>().ok())
+            .is_some_and(|responder| responder.isDescendantOf(&view))
+    }
+}
+
+pub(super) fn close_embedded_browser(browser: &Browser) {
+    let Some(host) = browser.host() else {
+        return;
+    };
+    // Keep the child view alive across CEF's close callback, then detach it from AppKit.
+    let view = unsafe { Retained::<objc2_app_kit::NSView>::retain(host.window_handle().cast()) };
+    host.close_browser(1);
+    if let Some(view) = view {
+        view.removeFromSuperview();
+    }
 }
 
 struct SpaceRequestContext {
     context: cef::RequestContext,
     ready: Rc<Cell<bool>>,
-    expected_cache_path: PathBuf,
+    expected_cache_path: Option<PathBuf>,
     verified: Cell<Option<bool>>,
+    cookie_checkpoint: CookieCheckpoint,
+}
+
+struct CookieCheckpoint {
+    navigation_finished: Rc<Cell<bool>>,
+    next_navigation: Cell<Instant>,
+    next_periodic: Cell<Instant>,
+}
+
+impl CookieCheckpoint {
+    fn new(now: Instant) -> Self {
+        Self {
+            navigation_finished: Rc::new(Cell::new(false)),
+            next_navigation: Cell::new(now),
+            next_periodic: Cell::new(now + Duration::from_secs(5)),
+        }
+    }
+
+    fn take_due(&self, now: Instant) -> bool {
+        // Checkpoint sooner after an HTTP navigation and still cover changes made by scripts.
+        let periodic_due = now >= self.next_periodic.get();
+        let navigation_due = self.navigation_finished.get() && now >= self.next_navigation.get();
+        if !periodic_due && !navigation_due {
+            return false;
+        }
+        self.navigation_finished.set(false);
+        self.next_navigation.set(now + Duration::from_secs(1));
+        self.next_periodic.set(now + Duration::from_secs(5));
+        true
+    }
 }
 
 impl SpaceRequestContext {
+    fn start(cache_path: Option<PathBuf>) -> io::Result<Self> {
+        let settings = cef::RequestContextSettings {
+            cache_path: cache_path
+                .as_deref()
+                .map(|path| cef::CefString::from(path.to_string_lossy().as_ref()))
+                .unwrap_or_default(),
+            persist_session_cookies: i32::from(cache_path.is_some()),
+            ..Default::default()
+        };
+        let ready = Rc::new(Cell::new(false));
+        let mut handler = SpaceContextHandler::new(ready.clone());
+        let context = cef::request_context_create_context(Some(&settings), Some(&mut handler))
+            .ok_or_else(|| io::Error::other("CEF rejected the Space request context"))?;
+        Ok(Self {
+            context,
+            ready,
+            expected_cache_path: cache_path,
+            verified: Cell::new(None),
+            cookie_checkpoint: CookieCheckpoint::new(Instant::now()),
+        })
+    }
+
     fn usable<'a>(
         &self,
         space_id: &str,
@@ -58,7 +147,7 @@ impl SpaceRequestContext {
         let valid = self.verified.get().unwrap_or_else(|| {
             let actual = CefString::from(&self.context.cache_path()).to_string();
             let valid = self.context.is_global() == 0
-                && same_cache_path(&self.expected_cache_path, &actual)
+                && matches_cache_path(self.expected_cache_path.as_deref(), &actual)
                 && peers
                     .filter(|peer| peer.verified.get() == Some(true))
                     .all(|peer| {
@@ -69,7 +158,14 @@ impl SpaceRequestContext {
             if !valid {
                 diagnostics::event(&format!("space.context.storage_mismatch id={space_id}"));
             } else {
-                diagnostics::event(&format!("space.context.isolated id={space_id}"));
+                let storage = if self.expected_cache_path.is_some() {
+                    "disk"
+                } else {
+                    "memory"
+                };
+                diagnostics::event(&format!(
+                    "space.context.isolated storage={storage} id={space_id}"
+                ));
             }
             self.verified.set(Some(valid));
             valid
@@ -78,16 +174,17 @@ impl SpaceRequestContext {
     }
 }
 
-fn same_cache_path(expected: &Path, actual: &str) -> bool {
-    if actual.is_empty() {
-        return false;
-    }
-    let actual = Path::new(actual);
-    let expected = expected
-        .canonicalize()
-        .unwrap_or_else(|_| expected.to_owned());
-    let actual = actual.canonicalize().unwrap_or_else(|_| actual.to_owned());
-    expected == actual
+fn matches_cache_path(expected: Option<&Path>, actual: &str) -> bool {
+    let Some(expected) = expected else {
+        return actual.is_empty();
+    };
+    !actual.is_empty()
+        && std::fs::symlink_metadata(expected).is_ok_and(|metadata| metadata.is_dir())
+        && expected.canonicalize().is_ok_and(|expected| {
+            Path::new(actual)
+                .canonicalize()
+                .is_ok_and(|actual| actual == expected)
+        })
 }
 
 cef::wrap_request_context_handler! {
@@ -105,32 +202,34 @@ cef::wrap_request_context_handler! {
 pub(crate) struct CefRendererHost {
     tabs: Vec<BrowserTab>,
     active_tab: Option<u64>,
+    focus_after_close: Option<u64>,
     address_editor: Option<AddressEditor>,
     runtime_browsers: Rc<RefCell<Vec<Browser>>>,
-    browsers_created: Rc<Cell<usize>>,
-    browsers_closed: Rc<Cell<usize>>,
+    browser_tracker: Rc<BrowserTracker>,
     favicons: FaviconStore,
     favicon_revision: Rc<Cell<usize>>,
     pending_address_action: Rc<RefCell<Option<AddressAction>>>,
     address_editing: Rc<Cell<bool>>,
     address_labels: AddressLabels,
-    page_events: PageEventQueue,
-    profile_cache_root: PathBuf,
+    background_link_label: String,
+    tab_events: TabEventQueue,
+    profile_cache_root: Option<PathBuf>,
     space_contexts: HashMap<String, SpaceRequestContext>,
+    context_retry_after: HashMap<String, Instant>,
 }
 
 /// Dependencies shared with the application lifecycle and native address editor.
 pub(crate) struct CefRendererDependencies {
     pub(crate) runtime_browsers: Rc<RefCell<Vec<Browser>>>,
-    pub(crate) browsers_created: Rc<Cell<usize>>,
-    pub(crate) browsers_closed: Rc<Cell<usize>>,
+    pub(crate) browser_tracker: Rc<BrowserTracker>,
     pub(crate) pending_address_action: Rc<RefCell<Option<AddressAction>>>,
     pub(crate) address_editing: Rc<Cell<bool>>,
     pub(crate) favicons: FaviconStore,
     pub(crate) favicon_revision: Rc<Cell<usize>>,
     pub(crate) address_labels: AddressLabels,
-    pub(crate) page_events: PageEventQueue,
-    pub(crate) profile_cache_root: PathBuf,
+    pub(crate) background_link_label: String,
+    pub(crate) tab_events: TabEventQueue,
+    pub(crate) profile_cache_root: Option<PathBuf>,
 }
 
 impl CefRendererHost {
@@ -138,59 +237,82 @@ impl CefRendererHost {
         Self {
             tabs: Vec::new(),
             active_tab: None,
+            focus_after_close: None,
             address_editor: None,
             runtime_browsers: dependencies.runtime_browsers,
-            browsers_created: dependencies.browsers_created,
-            browsers_closed: dependencies.browsers_closed,
+            browser_tracker: dependencies.browser_tracker,
             favicons: dependencies.favicons,
             favicon_revision: dependencies.favicon_revision,
             pending_address_action: dependencies.pending_address_action,
             address_editing: dependencies.address_editing,
             address_labels: dependencies.address_labels,
-            page_events: dependencies.page_events,
+            background_link_label: dependencies.background_link_label,
+            tab_events: dependencies.tab_events,
             profile_cache_root: dependencies.profile_cache_root,
             space_contexts: HashMap::new(),
+            context_retry_after: HashMap::new(),
         }
     }
 
-    fn context_for_space(&mut self, space_id: &str) -> Option<cef::RequestContext> {
-        // CEF initializes a new disk-backed context asynchronously. The shell
+    fn context_for_space(
+        &mut self,
+        space_id: &str,
+    ) -> Option<(cef::RequestContext, Rc<Cell<bool>>)> {
+        // CEF initializes a new context asynchronously. The shell
         // retries browser creation after this handler reports readiness.
         if let Some(context) = self.space_contexts.get(space_id) {
-            return context.usable(
-                space_id,
-                self.space_contexts
-                    .iter()
-                    .filter_map(|(id, peer)| (id != space_id).then_some(peer)),
-            );
+            let peers = self
+                .space_contexts
+                .iter()
+                .filter_map(|(id, peer)| (id != space_id).then_some(peer));
+            let usable = context.usable(space_id, peers).map(|request| {
+                (
+                    request,
+                    context.cookie_checkpoint.navigation_finished.clone(),
+                )
+            });
+            if context.verified.get() == Some(false) {
+                // Discard the failed context before retrying. It never hosted a tab.
+                self.space_contexts.remove(space_id);
+                self.defer_context_retry(space_id);
+            } else if usable.is_some() {
+                self.context_retry_after.remove(space_id);
+            }
+            return usable;
         }
-        let cache_path = match SessionStore::space_cache_path(&self.profile_cache_root, space_id) {
-            Ok(path) => path,
+        if self
+            .context_retry_after
+            .get(space_id)
+            .is_some_and(|retry_after| Instant::now() < *retry_after)
+        {
+            return None;
+        }
+        let context = match self
+            .profile_cache_root
+            .as_deref()
+            .map(|root| SessionStore::space_cache_path(root, space_id))
+            .transpose()
+            .and_then(SpaceRequestContext::start)
+        {
+            Ok(context) => context,
             Err(error) => {
-                diagnostics::event(&format!("space.cache.failed={error}"));
+                // The shell polls for readiness frequently, even while the cache is unavailable.
+                self.defer_context_retry(space_id);
+                diagnostics::event(&format!("space.cache.failed id={space_id} error={error}"));
                 return None;
             }
         };
-        let settings = cef::RequestContextSettings {
-            cache_path: cef::CefString::from(cache_path.to_string_lossy().as_ref()),
-            persist_session_cookies: 1,
-            ..Default::default()
-        };
-        let ready = Rc::new(Cell::new(false));
-        let mut handler = SpaceContextHandler::new(ready.clone());
-        let context = cef::request_context_create_context(Some(&settings), Some(&mut handler))?;
         diagnostics::event(&format!("space.context.created id={space_id}"));
-        self.space_contexts.insert(
-            space_id.to_owned(),
-            SpaceRequestContext {
-                context,
-                ready,
-                expected_cache_path: cache_path,
-                verified: Cell::new(None),
-            },
-        );
+        self.space_contexts.insert(space_id.to_owned(), context);
         // Reuse the same readiness and isolation checks even if CEF initializes inline.
         self.context_for_space(space_id)
+    }
+
+    fn defer_context_retry(&mut self, space_id: &str) {
+        self.context_retry_after.insert(
+            space_id.to_owned(),
+            Instant::now() + SPACE_CONTEXT_RETRY_INTERVAL,
+        );
     }
 
     fn create_browser(
@@ -200,7 +322,9 @@ impl CefRendererHost {
         space_id: &str,
         tab_id: u64,
         initial_url: &str,
+        activate: bool,
     ) -> Option<Box<dyn BrowserEngine>> {
+        let (mut request_context, navigation_finished) = self.context_for_space(space_id)?;
         let page = ChromeLayout::new(layout.viewport_width, layout.sidebar_width).page;
         let info = cef::WindowInfo {
             runtime_style: cef::RuntimeStyle::ALLOY,
@@ -215,20 +339,19 @@ impl CefRendererHost {
                 height: (layout.viewport_height - TOOLBAR_HEIGHT - PAGE_INSET).max(1.) as i32,
             },
         );
-        let is_open = Rc::new(Cell::new(true));
+        let lifetime = Rc::new(TabLifetime::new(self.browser_tracker.clone()));
         let favicon_store = self.favicons.clone();
         let favicon_revision = self.favicon_revision.clone();
-        let favicon_open = is_open.clone();
+        let favicon_lifetime = lifetime.clone();
         let favicon_clear_store = self.favicons.clone();
         let favicon_clear_revision = self.favicon_revision.clone();
-        let favicon_clear_open = is_open.clone();
-        let page_events = self.page_events.clone();
-        let events_open = is_open.clone();
+        let favicon_clear_lifetime = lifetime.clone();
+        let tab_events = self.tab_events.clone();
+        let events_lifetime = lifetime.clone();
         let mut client = create_client(
-            self.browsers_closed.clone(),
-            is_open.clone(),
+            lifetime.clone(),
             Rc::new(move |bytes| {
-                if !favicon_open.get() || bytes.is_empty() {
+                if !favicon_lifetime.is_open() || bytes.is_empty() {
                     return;
                 }
                 diagnostics::event(&format!("favicon.stored tab={tab_id} size={}", bytes.len()));
@@ -239,7 +362,7 @@ impl CefRendererHost {
                 favicon_revision.set(favicon_revision.get().wrapping_add(1));
             }),
             Rc::new(move || {
-                if favicon_clear_open.get()
+                if favicon_clear_lifetime.is_open()
                     && favicon_clear_store.borrow_mut().remove(&tab_id).is_some()
                 {
                     favicon_clear_revision.set(favicon_clear_revision.get().wrapping_add(1));
@@ -247,12 +370,23 @@ impl CefRendererHost {
             }),
             Rc::new(|message| diagnostics::event(&message)),
             Rc::new(move |event| {
-                if events_open.get() {
-                    page_events.borrow_mut().push((tab_id, event));
+                if events_lifetime.is_open() {
+                    tab_events
+                        .borrow_mut()
+                        .push((tab_id, TabEvent::Page(event)));
                 }
             }),
+            Rc::new(move || navigation_finished.set(true)),
+            self.background_link_label.clone(),
         );
-        let mut request_context = self.context_for_space(space_id)?;
+        let previous_focus = if activate {
+            None
+        } else {
+            let parent_view = unsafe { &*parent.ns_view.as_ptr().cast::<objc2_app_kit::NSView>() };
+            parent_view
+                .window()
+                .and_then(|window| window.firstResponder().map(|responder| (window, responder)))
+        };
         let browser = cef::browser_host_create_browser_sync(
             Some(&info),
             Some(&mut client),
@@ -266,25 +400,28 @@ impl CefRendererHost {
             return None;
         };
 
-        self.browsers_created.set(self.browsers_created.get() + 1);
         self.runtime_browsers.borrow_mut().push(browser.clone());
-        self.tabs.push(BrowserTab {
+        let tab = BrowserTab {
             id: tab_id,
+            space_id: space_id.to_owned(),
             browser: browser.clone(),
             frame: None,
-            is_open,
-        });
-        self.activate_tab(tab_id);
-        if self.address_editor.is_none() {
-            self.address_editor = Some(unsafe {
-                AddressEditor::new(
-                    parent.ns_view.as_ptr(),
-                    self.pending_address_action.clone(),
-                    self.address_editing.clone(),
-                    self.address_labels.clone(),
-                    layout,
-                )
-            });
+            lifetime,
+        };
+        if !activate {
+            Self::set_tab_visible(&tab, false);
+        }
+        // CEF can claim keyboard focus during creation, even for a background tab.
+        if let Some((window, responder)) = previous_focus
+            && window
+                .firstResponder()
+                .is_none_or(|current| !std::ptr::eq(&*current, &*responder))
+        {
+            window.makeFirstResponder(Some(&responder));
+        }
+        self.tabs.push(tab);
+        if activate {
+            self.activate_tab(tab_id, true);
         }
         eprintln!("CEF browser created for tab {tab_id}");
         diagnostics::event("cef.browser.created");
@@ -292,12 +429,8 @@ impl CefRendererHost {
     }
 
     fn set_tab_visible(tab: &BrowserTab, visible: bool) {
-        if let Some(host) = tab.browser.host() {
-            let view = host.window_handle() as id;
-            if !view.is_null() {
-                let native_view = unsafe { &*view.cast::<objc2_app_kit::NSView>() };
-                native_view.setHidden(!visible);
-            }
+        if let Some(view) = tab.view() {
+            view.setHidden(!visible);
         }
     }
 }
@@ -310,11 +443,25 @@ impl RendererHost for CefRendererHost {
         space_id: &str,
         tab_id: u64,
         initial_url: &str,
+        address: &str,
     ) -> Option<Box<dyn BrowserEngine>> {
         let RawWindowHandle::AppKit(parent) = parent else {
             return None;
         };
-        self.create_browser(&parent, layout, space_id, tab_id, initial_url)
+        if self.address_editor.is_none() {
+            let editor = unsafe {
+                AddressEditor::new(
+                    parent.ns_view.as_ptr(),
+                    self.pending_address_action.clone(),
+                    self.address_editing.clone(),
+                    self.address_labels.clone(),
+                    layout,
+                )
+            };
+            editor.set_url(address);
+            self.address_editor = Some(editor);
+        }
+        self.create_browser(&parent, layout, space_id, tab_id, initial_url, true)
     }
 
     fn create_tab(
@@ -328,12 +475,33 @@ impl RendererHost for CefRendererHost {
         let RawWindowHandle::AppKit(parent) = parent else {
             return None;
         };
-        self.create_browser(&parent, layout, space_id, tab_id, initial_url)
+        self.create_browser(&parent, layout, space_id, tab_id, initial_url, false)
     }
 
-    fn activate_tab(&mut self, tab_id: u64) {
-        for tab in &self.tabs {
-            Self::set_tab_visible(tab, tab.id == tab_id);
+    fn activate_tab(&mut self, tab_id: u64, show_page: bool) {
+        if self.focus_after_close != Some(tab_id) {
+            self.focus_after_close = None;
+        }
+        // Background browsers start hidden, so only the old and new views need updating.
+        let previous = self
+            .active_tab
+            .filter(|id| *id != tab_id)
+            .and_then(|id| self.tabs.iter().find(|tab| tab.id == id));
+        let focus_page = previous.is_some_and(BrowserTab::has_page_focus);
+        if let Some(tab) = previous {
+            Self::set_tab_visible(tab, false);
+        }
+        if let Some(tab) = self.tabs.iter().find(|tab| tab.id == tab_id) {
+            Self::set_tab_visible(tab, show_page);
+            // A cold replacement can be selected before its native view exists.
+            let focus_after_close = self.focus_after_close.take().is_some();
+            if show_page
+                && (focus_page || focus_after_close)
+                && !self.address_editing.get()
+                && let Some(host) = tab.browser.host()
+            {
+                host.set_focus(1);
+            }
         }
         self.active_tab = Some(tab_id);
         if self.address_editing.get()
@@ -343,26 +511,67 @@ impl RendererHost for CefRendererHost {
         }
     }
 
-    fn close_tab(&mut self, tab_id: u64) {
+    fn close_tab(
+        &mut self,
+        tab_id: u64,
+        space_id: &str,
+        stable_id: &str,
+        focus_replacement: Option<u64>,
+    ) {
+        self.tab_events.borrow_mut().push((
+            tab_id,
+            TabEvent::Closed {
+                space_id: space_id.to_owned(),
+                stable_id: stable_id.to_owned(),
+            },
+        ));
         let Some(index) = self.tabs.iter().position(|tab| tab.id == tab_id) else {
             return;
         };
         let tab = self.tabs.remove(index);
-        tab.is_open.set(false);
-        if let Some(host) = tab.browser.host() {
-            let view = unsafe {
-                objc2::rc::Retained::<objc2_app_kit::NSView>::retain(host.window_handle().cast())
-            };
-            host.close_browser(1);
-            if let Some(view) = view {
-                view.removeFromSuperview();
-            }
+        if self.active_tab == Some(tab_id) {
+            self.focus_after_close = focus_replacement.filter(|_| tab.has_page_focus());
+            self.active_tab = None;
         }
+        tab.lifetime.close();
+        close_embedded_browser(&tab.browser);
         self.runtime_browsers
             .borrow_mut()
             .retain(|browser| browser.identifier() != tab.browser.identifier());
-        if self.active_tab == Some(tab_id) {
-            self.active_tab = None;
+    }
+
+    fn release_space(&mut self, space_id: &str) {
+        self.space_contexts.remove(space_id);
+        self.context_retry_after.remove(space_id);
+    }
+
+    fn update_new_tab_theme(&self, space_id: &str, theme: SpaceTheme) {
+        let script = CefString::from(new_tab::theme_update_script(theme).as_str());
+        for tab in self.tabs.iter().filter(|tab| tab.space_id == space_id) {
+            if let Some(frame) = tab.browser.main_frame()
+                && new_tab::is_new_tab_url(&CefString::from(&frame.url()).to_string())
+            {
+                frame.execute_java_script(Some(&script), None, 0);
+            }
+        }
+    }
+
+    fn space_storage_unavailable(&self, space_id: &str) -> bool {
+        self.context_retry_after.contains_key(space_id)
+    }
+
+    fn checkpoint_cookies(&self) {
+        let now = Instant::now();
+        for (space_id, space) in &self.space_contexts {
+            if space.verified.get() == Some(true)
+                && space.cookie_checkpoint.take_due(now)
+                && !space
+                    .context
+                    .cookie_manager(None)
+                    .is_some_and(|cookies| cookies.flush_store(None) != 0)
+            {
+                diagnostics::event(&format!("space.cookies.checkpoint_failed id={space_id}"));
+            }
         }
     }
 
@@ -381,14 +590,14 @@ impl RendererHost for CefRendererHost {
         let Some(host) = tab.browser.host() else {
             return;
         };
-        if restore_page_focus {
-            host.set_focus(1);
-        }
         let view = host.window_handle() as id;
         if view.is_null() {
             return;
         }
         let native_view = unsafe { &*view.cast::<objc2_app_kit::NSView>() };
+        if restore_page_focus && !native_view.isHidden() {
+            host.set_focus(1);
+        }
         let Some(parent) = (unsafe { native_view.superview() }) else {
             return;
         };
@@ -426,9 +635,9 @@ impl RendererHost for CefRendererHost {
         tab.frame = Some(frame);
     }
 
-    fn focus_address(&self, tabs: Vec<TabCandidate>, tabs_only: bool) {
+    fn focus_address(&self, candidates: Vec<AddressCandidate>, tabs_only: bool) {
         if let Some(address) = &self.address_editor {
-            address.focus(tabs, tabs_only);
+            address.focus(candidates, tabs_only);
         } else {
             diagnostics::event("address.focus.renderer_unavailable");
         }
@@ -454,25 +663,81 @@ impl RendererHost for CefRendererHost {
         self.address_editor.take();
         for tab in &self.tabs {
             Self::set_tab_visible(tab, false);
-            tab.is_open.set(false);
+            tab.lifetime.close();
         }
         // The lifecycle task keeps its own browser references until close callbacks finish.
         self.tabs.clear();
         self.space_contexts.clear();
+        self.context_retry_after.clear();
         self.active_tab = None;
+        self.focus_after_close = None;
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::same_cache_path;
-    use std::path::Path;
+    use super::{CookieCheckpoint, matches_cache_path};
+    use std::{
+        fs,
+        time::{Duration, Instant},
+    };
+
+    #[test]
+    fn cookie_checkpoints_coalesce_navigations_and_keep_an_idle_interval() {
+        let start = Instant::now();
+        let checkpoints = CookieCheckpoint::new(start);
+        assert!(!checkpoints.take_due(start + Duration::from_millis(500)));
+
+        checkpoints.navigation_finished.set(true);
+        assert!(checkpoints.take_due(start + Duration::from_millis(500)));
+        assert!(!checkpoints.take_due(start + Duration::from_secs(1)));
+
+        checkpoints.navigation_finished.set(true);
+        assert!(!checkpoints.take_due(start + Duration::from_secs(1)));
+        assert!(checkpoints.take_due(start + Duration::from_millis(1500)));
+        assert!(!checkpoints.take_due(start + Duration::from_secs(6)));
+        assert!(checkpoints.take_due(start + Duration::from_millis(6500)));
+    }
 
     #[test]
     fn a_space_context_must_use_its_own_persistent_cache() {
-        let expected = Path::new("/tmp/watra/profile/space-a");
-        assert!(same_cache_path(expected, "/tmp/watra/profile/space-a"));
-        assert!(!same_cache_path(expected, "/tmp/watra/profile/space-b"));
-        assert!(!same_cache_path(expected, ""));
+        let root =
+            std::env::temp_dir().join(format!("watra-context-test-{}", uuid::Uuid::new_v4()));
+        let expected = root.join("space-a");
+        let unexpected = root.join("space-b");
+        fs::create_dir_all(&expected).unwrap();
+        fs::create_dir(&unexpected).unwrap();
+        assert!(matches_cache_path(
+            Some(&expected),
+            expected.to_str().unwrap()
+        ));
+        assert!(!matches_cache_path(
+            Some(&expected),
+            unexpected.to_str().unwrap()
+        ));
+        assert!(!matches_cache_path(Some(&expected), ""));
+        assert!(matches_cache_path(None, ""));
+        assert!(!matches_cache_path(None, unexpected.to_str().unwrap()));
+        fs::remove_dir_all(root).unwrap();
+        assert!(!matches_cache_path(
+            Some(&expected),
+            expected.to_str().unwrap()
+        ));
+    }
+
+    #[test]
+    fn rejects_a_cache_replaced_with_an_alias_during_context_initialization() {
+        let root =
+            std::env::temp_dir().join(format!("watra-context-test-{}", uuid::Uuid::new_v4()));
+        let expected = root.join("space-a");
+        let unrelated = root.join("space-b");
+        fs::create_dir_all(&unrelated).unwrap();
+        std::os::unix::fs::symlink(&unrelated, &expected).unwrap();
+
+        assert!(!matches_cache_path(
+            Some(&expected),
+            expected.to_str().unwrap()
+        ));
+        fs::remove_dir_all(root).unwrap();
     }
 }

@@ -1,0 +1,97 @@
+use super::{BrowserShell, bounded_title};
+use crate::address_input::web_url_without_user_info;
+
+#[derive(Clone, Copy)]
+pub(crate) enum LinkFormat {
+    Url,
+    Markdown,
+}
+
+impl BrowserShell {
+    pub(crate) fn page_link(&self, format: LinkFormat) -> Option<String> {
+        let page = self.navigation_state()?;
+        let url = page.url.as_deref()?;
+        let title = page
+            .title
+            .as_deref()
+            .or_else(|| {
+                self.tabs
+                    .iter()
+                    .find(|tab| tab.id == self.active_tab && self.address_editor_url == url)
+                    .map(|tab| tab.title.as_str())
+            })
+            .map(bounded_title)
+            .unwrap_or_default();
+        format_page_link(url, &title, format)
+    }
+}
+
+fn format_page_link(address: &str, title: &str, format: LinkFormat) -> Option<String> {
+    let url = web_url_without_user_info(address)?;
+    match format {
+        LinkFormat::Url => Some(url.into()),
+        LinkFormat::Markdown => {
+            let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+            let title = if title.is_empty() {
+                url.host_str()?
+            } else {
+                &title
+            };
+            let mut label = String::new();
+            for character in title.chars() {
+                if matches!(
+                    character,
+                    '\\' | '[' | ']' | '*' | '_' | '`' | '<' | '>' | '&'
+                ) {
+                    label.push('\\');
+                }
+                label.push(character);
+            }
+            let destination = url
+                .as_str()
+                .replace('&', "&amp;")
+                .replace('\\', "%5C")
+                .replace('<', "%3C")
+                .replace('>', "%3E");
+            Some(format!("[{label}](<{destination}>)"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copying_a_url_removes_user_info_and_keeps_its_query_and_fragment() {
+        assert_eq!(
+            format_page_link(
+                "https://someone:password@example.com/a?view=1#heading",
+                "Example",
+                LinkFormat::Url,
+            )
+            .as_deref(),
+            Some("https://example.com/a?view=1#heading")
+        );
+        assert!(format_page_link("data:text/html,test", "New tab", LinkFormat::Url).is_none());
+    }
+
+    #[test]
+    fn copying_a_markdown_link_escapes_the_page_title_and_destination() {
+        assert_eq!(
+            format_page_link(
+                "https://example.com/a(b)?label=&copy;&path=\\",
+                "  Page [name]\n _notes_ & <more>  ",
+                LinkFormat::Markdown,
+            )
+            .as_deref(),
+            Some(
+                r"[Page \[name\] \_notes\_ \& \<more\>](<https://example.com/a(b)?label=&amp;copy;&amp;path=%5C>)"
+            )
+        );
+        assert_eq!(
+            format_page_link("https://example.com/", "  ", LinkFormat::Markdown).as_deref(),
+            Some("[example.com](<https://example.com/>)")
+        );
+    }
+}

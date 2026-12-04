@@ -1,27 +1,34 @@
 mod address_bar;
 mod address_display;
+mod background_tabs;
 mod chrome;
-mod new_tab;
+pub(crate) mod new_tab;
+mod page_link;
 mod pinned_tabs;
 mod sidebar;
 #[cfg(target_os = "macos")]
 #[path = "platform/macos/sidebar_tracking.rs"]
 mod sidebar_tracking;
 mod spaces;
+mod tab_closing;
+mod tab_order;
 mod toolbar;
 
+pub(crate) use page_link::LinkFormat;
 #[cfg(target_os = "macos")]
 pub(crate) use sidebar_tracking::spawn as start_pointer_tracking;
+pub(crate) use tab_order::TabMoveDirection;
 
 use crate::{
-    address_suggestions::{AddressAction, TabCandidate},
+    address_suggestions::{AddressAction, AddressCandidate, TabTarget},
     browser_session::NavigationCore,
+    history::{HistoryStore, Visit},
     localization::Localization,
     motion::Transition,
     renderer_host::{RendererHost, RendererLayout},
     session_store::{
-        MAX_RECENTLY_CLOSED_TABS, MAX_SIDEBAR_WIDTH, MAX_TABS_PER_SPACE, MIN_SIDEBAR_WIDTH,
-        SavedClosedTab, SavedSession, SavedSpace, SavedTab,
+        MAX_SIDEBAR_WIDTH, MAX_TABS_PER_SPACE, MIN_SIDEBAR_WIDTH, SavedClosedTab, SavedSession,
+        SavedSpace, SavedTab, SessionPersistence,
     },
     space_appearance::{SpaceAppearance, SpaceIcon, SpaceTheme},
 };
@@ -29,9 +36,11 @@ use gpui::{prelude::*, *};
 use raw_window_handle::HasWindowHandle;
 use std::{
     cell::{Cell, RefCell},
+    cmp::Reverse,
     collections::HashMap,
     rc::Rc,
     sync::Arc,
+    time::Instant,
 };
 use uuid::Uuid;
 use watra_core::BrowserCore;
@@ -46,6 +55,8 @@ pub(crate) struct BrowserTab {
     restored_url: Option<String>,
     pub(crate) pinned_url: Option<String>,
     session: Option<BrowserSession>,
+    last_active: Option<Instant>,
+    renderer_stopped: bool,
 }
 
 struct BrowserSpace {
@@ -55,6 +66,7 @@ struct BrowserSpace {
     active_tab: u64,
     tabs: Vec<BrowserTab>,
     recently_closed: Vec<SavedClosedTab>,
+    tab_list_scroll: sidebar::TabListScroll,
 }
 
 impl From<&SavedSpace> for BrowserSpace {
@@ -66,6 +78,7 @@ impl From<&SavedSpace> for BrowserSpace {
             active_tab: saved.active_tab_id,
             tabs: saved.tabs.iter().map(BrowserTab::from).collect(),
             recently_closed: saved.recently_closed.clone(),
+            tab_list_scroll: sidebar::TabListScroll::default(),
         }
     }
 }
@@ -79,6 +92,8 @@ impl From<&SavedTab> for BrowserTab {
             restored_url: saved.url.clone(),
             pinned_url: saved.pinned_url.clone(),
             session: None,
+            last_active: None,
+            renderer_stopped: false,
         }
     }
 }
@@ -89,16 +104,39 @@ fn bounded_title(title: &str) -> String {
     title.chars().take(MAX_PAGE_TITLE_CHARS).collect()
 }
 
+fn is_web_url(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https"))
+}
+
 /// Shared address editor signals cross the native AppKit and GPUI boundary.
 pub(crate) struct AddressInteraction {
     pub(crate) editing: Rc<Cell<bool>>,
     pub(crate) pending_action: Rc<RefCell<Option<AddressAction>>>,
 }
 
+pub(crate) struct BrowserProfile {
+    pub(crate) session: SavedSession,
+    pub(crate) store: Option<Arc<SessionPersistence>>,
+    pub(crate) history: Option<Rc<HistoryStore>>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum HistoryTarget {
+    CurrentTab,
+    NewTab,
+}
+
+struct PendingHistoryVisit {
+    space_id: String,
+    url: String,
+    target: HistoryTarget,
+}
+
 pub(crate) struct BrowserShell {
     renderer: Box<dyn RendererHost>,
     sidebar_open: bool,
     sidebar_width: f32,
+    new_tabs_first: bool,
     sidebar_transition: Transition,
     sidebar_progress: f32,
     reduce_motion: bool,
@@ -122,6 +160,9 @@ pub(crate) struct BrowserShell {
     pub(crate) active_tab: u64,
     next_tab_id: u64,
     profile_id: String,
+    history: Option<Rc<HistoryStore>>,
+    session_store: Option<Arc<SessionPersistence>>,
+    session_save_error: Option<&'static str>,
     space_id: String,
     space_name: String,
     appearance: SpaceAppearance,
@@ -129,12 +170,14 @@ pub(crate) struct BrowserShell {
     inactive_spaces: Vec<BrowserSpace>,
     space_order: Vec<String>,
     space_scroll: ScrollHandle,
+    tab_list_scroll: sidebar::TabListScroll,
     pending_space_id: Option<String>,
+    space_storage_issue: Option<String>,
     pending_tab_id: Option<u64>,
-    pending_space_navigation: Option<(String, String)>,
+    pending_history_visit: Option<PendingHistoryVisit>,
     pending_space_focus: bool,
     pending_space_picker: bool,
-    pending_closed_space_id: Option<String>,
+    pending_close_active_space: bool,
     pub(crate) favicons: FaviconStore,
     pub(crate) favicon_revision: Rc<Cell<usize>>,
     pub(crate) rendered_favicon_revision: usize,
@@ -150,8 +193,13 @@ impl BrowserShell {
         favicons: FaviconStore,
         favicon_revision: Rc<Cell<usize>>,
         localization: Localization,
-        saved: SavedSession,
+        profile: BrowserProfile,
     ) -> Self {
+        let BrowserProfile {
+            session: saved,
+            store: session_store,
+            history,
+        } = profile;
         let space = saved.active_space();
         let restored_url = space
             .tabs
@@ -187,6 +235,7 @@ impl BrowserShell {
                     .sidebar_width
                     .clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH),
             ),
+            new_tabs_first: saved.new_tabs_first,
             sidebar_transition: Transition::new(f32::from(saved.sidebar_open)),
             sidebar_progress: f32::from(saved.sidebar_open),
             reduce_motion: false,
@@ -210,6 +259,9 @@ impl BrowserShell {
             active_tab: space.active_tab_id,
             next_tab_id: saved.next_tab_id,
             profile_id: saved.profile_id.clone(),
+            history,
+            session_store,
+            session_save_error: None,
             space_id: space.id.clone(),
             space_name: space.name.clone(),
             appearance: space.appearance,
@@ -217,12 +269,14 @@ impl BrowserShell {
             inactive_spaces,
             space_order,
             space_scroll,
+            tab_list_scroll: sidebar::TabListScroll::default(),
             pending_space_id: None,
+            space_storage_issue: None,
             pending_tab_id: None,
-            pending_space_navigation: None,
+            pending_history_visit: None,
             pending_space_focus: false,
             pending_space_picker: false,
-            pending_closed_space_id: None,
+            pending_close_active_space: false,
             favicons,
             favicon_revision,
             rendered_favicon_revision: 0,
@@ -244,6 +298,14 @@ impl BrowserShell {
         self.rendered_address_editing = true;
         self.address_focus_pending = true;
         self.address_tabs_only = tabs_only;
+    }
+
+    pub(crate) fn dismiss_address_editor(&mut self) {
+        self.address_editing.set(false);
+        self.rendered_address_editing = false;
+        self.address_focus_pending = false;
+        // A pending AppKit submission belongs to the field being dismissed.
+        self.pending_address_action.borrow_mut().take();
     }
 
     pub(crate) fn sidebar_open(&self) -> bool {
@@ -316,10 +378,10 @@ impl BrowserShell {
                     .find(|tab| tab.id == self.active_tab)
                     .and_then(|tab| tab.restored_url.clone())
                     .unwrap_or_else(|| new_tab::url(&self.localization, self.appearance.theme)),
+                &self.address_editor_url,
             )
         {
             *self.navigation_core.borrow_mut() = Some(watra_core::BrowserCore::new(engine));
-            self.renderer.set_address(&self.address_editor_url);
         }
         self.renderer.sync_layout(handle.as_raw(), layout);
     }
@@ -341,10 +403,16 @@ impl BrowserShell {
     }
 
     pub(crate) fn focus_renderer_address(&self) {
-        let tabs = self
+        let mut tabs: Vec<_> = self
             .tabs
             .iter()
             .filter(|tab| tab.id != self.active_tab)
+            .collect();
+        if self.address_tabs_only {
+            tabs.sort_by_key(|tab| Reverse(tab.last_active));
+        }
+        let mut candidates: Vec<_> = tabs
+            .into_iter()
             .filter_map(|tab| {
                 let url = tab
                     .session
@@ -352,16 +420,29 @@ impl BrowserShell {
                     .and_then(|session| session.snapshot().url);
                 match url.as_deref().or(tab.restored_url.as_deref()) {
                     Some(url) if !address_display::is_blank(url) => {
-                        TabCandidate::new(tab.id, &tab.title, url)
+                        AddressCandidate::tab(TabTarget::Open(tab.id), &tab.title, url)
                     }
-                    _ => Some(TabCandidate::blank(
+                    _ => Some(AddressCandidate::blank(
                         tab.id,
                         &self.localization.text("new-tab"),
                     )),
                 }
             })
             .collect();
-        self.renderer.focus_address(tabs, self.address_tabs_only);
+        if self.address_tabs_only {
+            candidates.extend(self.recently_closed.iter().filter_map(|tab| {
+                AddressCandidate::tab(TabTarget::Closed(tab.id.clone()), &tab.title, &tab.url)
+            }));
+        } else {
+            candidates.extend(
+                self.history_visits(&self.space_id, None, 200)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|visit| AddressCandidate::visit(&visit.title, &visit.url)),
+            );
+        }
+        self.renderer
+            .focus_address(candidates, self.address_tabs_only);
     }
 
     pub(crate) fn set_renderer_address(&mut self, url: &str) {
@@ -391,6 +472,10 @@ impl BrowserShell {
         });
     }
 
+    pub(crate) fn reload_page(&mut self) {
+        self.run_navigation_command(BrowserCore::reload);
+    }
+
     pub(crate) fn navigate_to(&mut self, url: &str) {
         if let Ok(request) = watra_engine_api::NavigationRequest::new(url) {
             self.run_navigation_command(|core| core.navigate(request));
@@ -402,81 +487,116 @@ impl BrowserShell {
     }
 
     pub(crate) fn create_tab_at(&mut self, window: &Window, url: Option<&str>) {
-        self.pending_tab_id = None;
+        if url.is_none_or(is_web_url) {
+            self.open_tab(window, url, None);
+        }
+    }
+
+    pub(crate) fn open_current_page_in_new_tab(&mut self, window: &Window) {
+        let Some(url) = self
+            .current_page_url()
+            .as_deref()
+            .and_then(crate::address_input::web_url_without_user_info)
+        else {
+            return;
+        };
+        self.create_tab_at(window, Some(url.as_str()));
+    }
+
+    fn new_tab_record(
+        &self,
+        id: u64,
+        url: Option<&str>,
+        closed: Option<&SavedClosedTab>,
+    ) -> SavedTab {
+        SavedTab {
+            id: closed.map_or_else(|| Uuid::new_v4().to_string(), |tab| tab.id.clone()),
+            runtime_id: id,
+            title: closed.map_or_else(
+                || {
+                    url.and_then(|url| url::Url::parse(url).ok())
+                        .and_then(|url| url.host_str().map(str::to_owned))
+                        .unwrap_or_else(|| self.localization.text("new-tab"))
+                },
+                |tab| bounded_title(&tab.title),
+            ),
+            url: url.map(str::to_owned),
+            pinned_url: None,
+        }
+    }
+
+    fn open_tab(&mut self, window: &Window, url: Option<&str>, closed_index: Option<usize>) {
         if self.tabs.len() >= MAX_TABS_PER_SPACE {
             crate::diagnostics::event("tab.create.limit_reached");
             return;
         }
-        let Ok(handle) = HasWindowHandle::window_handle(window) else {
-            return;
-        };
         let Some(current_index) = self.tabs.iter().position(|tab| tab.id == self.active_tab) else {
             return;
         };
-        self.tabs[current_index].session = self.navigation_core.borrow_mut().take();
         let id = self.next_tab_id;
-        self.next_tab_id += 1;
-        let layout = self.renderer_layout(window);
-        let had_live_session = self.tabs[current_index].session.is_some();
-        let engine = had_live_session
-            .then(|| {
-                self.renderer.create_tab(
-                    handle.as_raw(),
-                    layout,
-                    &self.space_id,
-                    id,
-                    &url.map(str::to_owned)
-                        .unwrap_or_else(|| new_tab::url(&self.localization, self.appearance.theme)),
-                )
-            })
-            .flatten();
-        if had_live_session && engine.is_none() {
-            *self.navigation_core.borrow_mut() = self.tabs[current_index].session.take();
+        let Some(next_tab_id) = id.checked_add(1) else {
+            crate::diagnostics::event("tab.create.id_exhausted");
             return;
+        };
+        let closed = closed_index.map(|index| &self.recently_closed[index]);
+        let tab = self.new_tab_record(id, url, closed);
+        let previous_title = self
+            .navigation_state()
+            .and_then(|snapshot| snapshot.title)
+            .map(|title| bounded_title(&title));
+        let insertion_index = if self.new_tabs_first {
+            0
+        } else {
+            self.tabs.len()
+        };
+        self.session_save_error = None;
+        if let Some(store) = &self.session_store {
+            let mut session = self.saved_session();
+            session.next_tab_id = next_tab_id;
+            let space = session.active_space_mut();
+            space.active_tab_id = id;
+            if let Some(title) = &previous_title {
+                space.tabs[current_index].title.clone_from(title);
+            }
+            space.tabs.insert(insertion_index, tab.clone());
+            if let Some(index) = closed_index {
+                space.recently_closed.remove(index);
+            }
+            if let Err(error) = store.write_now(|store| store.save(session)) {
+                self.session_save_error = Some("tab-open-save-failed");
+                crate::diagnostics::event(&format!("tab.open.save_failed={error}"));
+                return;
+            }
         }
-        if engine.is_some() {
-            self.renderer.activate_tab(id);
+
+        self.pending_tab_id = None;
+        self.store_active_tab_session(current_index);
+        if let Some(title) = previous_title {
+            self.tabs[current_index].title = title;
         }
-        self.tabs[current_index].title = self.tabs[current_index]
-            .session
-            .as_ref()
-            .and_then(|session| session.snapshot().title)
-            .map(|title| bounded_title(&title))
-            .unwrap_or_else(|| self.tabs[current_index].title.clone());
-        self.tabs.push(BrowserTab {
-            id,
-            stable_id: Uuid::new_v4().to_string(),
-            title: url
-                .and_then(|url| url::Url::parse(url).ok())
-                .and_then(|url| url.host_str().map(str::to_owned))
-                .unwrap_or_else(|| self.localization.text("new-tab")),
-            restored_url: url.map(str::to_owned),
-            pinned_url: None,
-            session: engine.map(BrowserCore::new),
-        });
+        self.next_tab_id = next_tab_id;
+        self.tabs.insert(insertion_index, BrowserTab::from(&tab));
+        if let Some(index) = closed_index {
+            self.recently_closed.remove(index);
+        }
         self.active_tab = id;
-        *self.navigation_core.borrow_mut() = self
-            .tabs
-            .iter_mut()
-            .find(|tab| tab.id == id)
-            .and_then(|tab| tab.session.take());
-        if !had_live_session {
-            // Keep the new tab in the model while its CEF context initializes.
-            self.initialize_renderer(window);
+        let address_was_editing = self.address_editing.get();
+        self.dismiss_address_editor();
+        self.initialize_renderer(window);
+        if self.navigation_core.borrow().is_none() {
+            // Hide the previous page while retrying browser creation for the selected tab.
+            self.renderer.activate_tab(id, true);
         }
-        if self.address_editing.replace(false) {
-            self.sync_renderer_layout(window);
-        }
-        self.address_focus_pending = false;
         if let Some(url) = url {
             self.address_url = address_display::format(url, &self.localization.text("new-tab"));
             self.set_renderer_address(url);
-            self.address_editing.set(false);
-            self.rendered_address_editing = false;
         } else {
             self.address_url = self.localization.text("address-placeholder");
             self.set_renderer_address("");
             self.focus_address();
+        }
+        if address_was_editing {
+            self.sync_renderer_layout(window);
         }
     }
 
@@ -516,42 +636,88 @@ impl BrowserShell {
         &self.space_name
     }
 
-    pub(crate) fn set_space_icon(&mut self, icon: SpaceIcon) {
-        self.appearance.icon = icon;
+    pub(crate) fn name_of_space(&self, id: &str) -> Option<&str> {
+        if id == self.space_id {
+            return Some(&self.space_name);
+        }
+        self.inactive_spaces
+            .iter()
+            .find(|space| space.id == id)
+            .map(|space| space.name.as_str())
     }
 
-    pub(crate) fn set_space_theme(&mut self, theme: SpaceTheme) {
-        if self.appearance.theme == theme {
-            return;
+    pub(crate) fn has_space(&self, space_id: &str) -> bool {
+        self.space_order.iter().any(|id| id == space_id)
+    }
+
+    pub(crate) fn active_tab_history_identity(&self) -> Option<(&str, &str)> {
+        self.tabs
+            .iter()
+            .find(|tab| tab.id == self.active_tab)
+            .map(|tab| (tab.stable_id.as_str(), tab.title.as_str()))
+    }
+
+    pub(crate) fn history_visits(
+        &self,
+        space_id: &str,
+        tab_id: Option<&str>,
+        limit: usize,
+    ) -> Option<Vec<Visit>> {
+        let history = self.history.as_deref()?;
+        let result = match tab_id {
+            Some(id) => history.recent_for_tab(&self.profile_id, space_id, id, limit),
+            None => history.recent(&self.profile_id, space_id, limit),
+        };
+        result
+            .inspect_err(|error| crate::diagnostics::event(&format!("history.read.failed={error}")))
+            .ok()
+    }
+
+    pub(crate) fn set_space_icon(&mut self, space_id: &str, icon: SpaceIcon) {
+        self.set_space_appearance(
+            space_id,
+            SpaceAppearance {
+                icon,
+                ..self.appearance
+            },
+        );
+    }
+
+    pub(crate) fn set_space_theme(&mut self, space_id: &str, theme: SpaceTheme) {
+        if self.set_space_appearance(
+            space_id,
+            SpaceAppearance {
+                theme,
+                ..self.appearance
+            },
+        ) {
+            self.renderer.update_new_tab_theme(space_id, theme);
         }
-        self.appearance.theme = theme;
-        // Live blank tabs are data pages; refresh only those when their space changes color.
-        let page_url = new_tab::url(&self.localization, theme);
-        for tab in &mut self.tabs {
-            if tab.id == self.active_tab {
-                continue;
-            }
-            if let Some(core) = tab.session.as_mut()
-                && core
-                    .snapshot()
-                    .url
-                    .as_deref()
-                    .is_some_and(|url| url.starts_with("data:text/html"))
-                && let Ok(request) = watra_engine_api::NavigationRequest::new(&page_url)
-            {
-                let _ = core.navigate(request);
-            }
+    }
+
+    pub(crate) fn space_appearance_save_failed(&self) -> bool {
+        self.session_save_error == Some("space-appearance-save-failed")
+    }
+
+    fn set_space_appearance(&mut self, space_id: &str, appearance: SpaceAppearance) -> bool {
+        if self.space_id != space_id || self.appearance == appearance {
+            return false;
         }
-        if self
-            .current_page_url()
-            .as_deref()
-            .is_some_and(|url| url.starts_with("data:text/html"))
+        self.session_save_error = None;
+        let previous = std::mem::replace(&mut self.appearance, appearance);
+        if let Some(store) = &self.session_store
+            && let Err(error) = store.write_now(|store| store.save(self.saved_session()))
         {
-            self.navigate_to(&page_url);
+            self.appearance = previous;
+            self.session_save_error = Some("space-appearance-save-failed");
+            crate::diagnostics::event(&format!("space.appearance.save_failed={error}"));
+            return false;
         }
+        true
     }
 
     pub(crate) fn create_space(&mut self, window: &Window) {
+        self.session_save_error = None;
         if self.space_order.len() >= 20 {
             return;
         }
@@ -566,26 +732,31 @@ impl BrowserShell {
             return;
         };
         let id = self.next_tab_id;
-        let space_id = Uuid::new_v4().to_string();
-        let appearance = SpaceAppearance::for_new_space(self.space_order.len());
-        self.next_tab_id += 1;
-        let tab = BrowserTab {
-            id,
-            stable_id: Uuid::new_v4().to_string(),
-            title: self.localization.text("new-tab"),
-            restored_url: None,
-            pinned_url: None,
-            session: None,
+        let Some(next_tab_id) = id.checked_add(1) else {
+            self.session_save_error = Some("space-create-save-failed");
+            return;
         };
-        self.space_order.push(space_id.clone());
-        self.inactive_spaces.push(BrowserSpace {
+        let space_id = Uuid::new_v4().to_string();
+        let space = SavedSpace {
             id: space_id.clone(),
             name,
-            appearance,
-            active_tab: id,
-            tabs: vec![tab],
+            appearance: SpaceAppearance::for_new_space(self.space_order.len()),
+            active_tab_id: id,
+            tabs: vec![self.new_tab_record(id, None, None)],
             recently_closed: Vec::new(),
-        });
+        };
+        // A persistent CEF directory must have a Space ID that is already on disk.
+        if let Some(store) = &self.session_store
+            && let Err(error) = store
+                .write_now(|store| store.save_new_space(self.saved_session(), &space, next_tab_id))
+        {
+            self.session_save_error = Some("space-create-save-failed");
+            crate::diagnostics::event(&format!("space.create.save_failed={error}"));
+            return;
+        }
+        self.next_tab_id = next_tab_id;
+        self.space_order.push(space_id.clone());
+        self.inactive_spaces.push(BrowserSpace::from(&space));
         self.space_picker_open = false;
         self.switch_space(&space_id, window);
         if self.space_id == space_id {
@@ -598,18 +769,24 @@ impl BrowserShell {
     }
 
     pub(crate) fn switch_space(&mut self, id: &str, window: &Window) {
-        if self.pending_space_id.as_deref() != Some(id) {
+        self.switch_space_to(id, window, false);
+    }
+
+    fn switch_space_to(&mut self, id: &str, window: &Window, close_active: bool) {
+        if self.pending_space_id.as_deref() != Some(id)
+            || self.pending_close_active_space != close_active
+        {
             self.clear_pending_space_switch();
         }
         if id != self.space_id {
             self.pending_tab_id = None;
         }
         if self
-            .pending_space_navigation
+            .pending_history_visit
             .as_ref()
-            .is_some_and(|(space_id, _)| space_id != id)
+            .is_some_and(|visit| visit.space_id != id)
         {
-            self.pending_space_navigation = None;
+            self.pending_history_visit = None;
         }
         if id == self.space_id {
             return;
@@ -650,12 +827,22 @@ impl BrowserShell {
                 &url,
             ) else {
                 self.pending_space_id = Some(id.to_owned());
+                self.pending_close_active_space = close_active;
                 return;
             };
             self.inactive_spaces[index].tabs[tab_index].session = Some(BrowserCore::new(engine));
         }
-        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == self.active_tab) {
-            tab.session = self.navigation_core.borrow_mut().take();
+        let closed_space_id = close_active.then(|| self.space_id.clone());
+        // Closing the old Space and selecting the replacement share one snapshot.
+        if let Some(closed_id) = &closed_space_id
+            && !self.save_space_removal(closed_id, Some(id))
+        {
+            self.clear_pending_space_switch();
+            self.pending_history_visit = None;
+            return;
+        }
+        if let Some(index) = self.tabs.iter().position(|tab| tab.id == self.active_tab) {
+            self.store_active_tab_session(index);
         }
         let target = self.inactive_spaces.remove(index);
         self.inactive_spaces.insert(
@@ -670,16 +857,20 @@ impl BrowserShell {
                     &mut self.recently_closed,
                     target.recently_closed,
                 ),
+                tab_list_scroll: std::mem::replace(
+                    &mut self.tab_list_scroll,
+                    target.tab_list_scroll,
+                ),
             },
         );
         *self.navigation_core.borrow_mut() = self.tabs[tab_index].session.take();
-        self.renderer.activate_tab(self.active_tab);
+        if self.space_appearance_save_failed() {
+            self.session_save_error = None;
+        }
+        self.show_active_tab();
         self.address_url = self.display_current_url();
         self.set_renderer_current_address();
-        self.address_editing.set(false);
-        self.rendered_address_editing = false;
-        self.address_focus_pending = false;
-        self.pending_address_action.borrow_mut().take();
+        self.dismiss_address_editor();
         if let Some(index) = self.space_order.iter().position(|space_id| space_id == id) {
             self.space_scroll.scroll_to_item(index);
         }
@@ -687,39 +878,52 @@ impl BrowserShell {
         // its editor can be shown for the correct space.
         self.space_picker_open =
             self.pending_space_picker && self.pending_space_id.as_deref() == Some(id);
-        self.pending_space_id = None;
-        self.pending_space_focus = false;
-        self.pending_space_picker = false;
-        if let Some(closed_id) = self.pending_closed_space_id.take() {
+        self.clear_pending_space_switch();
+        if let Some(closed_id) = closed_space_id {
             self.remove_inactive_space(&closed_id);
+        } else {
+            self.checkpoint_session("space.switch");
         }
-        if let Some((space_id, url)) = self.pending_space_navigation.take()
-            && space_id == self.space_id
+        if let Some(visit) = self.pending_history_visit.take()
+            && visit.space_id == self.space_id
         {
-            self.navigate_from_address(&url, window);
+            self.open_history_target(&visit.url, visit.target, window);
         }
     }
 
     /// A history window keeps the Space it was opened for even if the user switches Spaces.
-    pub(crate) fn navigate_history_visit(&mut self, space_id: &str, url: &str, window: &Window) {
-        if !self.space_order.iter().any(|id| id == space_id)
-            || !url::Url::parse(url).is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https"))
-        {
-            return;
+    pub(crate) fn navigate_history_visit(
+        &mut self,
+        space_id: &str,
+        url: &str,
+        target: HistoryTarget,
+        window: &Window,
+    ) -> bool {
+        if !self.has_space(space_id) || !is_web_url(url) {
+            return false;
         }
         if space_id == self.space_id {
             self.switch_space(space_id, window);
-            self.navigate_from_address(url, window);
+            self.open_history_target(url, target, window);
         } else {
-            self.pending_space_navigation = Some((space_id.to_owned(), url.to_owned()));
+            self.pending_history_visit = Some(PendingHistoryVisit {
+                space_id: space_id.to_owned(),
+                url: url.to_owned(),
+                target,
+            });
             self.switch_space(space_id, window);
+        }
+        true
+    }
+
+    fn open_history_target(&mut self, url: &str, target: HistoryTarget, window: &Window) {
+        match target {
+            HistoryTarget::CurrentTab => self.navigate_from_address(url, window),
+            HistoryTarget::NewTab => self.create_tab_at(window, Some(url)),
         }
     }
 
     pub(crate) fn retry_pending_renderer(&mut self, window: &Window) -> bool {
-        if self.navigation_core.borrow().is_none() {
-            self.initialize_renderer(window);
-        }
         let Some(id) = self.pending_space_id.clone() else {
             let Some(tab_id) = self.pending_tab_id else {
                 return false;
@@ -728,14 +932,37 @@ impl BrowserShell {
             return self.pending_tab_id.is_none();
         };
         let focus_address = self.pending_space_focus;
-        self.switch_space(&id, window);
+        // Only a retry carries the close intent from the original action.
+        self.switch_space_to(&id, window, self.pending_close_active_space);
         if self.space_id != id {
-            return false;
+            return self.pending_space_id.is_none();
         }
         if focus_address {
             self.focus_address();
         }
         true
+    }
+
+    fn update_space_storage_issue(&mut self) -> bool {
+        let target = self.pending_space_id.as_deref().unwrap_or(&self.space_id);
+        let issue = self
+            .renderer
+            .space_storage_unavailable(target)
+            .then_some(target);
+        if self.space_storage_issue.as_deref() == issue {
+            return false;
+        }
+        crate::diagnostics::event(if issue.is_some() {
+            "space.storage_notice.shown"
+        } else {
+            "space.storage_notice.cleared"
+        });
+        self.space_storage_issue = issue.map(str::to_owned);
+        true
+    }
+
+    fn space_storage_issue_name(&self) -> Option<&str> {
+        self.name_of_space(self.space_storage_issue.as_deref()?)
     }
 
     pub(crate) fn switch_space_relative(&mut self, direction: isize, window: &Window) {
@@ -760,6 +987,7 @@ impl BrowserShell {
     }
 
     pub(crate) fn close_space(&mut self, id: &str, window: &Window) {
+        self.session_save_error = None;
         if self.space_order.len() <= 1 {
             return;
         }
@@ -772,13 +1000,27 @@ impl BrowserShell {
             else {
                 return;
             };
-            self.switch_space(&next, window);
-            if id == self.space_id {
-                self.pending_closed_space_id = Some(id.to_owned());
-                return;
-            }
+            self.switch_space_to(&next, window, true);
+        } else if self.has_space(id) && self.save_space_removal(id, None) {
+            self.remove_inactive_space(id);
         }
-        self.remove_inactive_space(id);
+    }
+
+    fn save_space_removal(&mut self, id: &str, next_active: Option<&str>) -> bool {
+        let Some(store) = &self.session_store else {
+            return true;
+        };
+        let mut session = self.saved_session();
+        session.spaces.retain(|space| space.id != id);
+        if let Some(active) = next_active {
+            session.active_space_id = active.to_owned();
+        }
+        if let Err(error) = store.write_now(|store| store.save(session)) {
+            self.session_save_error = Some("space-close-save-failed");
+            crate::diagnostics::event(&format!("space.close.save_failed={error}"));
+            return false;
+        }
+        true
     }
 
     fn remove_inactive_space(&mut self, id: &str) {
@@ -788,12 +1030,13 @@ impl BrowserShell {
         let space = self.inactive_spaces.remove(index);
         if self.pending_space_id.as_deref() == Some(id) {
             self.clear_pending_space_switch();
-            self.pending_space_navigation = None;
+            self.pending_history_visit = None;
         }
         for tab in space.tabs {
-            self.renderer.close_tab(tab.id);
+            self.renderer.close_tab(tab.id, id, &tab.stable_id, None);
             self.favicons.borrow_mut().remove(&tab.id);
         }
+        self.renderer.release_space(id);
         self.space_order.retain(|space_id| space_id != id);
     }
 
@@ -801,17 +1044,17 @@ impl BrowserShell {
         self.pending_space_id = None;
         self.pending_space_focus = false;
         self.pending_space_picker = false;
-        self.pending_closed_space_id = None;
+        self.pending_close_active_space = false;
     }
 
     pub(crate) fn activate_tab(&mut self, tab_id: u64, window: &Window) {
+        let Some(next_index) = self.tabs.iter().position(|tab| tab.id == tab_id) else {
+            return;
+        };
         let retrying = self.pending_tab_id.take() == Some(tab_id);
         if tab_id == self.active_tab {
             return;
         }
-        let Some(next_index) = self.tabs.iter().position(|tab| tab.id == tab_id) else {
-            return;
-        };
         if self.tabs[next_index].session.is_none() {
             if !retrying {
                 crate::diagnostics::event("tab.restore.begin");
@@ -841,23 +1084,69 @@ impl BrowserShell {
             self.tabs[next_index].session = Some(BrowserCore::new(engine));
             crate::diagnostics::event("tab.restore.engine_ready");
         }
-        let Some(active) = self.tabs.iter_mut().find(|tab| tab.id == self.active_tab) else {
+        let Some(current_index) = self.tabs.iter().position(|tab| tab.id == self.active_tab) else {
             return;
         };
-        active.session = self.navigation_core.borrow_mut().take();
+        self.store_active_tab_session(current_index);
         let next = &mut self.tabs[next_index];
         *self.navigation_core.borrow_mut() = next.session.take();
         self.active_tab = tab_id;
         self.address_url = self.display_current_url();
-        self.renderer.activate_tab(tab_id);
+        self.show_active_tab();
         self.set_renderer_current_address();
-        self.address_editing.set(false);
-        self.rendered_address_editing = false;
+        self.dismiss_address_editor();
+        self.checkpoint_session("tab.switch");
         crate::diagnostics::event("tab.activated");
     }
 
+    fn store_active_tab_session(&mut self, index: usize) {
+        let tab = &mut self.tabs[index];
+        tab.session = self.navigation_core.borrow_mut().take();
+        tab.last_active = Some(Instant::now());
+    }
+
+    fn active_renderer_stopped(&self) -> bool {
+        self.tabs
+            .iter()
+            .find(|tab| tab.id == self.active_tab)
+            .is_some_and(|tab| tab.renderer_stopped)
+    }
+
+    fn show_active_tab(&mut self) {
+        self.renderer
+            .activate_tab(self.active_tab, !self.active_renderer_stopped());
+    }
+
+    pub(crate) fn update_renderer_availability(&mut self, tab_id: u64, available: bool) -> bool {
+        let Some(tab) = self
+            .tabs
+            .iter_mut()
+            .chain(
+                self.inactive_spaces
+                    .iter_mut()
+                    .flat_map(|space| &mut space.tabs),
+            )
+            .find(|tab| tab.id == tab_id)
+        else {
+            return false;
+        };
+        let stopped = !available;
+        if tab.renderer_stopped == stopped {
+            return false;
+        }
+        tab.renderer_stopped = stopped;
+        let state = if available { "ready" } else { "stopped" };
+        crate::diagnostics::event(&format!("tab.renderer.{state} id={tab_id}"));
+        let active = tab_id == self.active_tab;
+        if active {
+            self.show_active_tab();
+        }
+        active
+    }
+
     pub(crate) fn switch_tab_relative(&mut self, direction: isize, window: &Window) {
-        let Some(index) = self.tabs.iter().position(|tab| tab.id == self.active_tab) else {
+        let selected = self.pending_tab_id.unwrap_or(self.active_tab);
+        let Some(index) = self.tabs.iter().position(|tab| tab.id == selected) else {
             return;
         };
         let count = self.tabs.len() as isize;
@@ -865,85 +1154,24 @@ impl BrowserShell {
         self.activate_tab(self.tabs[next].id, window);
     }
 
-    pub(crate) fn close_tab(&mut self, tab_id: u64, window: &Window) {
-        if self
+    pub(crate) fn activate_tab_number(&mut self, number: usize, window: &Window) {
+        let Some(index) = number.checked_sub(1) else {
+            return;
+        };
+        // Follow the sidebar order, where pinned tabs are grouped first.
+        let mut tabs = self
             .tabs
             .iter()
-            .any(|tab| tab.id == tab_id && tab.pinned_url.is_some())
-        {
-            return;
-        }
-        if self.pending_tab_id == Some(tab_id) {
-            self.pending_tab_id = None;
-        }
-        if self.tabs.len() == 1 {
-            self.create_tab(window);
-            if self.tabs.len() == 1 {
-                return;
-            }
-        }
-        let Some(index) = self.tabs.iter().position(|tab| tab.id == tab_id) else {
-            return;
+            .filter(|tab| tab.pinned_url.is_some())
+            .chain(self.tabs.iter().filter(|tab| tab.pinned_url.is_none()));
+        let target = if number == 9 {
+            tabs.next_back()
+        } else {
+            tabs.nth(index)
         };
-        let was_active = tab_id == self.active_tab;
-        if was_active {
-            self.pending_tab_id = None;
+        if let Some(tab) = target {
+            self.activate_tab(tab.id, window);
         }
-        let closed = self
-            .tab_page_url(tab_id)
-            .filter(|url| {
-                url.len() <= 8192
-                    && url::Url::parse(url)
-                        .is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https"))
-            })
-            .map(|url| SavedClosedTab {
-                id: self.tabs[index].stable_id.clone(),
-                title: self.tabs[index].title.clone(),
-                url,
-            });
-        if was_active {
-            self.navigation_core.borrow_mut().take();
-        }
-        self.tabs[index].session.take();
-        self.renderer.close_tab(tab_id);
-        self.favicons.borrow_mut().remove(&tab_id);
-        self.tabs.remove(index);
-        if let Some(closed) = closed {
-            self.recently_closed.insert(0, closed);
-            self.recently_closed.truncate(MAX_RECENTLY_CLOSED_TABS);
-        }
-        if was_active {
-            let next_index = index.min(self.tabs.len() - 1);
-            let next = self.tabs[next_index].id;
-            self.active_tab = next;
-            let tab = &mut self.tabs[next_index];
-            *self.navigation_core.borrow_mut() = tab.session.take();
-            self.renderer.activate_tab(next);
-            self.address_url = self.display_current_url();
-            self.set_renderer_current_address();
-            self.address_editing.set(false);
-            self.address_focus_pending = false;
-            let needs_renderer = self.navigation_core.borrow().is_none();
-            if needs_renderer {
-                self.initialize_renderer(window);
-            }
-        }
-    }
-
-    pub(crate) fn reopen_last_closed_tab(&mut self, window: &Window) {
-        let Some(closed) = self.recently_closed.first().cloned() else {
-            return;
-        };
-        let previous_count = self.tabs.len();
-        self.create_tab_at(window, Some(&closed.url));
-        if self.tabs.len() == previous_count {
-            return;
-        }
-        if let Some(tab) = self.tabs.last_mut() {
-            tab.stable_id = closed.id;
-            tab.title = bounded_title(&closed.title);
-        }
-        self.recently_closed.remove(0);
     }
 
     fn display_current_url(&self) -> String {
@@ -986,18 +1214,16 @@ impl BrowserShell {
         false
     }
 
-    pub(crate) fn history_context(&self, tab_id: u64) -> Option<(&str, &str, &str)> {
+    pub(crate) fn tab_identity(&self, tab_id: u64) -> Option<(&str, &str)> {
         if let Some(tab) = self.tabs.iter().find(|tab| tab.id == tab_id) {
-            return Some((&self.profile_id, &self.space_id, &tab.stable_id));
+            return Some((&self.space_id, &tab.stable_id));
         }
         self.inactive_spaces.iter().find_map(|space| {
-            space.tabs.iter().find(|tab| tab.id == tab_id).map(|tab| {
-                (
-                    self.profile_id.as_str(),
-                    space.id.as_str(),
-                    tab.stable_id.as_str(),
-                )
-            })
+            space
+                .tabs
+                .iter()
+                .find(|tab| tab.id == tab_id)
+                .map(|tab| (space.id.as_str(), tab.stable_id.as_str()))
         })
     }
 
@@ -1008,17 +1234,22 @@ impl BrowserShell {
                 .flat_map(|space| &space.tabs)
                 .find(|tab| tab.id == tab_id)
         })?;
-        let live = if tab_id == self.active_tab {
-            self.navigation_core
-                .borrow()
-                .as_ref()
-                .and_then(|core| core.snapshot().url)
+        self.page_url_for_tab(tab)
+    }
+
+    fn page_url_for_tab(&self, tab: &BrowserTab) -> Option<String> {
+        self.live_page_url_for_tab(tab)
+            .or_else(|| tab.restored_url.clone())
+    }
+
+    fn live_page_url_for_tab(&self, tab: &BrowserTab) -> Option<String> {
+        if tab.id == self.active_tab {
+            self.current_page_url()
         } else {
             tab.session
                 .as_ref()
                 .and_then(|session| session.snapshot().url)
-        };
-        live.or_else(|| tab.restored_url.clone())
+        }
     }
 
     fn run_navigation_command(
@@ -1059,13 +1290,12 @@ impl BrowserShell {
                     id: tab.stable_id.clone(),
                     runtime_id: tab.id,
                     title: tab.title.clone(),
-                    url: self
-                        .tab_page_url(tab.id)
-                        .filter(|url| {
-                            url::Url::parse(url)
-                                .is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https"))
-                        })
-                        .or_else(|| tab.pinned_url.clone()),
+                    url: match self.live_page_url_for_tab(tab) {
+                        Some(url) => Some(url).filter(|url| is_web_url(url)),
+                        // Restored and queued destinations have already passed URL validation.
+                        None => tab.restored_url.clone(),
+                    }
+                    .or_else(|| tab.pinned_url.clone()),
                     pinned_url: tab.pinned_url.clone(),
                 })
                 .collect(),
@@ -1106,10 +1336,23 @@ impl BrowserShell {
             profile_id: self.profile_id.clone(),
             sidebar_open: self.sidebar_open,
             sidebar_width: self.sidebar_width.round() as u16,
+            new_tabs_first: self.new_tabs_first,
             active_space_id: self.space_id.clone(),
             spaces,
             next_tab_id: self.next_tab_id,
         }
+    }
+
+    fn checkpoint_session(&self, action: &str) {
+        if let Some(store) = &self.session_store
+            && let Err(error) = store.write_now(|store| store.checkpoint(self.saved_session()))
+        {
+            crate::diagnostics::event(&format!("{action}.save_failed={error}"));
+        }
+    }
+
+    pub(crate) fn checkpoint_cookies(&self) {
+        self.renderer.checkpoint_cookies();
     }
 }
 

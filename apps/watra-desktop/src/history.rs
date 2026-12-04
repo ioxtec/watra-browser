@@ -1,11 +1,12 @@
 use crate::{
-    browser_session::PageEventQueue, browser_shell::BrowserShell, diagnostics,
+    address_input::web_url_without_user_info,
+    browser_session::{TabEvent, TabEventQueue},
+    browser_shell::{BrowserShell, HistoryTarget},
+    diagnostics,
     session_store::SavedSession,
 };
 use gpui::{prelude::*, *};
-#[cfg(test)]
-use rusqlite::OptionalExtension;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OpenFlags, params};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -34,14 +35,14 @@ impl Visit {
         profile_id: &str,
         space_id: &str,
         tab_id: &str,
-        url: String,
+        url: &str,
         title: String,
         http_status: i32,
     ) -> Option<Self> {
-        let parsed = url::Url::parse(&url).ok()?;
-        if !matches!(parsed.scheme(), "http" | "https") || url.len() > 8192 {
+        if url.len() > 8192 {
             return None;
         }
+        let url = web_url_without_user_info(url)?;
         let visited_at_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .ok()?
@@ -49,7 +50,7 @@ impl Visit {
             .try_into()
             .ok()?;
         let title = if title.trim().is_empty() {
-            parsed.host_str().unwrap_or_default().to_owned()
+            url.host_str().unwrap_or_default().to_owned()
         } else {
             title.chars().take(MAX_PAGE_TITLE_CHARS).collect()
         };
@@ -58,7 +59,7 @@ impl Visit {
             profile_id: profile_id.to_owned(),
             space_id: space_id.to_owned(),
             tab_id: tab_id.to_owned(),
-            url,
+            url: url.into(),
             title,
             visited_at_ms,
             http_status,
@@ -86,96 +87,206 @@ impl RestoredVisitFilter {
     }
 }
 
+pub(crate) struct TabEventTracker {
+    events: TabEventQueue,
+    history: Option<Rc<HistoryStore>>,
+    profile_id: String,
+    restored: RestoredVisitFilter,
+    titles: HashMap<u64, (String, String)>,
+    last_visit: HashMap<u64, (String, String)>,
+    checkpoint_requested: Rc<Cell<bool>>,
+}
+
 pub(crate) fn start_event_tracking(
     cx: &mut App,
     browser_window: WindowHandle<BrowserShell>,
-    page_events: PageEventQueue,
-    history_store: Rc<RefCell<Option<HistoryStore>>>,
+    events: TabEventQueue,
+    history: Option<Rc<HistoryStore>>,
     saved: &SavedSession,
     quitting: Rc<Cell<bool>>,
-) {
+    checkpoint_requested: Rc<Cell<bool>>,
+) -> Rc<RefCell<TabEventTracker>> {
     let initial_urls = saved
         .spaces
         .iter()
         .flat_map(|space| &space.tabs)
         .filter_map(|tab| tab.url.clone().map(|url| (tab.runtime_id, url)))
         .collect();
+    let tracker = Rc::new(RefCell::new(TabEventTracker {
+        events,
+        history,
+        profile_id: saved.profile_id.clone(),
+        restored: RestoredVisitFilter::new(initial_urls),
+        titles: HashMap::new(),
+        last_visit: HashMap::new(),
+        checkpoint_requested,
+    }));
+    let polling = tracker.clone();
     cx.spawn(async move |cx| {
-        let mut restored = RestoredVisitFilter::new(initial_urls);
-        // A tab needs at most one pending title while navigation events arrive.
-        let mut titles = HashMap::<u64, (String, String)>::new();
-        let mut last_visit = HashMap::<u64, (String, String)>::new();
         while !quitting.get() {
             Timer::after(Duration::from_millis(50)).await;
-            let events = std::mem::take(&mut *page_events.borrow_mut());
-            for (tab_id, event) in events {
-                match event {
-                    PageEvent::TitleChanged { url, title } => {
-                        titles.insert(tab_id, (url.clone(), title.clone()));
-                        let _ = browser_window.update(cx, |shell, _, cx| {
-                            if shell.tab_page_url(tab_id).as_deref() == Some(url.as_str())
-                                && shell.update_tab_title(tab_id, title.clone())
-                            {
-                                cx.notify();
-                            }
-                        });
-                        if let Some((last_url, visit_id)) = last_visit.get(&tab_id)
-                            && last_url == &url
-                            && let Some(store) = history_store.borrow().as_ref()
-                            && let Err(error) = store.update_title(visit_id, &title)
-                        {
-                            diagnostics::event(&format!("history.title_update.failed={error}"));
-                        }
+            if quitting.get() {
+                break;
+            }
+            if polling.borrow().events.borrow().is_empty() {
+                continue;
+            }
+            if browser_window
+                .update(cx, |shell, window, cx| {
+                    polling.borrow_mut().drain(shell, window, cx, false);
+                })
+                .is_err()
+            {
+                break;
+            }
+        }
+    })
+    .detach();
+    tracker
+}
+
+impl TabEventTracker {
+    pub(crate) fn drain(
+        &mut self,
+        shell: &mut BrowserShell,
+        window: &mut Window,
+        cx: &mut Context<BrowserShell>,
+        quitting: bool,
+    ) {
+        let events = std::mem::take(&mut *self.events.borrow_mut());
+        // A completed load can be queued before the tab is removed from the shell.
+        let closed_tabs: HashMap<_, _> = events
+            .iter()
+            .filter_map(|(id, event)| match event {
+                TabEvent::Closed {
+                    space_id,
+                    stable_id,
+                } => Some((*id, (space_id.clone(), stable_id.clone()))),
+                TabEvent::Page(_) => None,
+            })
+            .collect();
+        for (tab_id, event) in events {
+            match event {
+                TabEvent::Closed { .. } => {
+                    self.restored.initial_urls.remove(&tab_id);
+                    self.titles.remove(&tab_id);
+                    self.last_visit.remove(&tab_id);
+                }
+                TabEvent::Page(PageEvent::DocumentStarted) => {
+                    // A reload can reuse the URL while changing the document and its title.
+                    self.titles.remove(&tab_id);
+                    self.last_visit.remove(&tab_id);
+                }
+                TabEvent::Page(PageEvent::RendererAvailabilityChanged { available }) => {
+                    if !quitting && shell.update_renderer_availability(tab_id, available) {
+                        cx.notify();
                     }
-                    PageEvent::Loaded { url, http_status } => {
-                        if !restored.should_record(tab_id, &url) {
-                            continue;
-                        }
-                        let Ok(Some((profile, space, tab))) =
-                            browser_window.update(cx, |shell, _, _| {
-                                shell.history_context(tab_id).map(|(profile, space, tab)| {
-                                    (profile.to_owned(), space.to_owned(), tab.to_owned())
-                                })
-                            })
-                        else {
-                            continue;
-                        };
-                        let title = titles
-                            .remove(&tab_id)
-                            .and_then(|(title_url, title)| (title_url == url).then_some(title))
-                            .unwrap_or_default();
-                        let Some(visit) =
-                            Visit::new(&profile, &space, &tab, url.clone(), title, http_status)
-                        else {
-                            continue;
-                        };
-                        if let Some(store) = history_store.borrow().as_ref() {
-                            match store.record(&visit) {
-                                Ok(()) => {
-                                    last_visit.insert(tab_id, (url, visit.id));
-                                }
-                                Err(error) => {
-                                    diagnostics::event(&format!("history.record.failed={error}"))
-                                }
+                }
+                TabEvent::Page(PageEvent::CancelPressed) => {
+                    if !quitting && shell.close_empty_tab(tab_id, window) {
+                        cx.notify();
+                    }
+                }
+                TabEvent::Page(PageEvent::AddressChanged { url }) => {
+                    if !quitting
+                        && self.restored.initial_urls.get(&tab_id) != Some(&url)
+                        && shell.tab_page_url(tab_id).as_deref() == Some(url.as_str())
+                    {
+                        self.checkpoint_requested.set(true);
+                    }
+                }
+                TabEvent::Page(PageEvent::OpenLinkInBackground { url }) => {
+                    if !quitting {
+                        shell.open_background_link(tab_id, &url, window);
+                        cx.notify();
+                    }
+                }
+                TabEvent::Page(PageEvent::TitleChanged { url, title }) => {
+                    self.titles.insert(tab_id, (url.clone(), title.clone()));
+                    if shell.tab_page_url(tab_id).as_deref() == Some(url.as_str())
+                        && shell.update_tab_title(tab_id, title.clone())
+                    {
+                        cx.notify();
+                    }
+                    if let Some((last_url, visit_id)) = self.last_visit.get(&tab_id)
+                        && last_url == &url
+                        && let Some(store) = self.history.as_deref()
+                        && let Err(error) = store.update_title(visit_id, &title)
+                    {
+                        diagnostics::event(&format!("history.title_update.failed={error}"));
+                    }
+                }
+                TabEvent::Page(PageEvent::Loaded { url, http_status }) => {
+                    if !self.restored.should_record(tab_id, &url) {
+                        continue;
+                    }
+                    let identity = shell
+                        .tab_identity(tab_id)
+                        .map(|(space, tab)| (space.to_owned(), tab.to_owned()))
+                        .or_else(|| closed_tabs.get(&tab_id).cloned());
+                    let Some((space, tab)) = identity else {
+                        continue;
+                    };
+                    let title = self
+                        .titles
+                        .remove(&tab_id)
+                        .and_then(|(title_url, title)| (title_url == url).then_some(title))
+                        .unwrap_or_default();
+                    let Some(visit) =
+                        Visit::new(&self.profile_id, &space, &tab, &url, title, http_status)
+                    else {
+                        continue;
+                    };
+                    if let Some(store) = self.history.as_deref() {
+                        match store.record(&visit) {
+                            Ok(()) => {
+                                self.last_visit.insert(tab_id, (url, visit.id));
+                            }
+                            Err(error) => {
+                                diagnostics::event(&format!("history.record.failed={error}"))
                             }
                         }
                     }
                 }
             }
         }
-    })
-    .detach();
+    }
 }
 
 impl HistoryStore {
     pub(crate) fn open(path: &Path) -> rusqlite::Result<Self> {
-        let connection = Connection::open(path)?;
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+        let path = {
+            use crate::session_store::{checked_profile_file_metadata, profile_file_options};
+            use std::{fs, os::unix::fs::PermissionsExt};
+            let parent = path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
+            let name = path
+                .file_name()
+                .ok_or(rusqlite::Error::InvalidPath(path.to_owned()))?;
+            // SQLite rejects symlinked path components, including macOS's /var alias.
+            let path = fs::canonicalize(parent)
+                .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?
+                .join(name);
+            profile_file_options()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(&path)
+                .and_then(|file| {
+                    checked_profile_file_metadata(&file)?;
+                    file.set_permissions(std::fs::Permissions::from_mode(0o600))
+                })
                 .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
-        }
+            path
+        };
+        let connection = Connection::open_with_flags(
+            path,
+            OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
         Self::initialize(connection)
     }
 
@@ -198,6 +309,8 @@ impl HistoryStore {
             );
             CREATE INDEX IF NOT EXISTS visits_profile_space_time
                 ON visits(profile_id, space_id, visited_at_ms DESC);
+            CREATE INDEX IF NOT EXISTS visits_profile_space_tab_time
+                ON visits(profile_id, space_id, tab_id, visited_at_ms DESC);
             PRAGMA user_version = 1;",
         )?;
         Ok(Self { connection })
@@ -241,6 +354,26 @@ impl HistoryStore {
             .collect()
     }
 
+    pub(crate) fn recent_for_tab(
+        &self,
+        profile_id: &str,
+        space_id: &str,
+        tab_id: &str,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<Visit>> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, profile_id, space_id, tab_id, url, title, visited_at_ms, http_status
+             FROM visits WHERE profile_id = ?1 AND space_id = ?2 AND tab_id = ?3
+             ORDER BY visited_at_ms DESC, rowid DESC LIMIT ?4",
+        )?;
+        statement
+            .query_map(
+                params![profile_id, space_id, tab_id, limit.min(200) as i64],
+                visit_from_row,
+            )?
+            .collect()
+    }
+
     pub(crate) fn update_title(&self, visit_id: &str, title: &str) -> rusqlite::Result<bool> {
         let changed = self.connection.execute(
             "UPDATE visits SET title = ?1 WHERE id = ?2",
@@ -251,39 +384,188 @@ impl HistoryStore {
         )?;
         Ok(changed != 0)
     }
-
-    #[cfg(test)]
-    pub(crate) fn most_recent_for_tab(&self, tab_id: &str) -> rusqlite::Result<Option<Visit>> {
-        self.connection
-            .query_row(
-                "SELECT id, profile_id, space_id, tab_id, url, title, visited_at_ms, http_status
-                 FROM visits WHERE tab_id = ?1 ORDER BY visited_at_ms DESC, rowid DESC LIMIT 1",
-                [tab_id],
-                visit_from_row,
-            )
-            .optional()
-    }
 }
 
 fn visit_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Visit> {
+    let mut url: String = row.get(4)?;
+    // Older history databases may still contain URL user information.
+    if url.contains('@')
+        && let Some(clean) = web_url_without_user_info(&url)
+    {
+        url = clean.into();
+    }
     Ok(Visit {
         id: row.get(0)?,
         profile_id: row.get(1)?,
         space_id: row.get(2)?,
         tab_id: row.get(3)?,
-        url: row.get(4)?,
+        url,
         title: row.get(5)?,
         visited_at_ms: row.get(6)?,
         http_status: row.get(7)?,
     })
 }
 
-pub(crate) struct HistoryView {
-    pub(crate) visits: Vec<Visit>,
-    pub(crate) space_id: String,
-    pub(crate) browser_window: WindowHandle<BrowserShell>,
-    pub(crate) title: String,
-    pub(crate) empty_message: String,
+#[derive(Clone, Copy)]
+pub(crate) enum Scope {
+    Space,
+    ActiveTab,
+}
+
+struct HistoryHeading {
+    label: String,
+    space_name: String,
+    tab_title: Option<String>,
+}
+
+impl HistoryHeading {
+    fn text(&self) -> String {
+        match &self.tab_title {
+            Some(tab) => format!("{} — {} — {tab}", self.label, self.space_name),
+            None => format!("{} — {}", self.label, self.space_name),
+        }
+    }
+}
+
+struct HistoryVisits {
+    rows: Vec<Visit>,
+    empty_message: String,
+}
+
+impl HistoryVisits {
+    fn read(shell: &BrowserShell, space_id: &str, tab_id: Option<&str>) -> Self {
+        let visits = shell.history_visits(space_id, tab_id, 100);
+        let empty_key = match (&visits, tab_id) {
+            (None, _) => "history-unavailable",
+            (Some(_), Some(_)) => "history-tab-empty",
+            (Some(_), None) => "history-empty",
+        };
+        Self {
+            rows: visits.unwrap_or_default(),
+            empty_message: shell.localization.text(empty_key),
+        }
+    }
+}
+
+pub(crate) fn open(browser_window: WindowHandle<BrowserShell>, scope: Scope, cx: &mut App) {
+    let Ok(Some((space_id, tab_id, heading, visits, refresh_label))) =
+        browser_window.read_with(cx, |shell, _| {
+            let (label, tab_id, tab_title) = match scope {
+                Scope::Space => (shell.localization.text("history-title"), None, None),
+                Scope::ActiveTab => {
+                    let (tab_id, tab_title) = shell.active_tab_history_identity()?;
+                    (
+                        shell.localization.text("history-tab-title"),
+                        Some(tab_id.to_owned()),
+                        Some(tab_title.to_owned()),
+                    )
+                }
+            };
+            let space_id = shell.active_space_id();
+            let visits = HistoryVisits::read(shell, space_id, tab_id.as_deref());
+            Some((
+                space_id.to_owned(),
+                tab_id,
+                HistoryHeading {
+                    label,
+                    space_name: shell.active_space_name().to_owned(),
+                    tab_title,
+                },
+                visits,
+                shell.localization.text("history-refresh"),
+            ))
+        })
+    else {
+        return;
+    };
+    let existing = cx
+        .windows()
+        .into_iter()
+        .filter_map(|window| window.downcast::<HistoryView>())
+        .find(|window| {
+            window
+                .read_with(cx, |view, _| view.space_id == space_id)
+                .unwrap_or(false)
+        });
+    let title = heading.text();
+    if let Some(window) = existing {
+        let _ = window.update(cx, |view, window, cx| {
+            window.set_window_title(&title);
+            view.heading = heading;
+            view.tab_id = tab_id;
+            view.visits = visits;
+            window.activate_window();
+            cx.notify();
+        });
+        return;
+    }
+
+    let Ok(browser) = browser_window.entity(cx) else {
+        return;
+    };
+    let _ = cx.open_window(
+        WindowOptions {
+            titlebar: Some(TitlebarOptions {
+                title: Some(title.clone().into()),
+                ..Default::default()
+            }),
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                None,
+                size(px(720.), px(580.)),
+                cx,
+            ))),
+            ..Default::default()
+        },
+        move |window, cx| {
+            cx.new(|cx: &mut Context<HistoryView>| {
+                let browser_subscription =
+                    cx.observe_in(&browser, window, |view, browser, window, cx| {
+                        let Some(name) = browser.read(cx).name_of_space(&view.space_id) else {
+                            window.remove_window();
+                            return;
+                        };
+                        if view.heading.space_name != name {
+                            view.heading.space_name = name.to_owned();
+                            window.set_window_title(&view.heading.text());
+                            cx.notify();
+                        }
+                    });
+                HistoryView {
+                    visits,
+                    space_id,
+                    tab_id,
+                    browser_window,
+                    heading,
+                    refresh_label,
+                    _browser_subscription: browser_subscription,
+                }
+            })
+        },
+    );
+}
+
+struct HistoryView {
+    visits: HistoryVisits,
+    space_id: String,
+    tab_id: Option<String>,
+    browser_window: WindowHandle<BrowserShell>,
+    heading: HistoryHeading,
+    refresh_label: String,
+    _browser_subscription: Subscription,
+}
+
+impl HistoryView {
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let Ok(Some(visits)) = self.browser_window.read_with(cx, |shell, _| {
+            shell
+                .has_space(&self.space_id)
+                .then(|| HistoryVisits::read(shell, &self.space_id, self.tab_id.as_deref()))
+        }) else {
+            return;
+        };
+        self.visits = visits;
+        cx.notify();
+    }
 }
 
 impl Render for HistoryView {
@@ -294,20 +576,63 @@ impl Render for HistoryView {
             .flex_col()
             .bg(rgb(0x202328))
             .text_color(rgb(0xe6e7e9))
-            .child(div().p_5().text_size(px(20.)).child(self.title.clone()));
-        if self.visits.is_empty() {
+            .child(
+                div()
+                    .p_5()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_size(px(20.))
+                            .text_ellipsis()
+                            .child(self.heading.text()),
+                    )
+                    .child(
+                        div()
+                            .id("history-refresh")
+                            .flex_shrink_0()
+                            .rounded_md()
+                            .px_3()
+                            .py_1()
+                            .bg(rgb(0x30353d))
+                            .hover(|style| style.bg(rgb(0x353a42)))
+                            .cursor_pointer()
+                            .text_sm()
+                            .child(self.refresh_label.clone())
+                            .on_click(cx.listener(|view, _, _, cx| view.refresh(cx))),
+                    ),
+            );
+        if self.visits.rows.is_empty() {
             return list.child(
                 div()
                     .px_5()
                     .text_color(rgb(0xa6abb4))
-                    .child(self.empty_message.clone()),
+                    .child(self.visits.empty_message.clone()),
             );
         }
         let mut rows = div().id("history-rows").flex_1().overflow_y_scroll();
-        for (index, visit) in self.visits.iter().enumerate() {
+        for (index, visit) in self.visits.rows.iter().enumerate() {
             let url = visit.url.clone();
             let space_id = self.space_id.clone();
             let browser_window = self.browser_window;
+            let open_visit = move |target, cx: &mut App| {
+                let space_id = space_id.clone();
+                let url = url.clone();
+                cx.defer(move |cx| {
+                    let _ = browser_window.update(cx, |shell, window, cx| {
+                        if shell.navigate_history_visit(&space_id, &url, target, window) {
+                            window.activate_window();
+                            cx.notify();
+                        }
+                    });
+                });
+            };
+            let open_new_tab = open_visit.clone();
             rows = rows.child(
                 div()
                     .id(("history-row", index))
@@ -318,12 +643,17 @@ impl Render for HistoryView {
                     .rounded_md()
                     .cursor_pointer()
                     .hover(|style| style.bg(rgb(0x353a42)))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        let _ = browser_window.update(cx, |shell, window, cx| {
-                            shell.navigate_history_visit(&space_id, &url, window);
-                            cx.notify();
-                        });
-                    }))
+                    .on_click(move |event, _, cx| {
+                        let target = if event.modifiers().platform {
+                            HistoryTarget::NewTab
+                        } else {
+                            HistoryTarget::CurrentTab
+                        };
+                        open_visit(target, cx);
+                    })
+                    .on_mouse_up(MouseButton::Middle, move |_, _, cx| {
+                        open_new_tab(HistoryTarget::NewTab, cx);
+                    })
                     .child(
                         div()
                             .text_size(px(14.))
@@ -355,31 +685,54 @@ mod tests {
 
     #[test]
     fn records_only_web_pages() {
-        assert!(Visit::new("p", "s", "t", "data:text/html,hello".into(), "".into(), 200).is_none());
-        assert!(Visit::new("p", "s", "t", "https://example.org/".into(), "".into(), 200).is_some());
+        assert!(Visit::new("p", "s", "t", "data:text/html,hello", "".into(), 200).is_none());
+        assert!(Visit::new("p", "s", "t", "https://example.org/", "".into(), 200).is_some());
+    }
+
+    #[test]
+    fn new_and_legacy_history_addresses_omit_user_information() {
+        let store = store();
+        let raw = "https://someone:password@example.org/path?view=1#heading";
+        let clean = "https://example.org/path?view=1#heading";
+        let mut visit = Visit::new("p", "s", "t", raw, "".into(), 200).unwrap();
+        assert_eq!(visit.url, clean);
+
+        visit.url = raw.into();
+        store.record(&visit).unwrap();
+        assert_eq!(store.recent("p", "s", 1).unwrap()[0].url, clean);
+        assert_eq!(
+            store.recent_for_tab("p", "s", "t", 1).unwrap()[0].url,
+            clean
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn history_database_cannot_reuse_another_profiles_file() {
+        use std::{fs, os::unix::fs::symlink};
+
+        let root =
+            std::env::temp_dir().join(format!("watra-history-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        let original = root.join("original.sqlite3");
+        let symbolic = root.join("symbolic.sqlite3");
+        let hard = root.join("hard.sqlite3");
+        drop(HistoryStore::open(&original).unwrap());
+        let initial = fs::read(&original).unwrap();
+        symlink(&original, &symbolic).unwrap();
+        fs::hard_link(&original, &hard).unwrap();
+
+        assert!(HistoryStore::open(&symbolic).is_err());
+        assert!(HistoryStore::open(&hard).is_err());
+        assert_eq!(fs::read(&original).unwrap(), initial);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn keeps_visits_separate_by_profile() {
         let store = store();
-        let first = Visit::new(
-            "p1",
-            "s",
-            "t",
-            "https://example.org/".into(),
-            "".into(),
-            200,
-        )
-        .unwrap();
-        let second = Visit::new(
-            "p2",
-            "s",
-            "t",
-            "https://example.com/".into(),
-            "".into(),
-            200,
-        )
-        .unwrap();
+        let first = Visit::new("p1", "s", "t", "https://example.org/", "".into(), 200).unwrap();
+        let second = Visit::new("p2", "s", "t", "https://example.com/", "".into(), 200).unwrap();
         store.record(&first).unwrap();
         store.record(&second).unwrap();
         assert_eq!(store.recent("p1", "s", 10).unwrap(), vec![first]);
@@ -393,20 +746,12 @@ mod tests {
             "p",
             "personal",
             "t1",
-            "https://example.org/".into(),
+            "https://example.org/",
             "".into(),
             200,
         )
         .unwrap();
-        let work = Visit::new(
-            "p",
-            "work",
-            "t2",
-            "https://example.com/".into(),
-            "".into(),
-            200,
-        )
-        .unwrap();
+        let work = Visit::new("p", "work", "t2", "https://example.com/", "".into(), 200).unwrap();
         store.record(&personal).unwrap();
         store.record(&work).unwrap();
         assert_eq!(store.recent("p", "personal", 10).unwrap(), vec![personal]);
@@ -416,13 +761,45 @@ mod tests {
     #[test]
     fn updates_the_title_of_a_recorded_visit() {
         let store = store();
-        let visit =
-            Visit::new("p", "s", "t", "https://example.org/".into(), "".into(), 200).unwrap();
+        let visit = Visit::new("p", "s", "t", "https://example.org/", "".into(), 200).unwrap();
         store.record(&visit).unwrap();
         store.update_title(&visit.id, "Example page").unwrap();
         assert_eq!(
-            store.most_recent_for_tab("t").unwrap().unwrap().title,
+            store.recent_for_tab("p", "s", "t", 1).unwrap()[0].title,
             "Example page"
+        );
+    }
+
+    #[test]
+    fn tab_history_only_reads_its_profile_space_and_stable_tab_id() {
+        let store = store();
+        let mut visits = Vec::new();
+        for (profile, space, tab) in [
+            ("p", "s", "t"),
+            ("other", "s", "t"),
+            ("p", "other", "t"),
+            ("p", "s", "other"),
+            ("p", "s", "t"),
+        ] {
+            let mut visit =
+                Visit::new(profile, space, tab, "https://example.org/", "".into(), 200).unwrap();
+            visit.visited_at_ms = 42;
+            store.record(&visit).unwrap();
+            visits.push(visit);
+        }
+        assert_eq!(
+            store.recent_for_tab("p", "s", "t", 2).unwrap(),
+            vec![visits[4].clone(), visits[0].clone()]
+        );
+        assert_eq!(
+            store.recent_for_tab("p", "s", "t", 1).unwrap(),
+            vec![visits[4].clone()]
+        );
+        assert!(
+            store
+                .recent_for_tab("p", "s", "missing", 2)
+                .unwrap()
+                .is_empty()
         );
     }
 

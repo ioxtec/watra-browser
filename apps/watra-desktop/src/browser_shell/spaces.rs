@@ -2,7 +2,11 @@ use super::{
     BrowserShell,
     chrome::{self, Icon, Tooltip},
 };
-use crate::space_appearance::{SpaceIcon, SpaceTheme};
+use crate::{
+    platform::macos::space_name_prompt,
+    session_store::valid_space_name,
+    space_appearance::{SpaceIcon, SpaceTheme},
+};
 use gpui::{prelude::*, *};
 
 /// Keep space navigation anchored below the tab list, as a compact icon dock.
@@ -121,7 +125,7 @@ pub(super) fn picker(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
     let close_label = shell.localization.text("close-space-confirm");
     let close_button_label = close_label.clone();
     let close_prompt = shell.localization.text("close-space-prompt");
-    let close_cancel = shell.localization.text("close-space-cancel");
+    let close_cancel = shell.localization.text("space-cancel");
     let space_name = shell.space_name.clone();
     let space_id = shell.space_id.clone();
     let can_close = shell.space_order.len() > 1;
@@ -163,12 +167,7 @@ pub(super) fn picker(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
                         .child("×"),
                 ),
         )
-        .child(
-            div()
-                .text_sm()
-                .text_color(rgb(0xaeb6c0))
-                .child(space_name.clone()),
-        )
+        .child(name_row(shell, cx))
         .child(
             div()
                 .text_sm()
@@ -181,6 +180,7 @@ pub(super) fn picker(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
                 .flex_wrap()
                 .gap_1()
                 .children(SpaceIcon::ALL.into_iter().map(|icon| {
+                    let space_id = space_id.clone();
                     div()
                         .id(ElementId::Name(format!("space-icon-{icon:?}").into()))
                         .size(px(36.))
@@ -196,7 +196,7 @@ pub(super) fn picker(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
                             MouseButton::Left,
                             cx.listener(move |shell, _, _, cx| {
                                 cx.stop_propagation();
-                                shell.set_space_icon(icon);
+                                shell.set_space_icon(&space_id, icon);
                                 cx.notify();
                             }),
                         )
@@ -215,6 +215,7 @@ pub(super) fn picker(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
                 .flex_wrap()
                 .gap_2()
                 .children(SpaceTheme::ALL.into_iter().map(|theme| {
+                    let space_id = space_id.clone();
                     div()
                         .id(ElementId::Name(format!("space-color-{theme:?}").into()))
                         .size(px(27.))
@@ -228,7 +229,7 @@ pub(super) fn picker(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
                             MouseButton::Left,
                             cx.listener(move |shell, _, _, cx| {
                                 cx.stop_propagation();
-                                shell.set_space_theme(theme);
+                                shell.set_space_theme(&space_id, theme);
                                 cx.notify();
                             }),
                         )
@@ -280,4 +281,95 @@ pub(super) fn picker(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
                     .child(close_button_label),
             )
         })
+}
+
+fn name_row(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl IntoElement {
+    let space_id = shell.space_id.clone();
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_sm()
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .text_ellipsis()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_color(rgb(0xaeb6c0))
+                .child(shell.space_name.clone()),
+        )
+        .child(
+            div()
+                .id("rename-space")
+                .flex_shrink_0()
+                .cursor_pointer()
+                .text_color(rgb(shell.appearance.theme.accent()))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |shell, _, window, cx| {
+                        cx.stop_propagation();
+                        shell.prompt_space_name(&space_id, window, cx);
+                    }),
+                )
+                .child(shell.localization.text("space-rename")),
+        )
+}
+
+impl BrowserShell {
+    fn prompt_space_name(&self, id: &str, window: &Window, cx: &mut Context<Self>) {
+        if id != self.space_id {
+            return;
+        }
+        let space_id = id.to_owned();
+        let async_window = window.to_async(cx);
+        let executor = cx.foreground_executor().clone();
+        space_name_prompt::show(
+            window,
+            &self.localization.text("space-rename-title"),
+            &self.space_name,
+            &self.localization.text("space-rename-save"),
+            &self.localization.text("space-cancel"),
+            move |name| {
+                let mut window = async_window.clone();
+                let space_id = space_id.clone();
+                executor
+                    .spawn(async move {
+                        let _ = window.update_root(|view, _, app| {
+                            if let Ok(shell) = view.downcast::<Self>() {
+                                shell.update(app, |shell, cx| {
+                                    shell.rename_space(&space_id, &name);
+                                    cx.notify();
+                                });
+                            }
+                        });
+                    })
+                    .detach();
+            },
+        );
+    }
+
+    fn rename_space(&mut self, id: &str, name: &str) {
+        if id != self.space_id {
+            return;
+        }
+        let name = name.trim();
+        if !valid_space_name(name) {
+            self.session_save_error = Some("space-name-invalid");
+            return;
+        }
+        self.session_save_error = None;
+        if name == self.space_name {
+            return;
+        }
+        let previous = std::mem::replace(&mut self.space_name, name.to_owned());
+        if let Some(store) = &self.session_store
+            && let Err(error) = store.write_now(|store| store.save(self.saved_session()))
+        {
+            self.space_name = previous;
+            self.session_save_error = Some("space-rename-save-failed");
+            crate::diagnostics::event(&format!("space.rename.save_failed={error}"));
+        }
+    }
 }

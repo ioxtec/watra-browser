@@ -1,0 +1,179 @@
+use super::{BrowserShell, BrowserTab, is_web_url, new_tab};
+use crate::session_store::{MAX_RECENTLY_CLOSED_TABS, SavedClosedTab};
+use gpui::Window;
+
+impl BrowserShell {
+    pub(crate) fn close_tab(&mut self, tab_id: u64, window: &Window) {
+        let Some(index) = self.tabs.iter().position(|tab| tab.id == tab_id) else {
+            return;
+        };
+        if self.tabs[index].pinned_url.is_some() {
+            return;
+        }
+        let (replacement, next_tab_id) = if self.tabs.len() == 1 {
+            let Some(next_tab_id) = self.next_tab_id.checked_add(1) else {
+                crate::diagnostics::event("tab.close.id_exhausted");
+                return;
+            };
+            (
+                Some(self.new_tab_record(self.next_tab_id, None, None)),
+                next_tab_id,
+            )
+        } else {
+            (None, self.next_tab_id)
+        };
+        let was_active = tab_id == self.active_tab;
+        let active_tab = if let Some(tab) = &replacement {
+            tab.runtime_id
+        } else if was_active {
+            let next_index = if index + 1 < self.tabs.len() {
+                index + 1
+            } else {
+                index - 1
+            };
+            self.tabs[next_index].id
+        } else {
+            self.active_tab
+        };
+        let recently_closed = self.closed_tab_record(&self.tabs[index]).map(|closed| {
+            let mut tabs = self.recently_closed.clone();
+            tabs.insert(0, closed);
+            tabs.truncate(MAX_RECENTLY_CLOSED_TABS);
+            tabs
+        });
+        self.session_save_error = None;
+        if let Some(store) = &self.session_store {
+            let mut session = self.saved_session();
+            session.next_tab_id = next_tab_id;
+            let space = session.active_space_mut();
+            space.tabs.remove(index);
+            space.tabs.extend(replacement.iter().cloned());
+            space.active_tab_id = active_tab;
+            if let Some(tabs) = &recently_closed {
+                space.recently_closed.clone_from(tabs);
+            }
+            if let Err(error) = store.write_now(|store| store.save(session)) {
+                self.session_save_error = Some("tab-close-save-failed");
+                crate::diagnostics::event(&format!("tab.close.save_failed={error}"));
+                return;
+            }
+        }
+
+        if was_active || self.pending_tab_id == Some(tab_id) {
+            self.pending_tab_id = None;
+        }
+        if was_active {
+            self.navigation_core.borrow_mut().take();
+        }
+        let stable_id = self.tabs.remove(index).stable_id;
+        let focus_replacement = (was_active && replacement.is_none()).then_some(active_tab);
+        self.renderer
+            .close_tab(tab_id, &self.space_id, &stable_id, focus_replacement);
+        self.favicons.borrow_mut().remove(&tab_id);
+        if let Some(tabs) = recently_closed {
+            self.recently_closed = tabs;
+        }
+        if let Some(tab) = &replacement {
+            self.tabs.push(BrowserTab::from(tab));
+            self.next_tab_id = next_tab_id;
+        }
+        if was_active {
+            let next_index = index.min(self.tabs.len() - 1);
+            self.active_tab = active_tab;
+            *self.navigation_core.borrow_mut() = self.tabs[next_index].session.take();
+            self.show_active_tab();
+            self.address_url = self.display_current_url();
+            self.set_renderer_current_address();
+            self.dismiss_address_editor();
+            let needs_renderer = self.navigation_core.borrow().is_none();
+            if needs_renderer {
+                self.initialize_renderer(window);
+            }
+            if replacement.is_some() {
+                self.focus_address();
+            }
+        }
+    }
+
+    pub(crate) fn close_empty_tab(&mut self, tab_id: u64, window: &Window) -> bool {
+        if tab_id != self.active_tab
+            || self.tabs.len() < 2
+            || !self.navigation_state().is_some_and(|state| {
+                !state.is_loading
+                    && !state.can_go_back
+                    && !state.can_go_forward
+                    && state.url.as_deref().is_some_and(new_tab::is_new_tab_url)
+            })
+        {
+            return false;
+        }
+        self.close_tab(tab_id, window);
+        true
+    }
+
+    pub(crate) fn close_other_unpinned_tabs(&mut self) {
+        let active_tab = self.active_tab;
+        let keep_tab = |id, pinned| id == active_tab || pinned;
+        let mut closing = self
+            .tabs
+            .iter()
+            .filter(|tab| !keep_tab(tab.id, tab.pinned_url.is_some()))
+            .peekable();
+        if closing.peek().is_none() {
+            return;
+        }
+        let recently_closed = closing
+            .filter_map(|tab| self.closed_tab_record(tab))
+            .chain(self.recently_closed.iter().cloned())
+            .take(MAX_RECENTLY_CLOSED_TABS)
+            .collect::<Vec<_>>();
+        self.session_save_error = None;
+        if let Some(store) = &self.session_store {
+            let mut session = self.saved_session();
+            let space = session.active_space_mut();
+            space
+                .tabs
+                .retain(|tab| keep_tab(tab.runtime_id, tab.pinned_url.is_some()));
+            space.recently_closed.clone_from(&recently_closed);
+            if let Err(error) = store.write_now(|store| store.save(session)) {
+                self.session_save_error = Some("tabs-close-save-failed");
+                crate::diagnostics::event(&format!("tabs.close_others.save_failed={error}"));
+                return;
+            }
+        }
+
+        self.tabs.retain(|tab| {
+            if keep_tab(tab.id, tab.pinned_url.is_some()) {
+                return true;
+            }
+            self.renderer
+                .close_tab(tab.id, &self.space_id, &tab.stable_id, None);
+            self.favicons.borrow_mut().remove(&tab.id);
+            false
+        });
+        self.pending_tab_id = self
+            .pending_tab_id
+            .filter(|id| self.tabs.iter().any(|tab| tab.id == *id));
+        self.recently_closed = recently_closed;
+    }
+
+    fn closed_tab_record(&self, tab: &BrowserTab) -> Option<SavedClosedTab> {
+        self.page_url_for_tab(tab)
+            .filter(|url| url.len() <= 8192 && is_web_url(url))
+            .map(|url| SavedClosedTab {
+                id: tab.stable_id.clone(),
+                title: tab.title.clone(),
+                url,
+            })
+    }
+
+    pub(crate) fn reopen_last_closed_tab(&mut self, window: &Window) {
+        self.reopen_closed_tab(0, window);
+    }
+
+    pub(super) fn reopen_closed_tab(&mut self, index: usize, window: &Window) {
+        if let Some(url) = self.recently_closed.get(index).map(|tab| tab.url.clone()) {
+            self.open_tab(window, Some(&url), Some(index));
+        }
+    }
+}

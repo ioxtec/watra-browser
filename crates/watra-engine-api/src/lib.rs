@@ -51,11 +51,31 @@ pub struct BrowserSnapshot {
     pub can_go_forward: bool,
 }
 
-/// Page lifecycle events emitted by an engine after a main-frame navigation.
+/// Page and navigation events emitted by a live browser.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PageEvent {
-    Loaded { url: String, http_status: i32 },
-    TitleChanged { url: String, title: String },
+    /// A new main-frame document started loading, including a reload of the same URL.
+    DocumentStarted,
+    /// The page lost its renderer or a replacement renderer became ready.
+    RendererAvailabilityChanged {
+        available: bool,
+    },
+    /// Escape reached the embedded page without another handler consuming it.
+    CancelPressed,
+    AddressChanged {
+        url: String,
+    },
+    Loaded {
+        url: String,
+        http_status: i32,
+    },
+    TitleChanged {
+        url: String,
+        title: String,
+    },
+    OpenLinkInBackground {
+        url: String,
+    },
 }
 
 /// Error returned by an engine adapter.

@@ -31,17 +31,31 @@ pub(super) fn render(
     for tab in tabs {
         let id = tab.id;
         let active = id == shell.active_tab;
-        let favicon = shell.favicons.borrow().get(&id).cloned();
-        let tooltip = format!(
-            "{} · {}",
-            tab.title,
-            shell.localization.text("unpin-tab-hint")
-        );
+        let can_return = active && shell.pinned_address_to_restore().is_some();
+        let (icon, tooltip) = if can_return {
+            (
+                chrome::icon(Icon::Back, accent).into_any_element(),
+                shell.localization.text("return-to-pinned-address"),
+            )
+        } else {
+            let favicon = shell.favicons.borrow().get(&id).cloned();
+            let icon = match favicon {
+                Some(image) => img(image).size(px(17.)).into_any_element(),
+                None => chrome::icon(Icon::Pin, accent).into_any_element(),
+            };
+            let tooltip = format!(
+                "{} · {}",
+                tab.title,
+                shell.localization.text("unpin-tab-hint")
+            );
+            (icon, tooltip)
+        };
         grid = grid.child(
             div()
                 .id(ElementId::Name(format!("pinned-tab-{id}").into()))
                 .w(px(tile_width))
                 .h(px(36.))
+                .relative()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -64,7 +78,11 @@ pub(super) fn render(
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |shell, _, window, cx| {
-                        shell.activate_tab(id, window);
+                        if can_return && shell.active_tab == id {
+                            shell.return_to_pinned_address(window);
+                        } else {
+                            shell.activate_tab(id, window);
+                        }
                         cx.notify();
                     }),
                 )
@@ -76,9 +94,9 @@ pub(super) fn render(
                         cx.notify();
                     }),
                 )
-                .child(match favicon {
-                    Some(icon) => img(icon).size(px(17.)).into_any_element(),
-                    None => chrome::icon(Icon::Pin, accent).into_any_element(),
+                .child(icon)
+                .when(active, |tile| {
+                    tile.child(shell.tab_list_scroll.measure_active_tab(id))
                 }),
         );
     }

@@ -11,7 +11,7 @@ use watra_engine_api::{BrowserEngine, BrowserEngineError, BrowserSnapshot, Navig
 mod client;
 
 #[cfg(feature = "cef-runtime")]
-pub use client::create_client;
+pub use client::{BrowserTracker, TabLifetime, create_client};
 
 /// Rust binding version pinned to the matching CEF binary distribution.
 pub const CEF_RUST_VERSION: &str = "156.2.0+156.0.14";

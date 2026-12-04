@@ -27,6 +27,9 @@ watra-core = { path = "../../crates/watra-core" }
 watra-engine-api = { path = "../../crates/watra-engine-api" }
 watra-engine-cef = { path = "../../crates/watra-engine-cef", features = ["cef-runtime"] }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 cocoa = "=0.26.0"

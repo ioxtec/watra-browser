@@ -1,18 +1,27 @@
 use crate::space_appearance::SpaceAppearance;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashSet,
-    fs::{self, File, OpenOptions},
-    io::{self, Write},
+    collections::{HashSet, VecDeque},
+    fs::{self, File, OpenOptions, TryLockError},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 use uuid::Uuid;
 
 const FORMAT_VERSION: u32 = 1;
+const MAX_CACHED_SNAPSHOT_BYTES: usize = 1024 * 1024;
 pub(crate) const MAX_TABS_PER_SPACE: usize = 100;
 pub(crate) const MAX_RECENTLY_CLOSED_TABS: usize = 20;
 pub(crate) const MIN_SIDEBAR_WIDTH: u16 = 180;
 pub(crate) const MAX_SIDEBAR_WIDTH: u16 = 360;
+
+pub(crate) fn valid_space_name(name: &str) -> bool {
+    !name.trim().is_empty() && name.chars().count() <= 80
+}
 
 fn default_sidebar_open() -> bool {
     true
@@ -31,6 +40,8 @@ pub(crate) struct SavedSession {
     pub(crate) sidebar_open: bool,
     #[serde(default = "default_sidebar_width")]
     pub(crate) sidebar_width: u16,
+    #[serde(default)]
+    pub(crate) new_tabs_first: bool,
     pub(crate) active_space_id: String,
     pub(crate) spaces: Vec<SavedSpace>,
     pub(crate) next_tab_id: u64,
@@ -73,6 +84,7 @@ impl SavedSession {
             profile_id: Uuid::new_v4().to_string(),
             sidebar_open: true,
             sidebar_width: default_sidebar_width(),
+            new_tabs_first: false,
             active_space_id: space_id.clone(),
             spaces: vec![SavedSpace {
                 id: space_id,
@@ -99,6 +111,13 @@ impl SavedSession {
             .expect("saved session was validated")
     }
 
+    pub(crate) fn active_space_mut(&mut self) -> &mut SavedSpace {
+        self.spaces
+            .iter_mut()
+            .find(|space| space.id == self.active_space_id)
+            .expect("saved session has an active Space")
+    }
+
     fn validate(&self) -> io::Result<()> {
         let active_space = self
             .spaces
@@ -113,10 +132,8 @@ impl SavedSession {
                 let mut runtime_ids = HashSet::new();
                 let mut stable_ids = HashSet::new();
                 self.spaces.iter().all(|space| {
-                    Uuid::parse_str(&space.id).is_ok()
-                        && space_ids.insert(&space.id)
-                        && !space.name.trim().is_empty()
-                        && space.name.chars().count() <= 80
+                    Uuid::parse_str(&space.id).is_ok_and(|id| space_ids.insert(id))
+                        && valid_space_name(&space.name)
                         && !space.tabs.is_empty()
                         && space.tabs.len() <= MAX_TABS_PER_SPACE
                         && space.recently_closed.len() <= MAX_RECENTLY_CLOSED_TABS
@@ -164,6 +181,48 @@ impl SavedSession {
 pub(crate) struct SessionStore {
     root: PathBuf,
     generation: u64,
+    reserved_generations: HashSet<u64>,
+    last_saved: Option<SavedSession>,
+    recent_writes: VecDeque<(PathBuf, Vec<u8>)>,
+    _lock: File,
+}
+
+/// Serializes background autosaves with immediate changes made by browser actions.
+pub(crate) struct SessionPersistence {
+    store: Mutex<SessionStore>,
+    revision: AtomicU64,
+}
+
+impl SessionPersistence {
+    pub(crate) fn new(store: SessionStore) -> Self {
+        Self {
+            store: Mutex::new(store),
+            revision: AtomicU64::new(0),
+        }
+    }
+
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn write_now(
+        &self,
+        write: impl FnOnce(&mut SessionStore) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let mut store = self.store.lock().expect("session store lock poisoned");
+        let result = write(&mut store);
+        self.revision.fetch_add(1, Ordering::Release);
+        result
+    }
+
+    pub(crate) fn checkpoint(&self, revision: u64, session: SavedSession) -> io::Result<()> {
+        let mut store = self.store.lock().expect("session store lock poisoned");
+        // A snapshot captured before a foreground action must never undo that action.
+        if self.revision() == revision {
+            store.checkpoint(session)?;
+        }
+        Ok(())
+    }
 }
 
 impl SessionStore {
@@ -172,23 +231,56 @@ impl SessionStore {
     }
 
     #[cfg(target_os = "macos")]
-    pub(crate) fn open_development() -> io::Result<(Self, SavedSession)> {
+    pub(crate) fn open_development(
+        data_directory: Option<&Path>,
+    ) -> io::Result<(Self, SavedSession)> {
         // Mock keychain encryption must never share a profile with real Keychain data.
-        Self::open_at(data_root()?.join("Development"))
+        Self::open_at(match data_directory {
+            Some(directory) => directory.to_owned(),
+            None => data_root()?.join("Development"),
+        })
     }
 
     fn open_at(root: PathBuf) -> io::Result<(Self, SavedSession)> {
         private_directory(&root)?;
+        // Keep the lock file in place so every process locks the same file.
+        let lock = profile_file_options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(root.join("session.lock"))?;
+        checked_profile_file_metadata(&lock)?;
+        lock.try_lock().map_err(|error| match error {
+            TryLockError::WouldBlock => {
+                io::Error::new(io::ErrorKind::WouldBlock, "Watra profile is already open")
+            }
+            TryLockError::Error(error) => error,
+        })?;
         let mut snapshots = snapshot_files(&root)?;
         snapshots.sort_by_key(|(generation, _)| *generation);
-        let generation = snapshots.last().map_or(0, |(generation, _)| *generation);
-        for (_, path) in snapshots.iter().rev() {
-            if let Ok(bytes) = fs::read(path)
-                && let Ok(saved) = serde_json::from_slice::<SavedSession>(&bytes)
-                && saved.validate().is_ok()
-            {
-                return Ok((Self { root, generation }, saved));
-            }
+        let mut store = Self {
+            root,
+            generation: 0,
+            reserved_generations: HashSet::new(),
+            last_saved: None,
+            recent_writes: VecDeque::new(),
+            _lock: lock,
+        };
+        if let Some((index, saved)) = snapshots
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(index, (_, path))| read_snapshot(path).map(|saved| (index, saved)))
+        {
+            store.generation = snapshots[index].0;
+            // Preserve invalid snapshots encountered during restore without advancing to their generation.
+            store.reserved_generations = snapshots[index + 1..]
+                .iter()
+                .map(|(generation, _)| *generation)
+                .collect();
+            store.last_saved = Some(saved.clone());
+            return Ok((store, saved));
         }
         if !snapshots.is_empty() {
             return Err(io::Error::new(
@@ -196,7 +288,10 @@ impl SessionStore {
                 "no valid Watra session snapshot; existing files were preserved",
             ));
         }
-        Ok((Self { root, generation }, SavedSession::fresh()))
+        // Persist the IDs before CEF can create storage for the profile or its first space.
+        let session = SavedSession::fresh();
+        store.save(session.clone())?;
+        Ok((store, session))
     }
 
     pub(crate) fn profile_cache_path(&self, profile_id: &str) -> io::Result<PathBuf> {
@@ -234,45 +329,117 @@ impl SessionStore {
         Ok(profile)
     }
 
-    pub(crate) fn save(&mut self, session: &SavedSession) -> io::Result<()> {
+    pub(crate) fn save_new_space(
+        &mut self,
+        mut session: SavedSession,
+        space: &SavedSpace,
+        next_tab_id: u64,
+    ) -> io::Result<()> {
+        session.spaces.push(space.clone());
+        session.next_tab_id = next_tab_id;
+        self.save(session)
+    }
+
+    pub(crate) fn checkpoint(&mut self, session: SavedSession) -> io::Result<()> {
+        if self.last_saved.as_ref() == Some(&session) {
+            return Ok(());
+        }
+        self.save(session)
+    }
+
+    pub(crate) fn save(&mut self, session: SavedSession) -> io::Result<()> {
         session.validate()?;
-        let generation = self.generation + 1;
+        let mut generation = self.generation;
+        loop {
+            generation = generation
+                .checked_add(1)
+                .ok_or_else(|| io::Error::other("Watra session generation exhausted"))?;
+            if !self.reserved_generations.contains(&generation) {
+                break;
+            }
+        }
         let final_path = self.root.join(format!("session-{generation:020}.json"));
         let temporary_path = self
             .root
             .join(format!("session-{generation:020}-{}.tmp", Uuid::new_v4()));
-        let bytes = serde_json::to_vec_pretty(session)?;
+        let bytes = serde_json::to_vec_pretty(&session)?;
+        #[cfg(unix)]
+        let directory = File::open(&self.root)?;
         let result = (|| {
-            let mut file = private_file(&temporary_path)?;
+            let mut file = profile_file_options()
+                .write(true)
+                .create_new(true)
+                .open(&temporary_path)?;
             file.write_all(&bytes)?;
             file.sync_all()?;
-            fs::rename(&temporary_path, &final_path)?;
-            // Unix requires syncing the parent directory after a rename for durability.
-            #[cfg(unix)]
-            File::open(&self.root)?.sync_all()?;
-            Ok::<(), io::Error>(())
+            fs::rename(&temporary_path, &final_path)
         })();
         if result.is_err() {
             let _ = fs::remove_file(&temporary_path);
             return result;
         }
+        #[cfg(unix)]
+        if let Err(error) = directory.sync_all() {
+            // Withdraw the unconfirmed snapshot. If that fails, the next checkpoint retries it.
+            self.last_saved = None;
+            let _ = fs::remove_file(&final_path).and_then(|()| directory.sync_all());
+            return Err(error);
+        }
         self.generation = generation;
-        let mut valid_snapshots = snapshot_files(&self.root)?
-            .into_iter()
-            .filter(|(_, path)| {
-                fs::read(path)
-                    .ok()
-                    .and_then(|bytes| serde_json::from_slice::<SavedSession>(&bytes).ok())
-                    .is_some_and(|saved| saved.validate().is_ok())
-            })
-            .collect::<Vec<_>>();
-        valid_snapshots.sort_by_key(|(number, _)| *number);
-        let old_count = valid_snapshots.len().saturating_sub(2);
-        for (_, old_path) in valid_snapshots.into_iter().take(old_count) {
-            let _ = fs::remove_file(old_path);
+        self.last_saved = Some(session);
+        if let Ok(snapshots) = snapshot_files(&self.root) {
+            let mut valid_snapshots = snapshots
+                .into_iter()
+                .filter(|(_, path)| path == &final_path || self.is_complete_snapshot(path))
+                .collect::<Vec<_>>();
+            valid_snapshots.sort_by_key(|(number, _)| *number);
+            let old_count = valid_snapshots.len().saturating_sub(2);
+            for (_, old_path) in valid_snapshots.into_iter().take(old_count) {
+                let _ = fs::remove_file(old_path);
+            }
+        }
+        if bytes.len() <= MAX_CACHED_SNAPSHOT_BYTES {
+            self.recent_writes.push_back((final_path, bytes));
+            if self.recent_writes.len() > 2 {
+                self.recent_writes.pop_front();
+            }
         }
         Ok(())
     }
+
+    fn is_complete_snapshot(&self, path: &Path) -> bool {
+        let Some(bytes) = read_snapshot_bytes(path) else {
+            return false;
+        };
+        // Confirm that retained files still match the bytes we validated and synced.
+        self.recent_writes
+            .iter()
+            .any(|(saved_path, saved_bytes)| saved_path == path && *saved_bytes == bytes)
+            || parse_snapshot(&bytes).is_some()
+    }
+}
+
+fn read_snapshot(path: &Path) -> Option<SavedSession> {
+    parse_snapshot(&read_snapshot_bytes(path)?)
+}
+
+fn read_snapshot_bytes(path: &Path) -> Option<Vec<u8>> {
+    // Ignore aliases and other entries that cannot be complete snapshots.
+    #[cfg(not(unix))]
+    if !fs::symlink_metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let mut file = profile_file_options().read(true).open(path).ok()?;
+    checked_profile_file_metadata(&file).ok()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    Some(bytes)
+}
+
+fn parse_snapshot(bytes: &[u8]) -> Option<SavedSession> {
+    let session: SavedSession = serde_json::from_slice(bytes).ok()?;
+    session.validate().ok()?;
+    Some(session)
 }
 
 fn snapshot_files(root: &Path) -> io::Result<Vec<(u64, PathBuf)>> {
@@ -284,6 +451,7 @@ fn snapshot_files(root: &Path) -> io::Result<Vec<(u64, PathBuf)>> {
         if let Some(number) = name
             .strip_prefix("session-")
             .and_then(|part| part.strip_suffix(".json"))
+            .filter(|part| part.len() == 20 && part.bytes().all(|byte| byte.is_ascii_digit()))
             .and_then(|part| part.parse::<u64>().ok())
         {
             snapshots.push((number, entry.path()));
@@ -311,8 +479,21 @@ fn data_root() -> io::Result<PathBuf> {
     path.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "user data directory unavailable"))
 }
 
-fn private_directory(path: &Path) -> io::Result<()> {
-    fs::create_dir_all(path)?;
+pub(crate) fn private_directory(path: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(path)?;
+    if !fs::symlink_metadata(path)?.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Watra storage path must be a directory",
+        ));
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -321,15 +502,36 @@ fn private_directory(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn private_file(path: &Path) -> io::Result<File> {
+pub(crate) fn profile_file_options() -> OpenOptions {
+    #[allow(unused_mut)]
     let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+        // Validate the opened file and avoid waiting on a named pipe.
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    options.open(path)
+    options
+}
+
+pub(crate) fn checked_profile_file_metadata(file: &File) -> io::Result<fs::Metadata> {
+    let metadata = file.metadata()?;
+    let regular_file = metadata.is_file();
+    #[cfg(unix)]
+    let regular_file = {
+        use std::os::unix::fs::MetadataExt;
+        regular_file && metadata.nlink() == 1
+    };
+    if regular_file {
+        Ok(metadata)
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Watra profile files must be independent regular files",
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -355,6 +557,17 @@ mod tests {
                 0o700
             );
         }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_space_cache_cannot_be_an_alias_for_another_space() {
+        let root = std::env::temp_dir().join(format!("watra-space-cache-test-{}", Uuid::new_v4()));
+        let first = SessionStore::space_cache_path(&root, &Uuid::new_v4().to_string()).unwrap();
+        let second = Uuid::new_v4().to_string();
+        std::os::unix::fs::symlink(first, root.join(&second)).unwrap();
+        assert!(SessionStore::space_cache_path(&root, &second).is_err());
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -402,21 +615,25 @@ mod tests {
     }
 
     #[test]
-    fn old_sessions_default_sidebar_layout_and_new_layout_round_trips() {
+    fn old_sessions_default_tab_layout_and_new_layout_round_trips() {
         let mut session = SavedSession::fresh();
         let mut legacy = serde_json::to_value(&session).unwrap();
         legacy.as_object_mut().unwrap().remove("sidebar_open");
         legacy.as_object_mut().unwrap().remove("sidebar_width");
+        legacy.as_object_mut().unwrap().remove("new_tabs_first");
         let restored: SavedSession = serde_json::from_value(legacy).unwrap();
         assert!(restored.sidebar_open);
         assert_eq!(restored.sidebar_width, 240);
+        assert!(!restored.new_tabs_first);
 
         session.sidebar_open = false;
         session.sidebar_width = 325;
+        session.new_tabs_first = true;
         let restored: SavedSession =
             serde_json::from_str(&serde_json::to_string(&session).unwrap()).unwrap();
         assert!(!restored.sidebar_open);
         assert_eq!(restored.sidebar_width, 325);
+        assert!(restored.new_tabs_first);
     }
 
     #[test]
@@ -518,6 +735,21 @@ mod tests {
     }
 
     #[test]
+    fn rejects_different_spellings_of_the_same_space_id() {
+        let mut session = SavedSession::fresh();
+        session.spaces[0].id = "50f21e1d-f7b7-4452-b60f-c6b6d2f3dd22".into();
+        session.active_space_id = session.spaces[0].id.clone();
+        let mut second = session.spaces[0].clone();
+        second.id = second.id.to_ascii_uppercase();
+        second.tabs[0].id = Uuid::new_v4().to_string();
+        second.tabs[0].runtime_id = 2;
+        second.active_tab_id = 2;
+        session.next_tab_id = 3;
+        session.spaces.push(second);
+        assert!(session.validate().is_err());
+    }
+
+    #[test]
     fn accepts_at_most_the_tab_count_that_the_shell_can_create() {
         let mut session = SavedSession::fresh();
         for runtime_id in 2..=MAX_TABS_PER_SPACE as u64 + 1 {
@@ -539,16 +771,81 @@ mod tests {
     #[test]
     fn keeps_the_last_two_complete_snapshots() {
         let root = std::env::temp_dir().join(format!("watra-session-test-{}", Uuid::new_v4()));
-        private_directory(&root).unwrap();
-        let mut store = SessionStore {
-            root: root.clone(),
-            generation: 0,
-        };
-        let session = SavedSession::fresh();
+        let (mut store, session) = SessionStore::open_at(root.clone()).unwrap();
         for _ in 0..3 {
-            store.save(&session).unwrap();
+            store.save(session.clone()).unwrap();
         }
         assert_eq!(snapshot_files(&root).unwrap().len(), 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_checkpoint_skips_the_session_already_saved_by_an_explicit_action() {
+        let root = std::env::temp_dir().join(format!("watra-session-test-{}", Uuid::new_v4()));
+        let (mut store, mut session) = SessionStore::open_at(root.clone()).unwrap();
+        store.checkpoint(session.clone()).unwrap();
+        assert_eq!(store.generation, 1);
+        session.sidebar_open = false;
+        store.save(session.clone()).unwrap();
+        store.checkpoint(session.clone()).unwrap();
+        assert_eq!(store.generation, 2);
+        session.sidebar_open = true;
+        store.checkpoint(session).unwrap();
+        assert_eq!(store.generation, 3);
+        drop(store);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_queued_checkpoint_cannot_undo_a_foreground_save() {
+        let root = std::env::temp_dir().join(format!("watra-session-test-{}", Uuid::new_v4()));
+        let (store, original) = SessionStore::open_at(root.clone()).unwrap();
+        let persistence = SessionPersistence::new(store);
+        let revision = persistence.revision();
+        let mut queued = original.clone();
+        queued.sidebar_width = MIN_SIDEBAR_WIDTH;
+        let mut saved = original;
+        saved.sidebar_open = false;
+        persistence
+            .write_now(|store| store.save(saved.clone()))
+            .unwrap();
+        persistence.checkpoint(revision, queued).unwrap();
+        drop(persistence);
+
+        let (store, restored) = SessionStore::open_at(root.clone()).unwrap();
+        assert_eq!(restored, saved);
+        drop(store);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_new_space_snapshot_survives_reopen_before_its_cache_exists() {
+        let root = std::env::temp_dir().join(format!("watra-session-test-{}", Uuid::new_v4()));
+        let (mut store, original) = SessionStore::open_at(root.clone()).unwrap();
+        let mut space = SavedSession::fresh().spaces.remove(0);
+        space.active_tab_id = original.next_tab_id;
+        space.tabs[0].runtime_id = space.active_tab_id;
+        let next_tab_id = original.next_tab_id + 1;
+
+        let blocked_snapshot = root.join("session-00000000000000000002.json");
+        fs::create_dir(&blocked_snapshot).unwrap();
+        assert!(
+            store
+                .save_new_space(original.clone(), &space, next_tab_id)
+                .is_err()
+        );
+        fs::remove_dir(&blocked_snapshot).unwrap();
+        store
+            .save_new_space(original.clone(), &space, next_tab_id)
+            .unwrap();
+        drop(store);
+
+        assert!(!root.join("profiles").exists());
+        let (store, restored) = SessionStore::open_at(root.clone()).unwrap();
+        assert_eq!(restored.active_space_id, original.active_space_id);
+        assert_eq!(restored.spaces, vec![original.spaces[0].clone(), space]);
+        assert_eq!(restored.next_tab_id, next_tab_id);
+        drop(store);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -556,13 +853,109 @@ mod tests {
     fn restores_the_previous_snapshot_when_the_latest_is_corrupt() {
         let root = std::env::temp_dir().join(format!("watra-session-test-{}", Uuid::new_v4()));
         let (mut store, mut session) = SessionStore::open_at(root.clone()).unwrap();
-        store.save(&session).unwrap();
         session.spaces[0].tabs[0].title = "Restored".into();
-        store.save(&session).unwrap();
+        store.save(session).unwrap();
+        drop(store);
         fs::write(root.join("session-00000000000000000002.json"), b"invalid").unwrap();
 
         let (_, restored) = SessionStore::open_at(root.clone()).unwrap();
         assert_eq!(restored.spaces[0].tabs[0].title, "New Tab");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_corrupted_recent_write_cannot_displace_the_last_complete_backup() {
+        let root = std::env::temp_dir().join(format!("watra-session-test-{}", Uuid::new_v4()));
+        let (mut store, original) = SessionStore::open_at(root.clone()).unwrap();
+        let mut session = original.clone();
+        session.sidebar_open = false;
+        store.save(session.clone()).unwrap();
+        fs::write(root.join("session-00000000000000000002.json"), b"invalid").unwrap();
+        session.sidebar_width = MIN_SIDEBAR_WIDTH;
+        store.save(session).unwrap();
+        drop(store);
+        fs::write(root.join("session-00000000000000000003.json"), b"invalid").unwrap();
+
+        let (store, restored) = SessionStore::open_at(root.clone()).unwrap();
+        assert_eq!(restored, original);
+        drop(store);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_snapshot_alias_cannot_restore_another_profiles_session() {
+        let root = std::env::temp_dir().join(format!("watra-session-test-{}", Uuid::new_v4()));
+        let (store, original) = SessionStore::open_at(root.clone()).unwrap();
+        drop(store);
+
+        let alias = root.join("session-00000000000000000002.json");
+        let blocked_slot = root.join("session-00000000000000000004.json");
+        let hard_link = root.join("session-00000000000000000005.json");
+        let distant_alias = root.join("session-18446744073709551615.json");
+        let other_profile = root.join("unrelated.json");
+        let other_session = serde_json::to_vec(&SavedSession::fresh()).unwrap();
+        fs::write(&other_profile, &other_session).unwrap();
+        std::os::unix::fs::symlink(&other_profile, &alias).unwrap();
+        fs::hard_link(&other_profile, &hard_link).unwrap();
+        std::os::unix::fs::symlink(&other_profile, &distant_alias).unwrap();
+        fs::create_dir(&blocked_slot).unwrap();
+
+        let (mut store, mut restored) = SessionStore::open_at(root.clone()).unwrap();
+        assert_eq!(restored, original);
+        restored.sidebar_open = false;
+        store.checkpoint(restored.clone()).unwrap();
+        assert_eq!(store.generation, 3);
+        restored.sidebar_open = true;
+        store.checkpoint(restored).unwrap();
+        assert_eq!(store.generation, 6);
+        assert!(fs::symlink_metadata(alias).unwrap().is_symlink());
+        assert!(fs::symlink_metadata(distant_alias).unwrap().is_symlink());
+        assert!(blocked_slot.is_dir());
+        assert_eq!(fs::read(hard_link).unwrap(), other_session);
+        assert_eq!(fs::read(other_profile).unwrap(), other_session);
+        drop(store);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_profile_lock_requires_a_file_owned_by_only_that_profile() {
+        let root = std::env::temp_dir().join(format!("watra-session-test-{}", Uuid::new_v4()));
+        let symbolic = root.join("symbolic");
+        let hard = root.join("hard");
+        fs::create_dir_all(&symbolic).unwrap();
+        fs::create_dir_all(&hard).unwrap();
+        let unrelated = root.join("unrelated");
+        fs::write(&unrelated, b"other profile lock").unwrap();
+        std::os::unix::fs::symlink(&unrelated, symbolic.join("session.lock")).unwrap();
+        fs::hard_link(&unrelated, hard.join("session.lock")).unwrap();
+
+        assert!(SessionStore::open_at(symbolic.clone()).is_err());
+        assert!(SessionStore::open_at(hard.clone()).is_err());
+        assert!(snapshot_files(&symbolic).unwrap().is_empty());
+        assert!(snapshot_files(&hard).unwrap().is_empty());
+        assert_eq!(fs::read(unrelated).unwrap(), b"other profile lock");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_profile_has_one_writer_and_keeps_its_ids_after_reopening() {
+        let root = std::env::temp_dir().join(format!("watra-session-test-{}", Uuid::new_v4()));
+        let (store, original) = SessionStore::open_at(root.clone()).unwrap();
+        let error = SessionStore::open_at(root.clone()).err().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+
+        let (development_store, development) =
+            SessionStore::open_at(root.join("Development")).unwrap();
+        assert_ne!(original.profile_id, development.profile_id);
+        drop(development_store);
+        drop(store);
+
+        let (store, restored) = SessionStore::open_at(root.clone()).unwrap();
+        assert_eq!(original, restored);
+        assert_eq!(snapshot_files(&root).unwrap().len(), 1);
+        drop(store);
         fs::remove_dir_all(root).unwrap();
     }
 }

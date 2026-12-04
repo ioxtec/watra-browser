@@ -32,6 +32,6 @@ if [ "${1:-}" != --build-only ]; then
         # Ad-hoc signatures change after every rebuild. Use a separate
         # development profile so Chromium's mock keychain cannot touch
         # cookies encrypted by the real macOS Keychain.
-        open -n "$APP_BUNDLE" --args --watra-dev-profile --use-mock-keychain
+        open -n "$APP_BUNDLE" --args --watra-dev-profile
     fi
 fi

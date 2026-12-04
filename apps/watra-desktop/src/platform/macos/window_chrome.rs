@@ -7,19 +7,30 @@ thread_local! { static NATIVE_TRACKING: Cell<bool> = const { Cell::new(false) };
 pub(crate) fn native_tracking_active() -> bool {
     NATIVE_TRACKING.with(Cell::get)
 }
-use objc2::MainThreadMarker;
-use objc2_app_kit::{NSApplication, NSView};
+use objc2::{MainThreadMarker, rc::Retained};
+use objc2_app_kit::{NSApplication, NSView, NSWindow};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-pub(crate) fn begin_drag(window: &Window, cx: &mut App) {
-    let Ok(handle) = HasWindowHandle::window_handle(window) else {
-        return;
-    };
+pub(super) fn native_window(window: &Window) -> Option<Retained<NSWindow>> {
+    let handle = HasWindowHandle::window_handle(window).ok()?;
     let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
-        return;
+        return None;
     };
     let view = unsafe { &*handle.ns_view.as_ptr().cast::<NSView>() };
-    let Some(native_window) = view.window() else {
+    view.window()
+}
+
+pub(super) fn front_native_window() -> Option<Retained<NSWindow>> {
+    let app = NSApplication::sharedApplication(MainThreadMarker::new()?);
+    app.keyWindow().or_else(|| {
+        app.orderedWindows()
+            .iter()
+            .find(|window| window.isVisible())
+    })
+}
+
+pub(crate) fn begin_drag(window: &Window, cx: &mut App) {
+    let Some(native_window) = native_window(window) else {
         return;
     };
     let mtm = MainThreadMarker::new().expect("Window dragging requires the main thread");

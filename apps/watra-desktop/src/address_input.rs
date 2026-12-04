@@ -12,6 +12,18 @@ impl Destination {
     }
 }
 
+pub(crate) fn web_url_without_user_info(address: &str) -> Option<url::Url> {
+    let mut url = url::Url::parse(address).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        url.set_password(None).ok()?;
+        url.set_username("").ok()?;
+    }
+    Some(url)
+}
+
 /// Turn address-bar input into a web destination without accepting local or script URLs.
 pub(crate) fn navigation_target(input: &str) -> Option<Destination> {
     let value = input.trim();

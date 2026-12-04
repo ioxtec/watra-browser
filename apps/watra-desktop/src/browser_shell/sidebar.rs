@@ -7,7 +7,10 @@ use crate::address_layout::{PAGE_INSET, PAGE_RADIUS};
 use gpui::{prelude::*, *};
 use std::time::Duration;
 
+mod active_tab;
 mod pinned;
+
+pub(super) use active_tab::TabListScroll;
 
 pub(super) fn render(
     shell: &BrowserShell,
@@ -16,6 +19,14 @@ pub(super) fn render(
     cx: &mut Context<BrowserShell>,
 ) -> impl IntoElement {
     let full_width = shell.sidebar_full_width(viewport_width);
+    let storage_issue = shell.space_storage_issue_name();
+    let has_page = shell.navigation_core.borrow().is_some();
+    let space_notice = |name: &str| {
+        storage_notice(
+            name.to_owned(),
+            shell.localization.text("space-storage-unavailable"),
+        )
+    };
     div()
         .flex_1()
         .min_h(px(0.))
@@ -42,17 +53,39 @@ pub(super) fn render(
                             .flex_col()
                             .opacity(shell.sidebar_progress)
                             .child(space_header(shell, cx))
+                            .when_some(shell.session_save_error, |sidebar, message| {
+                                sidebar.child(
+                                    div()
+                                        .mx_2()
+                                        .mb_2()
+                                        .text_sm()
+                                        .text_color(rgb(chrome::MUTED))
+                                        .child(shell.localization.text(message)),
+                                )
+                            })
+                            .when(shell.session_store.is_none(), |sidebar| {
+                                sidebar.child(
+                                    storage_notice(
+                                        shell.localization.text("session-temporary"),
+                                        shell.localization.text("session-temporary-explanation"),
+                                    )
+                                    .mx_1()
+                                    .mb_2()
+                                    .px_2()
+                                    .py_2(),
+                                )
+                            })
                             .child(
                                 div()
                                     .id("tab-list")
                                     .flex_1()
                                     .min_h(px(0.))
                                     .overflow_y_scroll()
+                                    .track_scroll(&shell.tab_list_scroll.handle)
                                     .flex()
                                     .flex_col()
                                     .gap(px(3.))
                                     .children(pinned::render(shell, full_width - 20., cx))
-                                    .child(new_tab(shell, cx))
                                     .children(
                                         shell
                                             .tabs
@@ -60,6 +93,20 @@ pub(super) fn render(
                                             .filter(|tab| tab.pinned_url.is_none())
                                             .map(|tab| tab_row(shell, tab, cx)),
                                     ),
+                            )
+                            .children(
+                                storage_issue
+                                    .filter(|_| has_page)
+                                    .map(|name| space_notice(name).mx_1().my_2().px_2().py_2()),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(new_tab(shell, cx).flex_1())
+                                    .children(active_tab::button(shell, cx)),
                             )
                             .child(spaces::dock(shell, full_width, cx))
                             .when(shell.space_picker_open, |sidebar| {
@@ -123,9 +170,67 @@ pub(super) fn render(
                         .bg(rgb(shell.appearance.theme.background()))
                         .border_1()
                         .border_color(rgba(chrome::LINE))
-                        .shadow_md(),
+                        .shadow_md()
+                        .when(shell.active_renderer_stopped(), |page| {
+                            page.child(renderer_recovery(shell, cx))
+                        })
+                        .children(storage_issue.filter(|_| !has_page).map(|name| {
+                            div()
+                                .size_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .px_4()
+                                .child(space_notice(name).max_w(px(360.)).px_4().py_3())
+                        })),
                 ),
         )
+}
+
+fn renderer_recovery(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl IntoElement {
+    let tab_id = shell.active_tab;
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap_3()
+        .px_4()
+        .child(shell.localization.text("page-renderer-stopped"))
+        .child(
+            div()
+                .id("recover-page")
+                .rounded_md()
+                .border_1()
+                .border_color(rgba(chrome::LINE))
+                .bg(rgba(chrome::HOVER))
+                .hover(|style| style.bg(rgba(chrome::PRESSED)))
+                .cursor_pointer()
+                .px_4()
+                .py_2()
+                .text_sm()
+                .child(shell.localization.text("toolbar-reload"))
+                .on_click(cx.listener(move |shell, _, _, _| {
+                    if shell.active_tab == tab_id && shell.active_renderer_stopped() {
+                        shell.reload_page();
+                    }
+                })),
+        )
+}
+
+fn storage_notice(heading: String, description: String) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .rounded_md()
+        .border_1()
+        .border_color(rgba(chrome::LINE))
+        .bg(rgba(chrome::HOVER))
+        .text_sm()
+        .child(heading)
+        .child(div().text_color(rgb(chrome::MUTED)).child(description))
 }
 
 fn space_header(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl IntoElement {
@@ -180,7 +285,7 @@ fn space_header(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl In
         .child(chrome::icon(Icon::Menu, rgb(chrome::DIM)))
 }
 
-fn new_tab(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl IntoElement {
+fn new_tab(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> Stateful<Div> {
     div()
         .id("new-tab")
         .h(px(34.))
@@ -316,6 +421,9 @@ fn tab_row(
                     ),
                 ),
         )
+        .when(active, |row| {
+            row.child(shell.tab_list_scroll.measure_active_tab(id))
+        })
         .with_animation(
             ElementId::Name(format!("tab-selection-{id}-{active}").into()),
             Animation::new(duration).with_easing(ease_out_quadratic),

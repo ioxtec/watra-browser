@@ -1,29 +1,28 @@
+mod background_links;
+mod lifetime;
+mod page_keyboard;
+
 use cef::rc::Rc as _;
 use cef::{
     Browser, Client, DisplayHandler, DownloadImageCallback, ImplBinaryValue, ImplBrowser,
     ImplBrowserHost, ImplClient, ImplDisplayHandler, ImplDownloadImageCallback, ImplImage,
-    ImplLifeSpanHandler, LifeSpanHandler, WrapClient, WrapDisplayHandler,
-    WrapDownloadImageCallback, WrapLifeSpanHandler,
+    WrapClient, WrapDisplayHandler, WrapDownloadImageCallback,
 };
 use cef::{CefString, CefStringList};
-use cef::{ImplFrame, ImplLoadHandler, LoadHandler, WrapLoadHandler};
+use cef::{
+    ImplFrame, ImplLoadHandler, ImplRequestHandler, LoadHandler, RequestHandler, TerminationStatus,
+    WrapLoadHandler, WrapRequestHandler,
+};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
 use watra_engine_api::PageEvent;
 
-cef::wrap_life_span_handler! {
-    struct BrowserLifetime { closed: Rc<Cell<usize>> }
-    impl LifeSpanHandler {
-        fn on_before_close(&self, _browser: Option<&mut cef::Browser>) {
-            self.closed.set(self.closed.get() + 1);
-        }
-    }
-}
+pub use lifetime::{BrowserTracker, TabLifetime};
 
 struct FaviconState {
-    alive: Rc<Cell<bool>>,
+    lifetime: Rc<TabLifetime>,
     image: Rc<dyn Fn(Vec<u8>)>,
     clear: Rc<dyn Fn()>,
     report: Rc<dyn Fn(String)>,
@@ -33,36 +32,51 @@ struct FaviconState {
 
 cef::wrap_client! {
     struct BrowserClient {
-        closed: Rc<Cell<usize>>,
         favicon: Rc<FaviconState>,
         page_event: Rc<dyn Fn(PageEvent)>,
+        navigation_finished: Rc<dyn Fn()>,
+        background_links: cef::ContextMenuHandler,
     }
     impl Client {
         fn life_span_handler(&self) -> Option<cef::LifeSpanHandler> {
-            Some(BrowserLifetime::new(self.closed.clone()))
+            Some(lifetime::handler(self.favicon.lifetime.clone()))
         }
         fn load_handler(&self) -> Option<LoadHandler> {
-            Some(PageAppearance::new(self.page_event.clone(), self.favicon.clone()))
+            Some(PageAppearance::new(
+                self.page_event.clone(),
+                self.navigation_finished.clone(),
+                self.favicon.clone(),
+            ))
         }
         fn display_handler(&self) -> Option<DisplayHandler> {
             Some(PageDisplay::new(self.favicon.clone(), self.page_event.clone()))
+        }
+        fn context_menu_handler(&self) -> Option<cef::ContextMenuHandler> {
+            Some(self.background_links.clone())
+        }
+        fn request_handler(&self) -> Option<RequestHandler> {
+            Some(RendererAvailability::new(self.page_event.clone()))
+        }
+        fn keyboard_handler(&self) -> Option<cef::KeyboardHandler> {
+            Some(page_keyboard::handler(self.page_event.clone()))
         }
     }
 }
 
 /// Creates a CEF client with lifetime tracking and Watra's scrollbar styling.
 pub fn create_client(
-    closed: Rc<Cell<usize>>,
-    alive: Rc<Cell<bool>>,
+    lifetime: Rc<TabLifetime>,
     favicon: Rc<dyn Fn(Vec<u8>)>,
     favicon_clear: Rc<dyn Fn()>,
     report: Rc<dyn Fn(String)>,
     page_event: Rc<dyn Fn(PageEvent)>,
+    navigation_finished: Rc<dyn Fn()>,
+    background_link_label: String,
 ) -> cef::Client {
+    let background_links = background_links::handler(background_link_label, page_event.clone());
     BrowserClient::new(
-        closed,
         Rc::new(FaviconState {
-            alive,
+            lifetime,
             image: favicon,
             clear: favicon_clear,
             report,
@@ -70,7 +84,34 @@ pub fn create_client(
             origin: RefCell::new(None),
         }),
         page_event,
+        navigation_finished,
+        background_links,
     )
+}
+
+cef::wrap_request_handler! {
+    struct RendererAvailability {
+        page_event: Rc<dyn Fn(PageEvent)>,
+    }
+    impl RequestHandler {
+        fn on_render_process_terminated(
+            &self,
+            browser: Option<&mut Browser>,
+            _status: TerminationStatus,
+            _error_code: i32,
+            _error_string: Option<&CefString>,
+        ) {
+            if browser.is_some_and(|browser| browser.is_popup() == 0) {
+                (self.page_event)(PageEvent::RendererAvailabilityChanged { available: false });
+            }
+        }
+
+        fn on_render_view_ready(&self, browser: Option<&mut Browser>) {
+            if browser.is_some_and(|browser| browser.is_popup() == 0) {
+                (self.page_event)(PageEvent::RendererAvailabilityChanged { available: true });
+            }
+        }
+    }
 }
 
 fn favicon_origin(value: &str) -> Option<String> {
@@ -106,8 +147,22 @@ cef::wrap_display_handler! {
         page_event: Rc<dyn Fn(PageEvent)>,
     }
     impl DisplayHandler {
+        fn on_address_change(&self, browser: Option<&mut Browser>, frame: Option<&mut cef::Frame>, url: Option<&CefString>) {
+            if browser.is_some_and(|browser| browser.is_popup() == 0)
+                && frame.is_some_and(|frame| frame.is_main() != 0)
+                && let Some(url) = url
+            {
+                let url = url.to_string();
+                if favicon_origin(&url).is_some() {
+                    (self.page_event)(PageEvent::AddressChanged { url });
+                }
+            }
+        }
+
         fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
-            if let (Some(browser), Some(title)) = (browser, title) {
+            if let (Some(browser), Some(title)) = (browser, title)
+                && browser.is_popup() == 0
+            {
                 let title = title.to_string().chars().take(watra_engine_api::MAX_PAGE_TITLE_CHARS).collect::<String>();
                 if !title.trim().is_empty() {
                     let url = browser.main_frame()
@@ -122,8 +177,8 @@ cef::wrap_display_handler! {
             browser: Option<&mut Browser>,
             icon_urls: Option<&mut CefStringList>,
         ) {
-            if !self.favicon.alive.get() { return; }
-            let Some(browser) = browser else { return; };
+            if !self.favicon.lifetime.is_open() { return; }
+            let Some(browser) = browser.filter(|browser| browser.is_popup() == 0) else { return; };
             let urls: Vec<String> = icon_urls
                 .map(|urls| {
                     urls.clone()
@@ -174,7 +229,7 @@ cef::wrap_download_image_callback! {
             status_code: i32,
             image: Option<&mut cef::Image>,
         ) {
-            if !self.favicon.alive.get() || self.favicon.generation.get() != self.expected_generation { return; }
+            if !self.favicon.lifetime.is_open() || self.favicon.generation.get() != self.expected_generation { return; }
             (self.favicon.report)(format!("favicon.download status={status_code}"));
             if (200..300).contains(&status_code)
                 && let Some(image) = image
@@ -206,11 +261,16 @@ cef::wrap_download_image_callback! {
 cef::wrap_load_handler! {
     struct PageAppearance {
         page_event: Rc<dyn Fn(PageEvent)>,
+        navigation_finished: Rc<dyn Fn()>,
         favicon: Rc<FaviconState>,
     }
     impl LoadHandler {
-        fn on_load_start(&self, _browser: Option<&mut cef::Browser>, frame: Option<&mut cef::Frame>, _transition_type: cef::TransitionType) {
-            if let Some(frame) = frame && frame.is_main() != 0 {
+        fn on_load_start(&self, browser: Option<&mut Browser>, frame: Option<&mut cef::Frame>, _transition_type: cef::TransitionType) {
+            if browser.is_some_and(|browser| browser.is_popup() == 0)
+                && let Some(frame) = frame
+                && frame.is_main() != 0
+            {
+                (self.page_event)(PageEvent::DocumentStarted);
                 self.favicon.generation.set(self.favicon.generation.get().wrapping_add(1));
                 let url = CefString::from(&frame.url()).to_string();
                 let origin = favicon_origin(&url);
@@ -219,13 +279,16 @@ cef::wrap_load_handler! {
                 }
             }
         }
-        fn on_load_end(&self, _browser: Option<&mut cef::Browser>, frame: Option<&mut cef::Frame>, status: i32) {
-            if let Some(frame) = frame && frame.is_main() != 0 {
-                // A completed main-frame response is a visit; subresources are excluded.
+        fn on_load_end(&self, browser: Option<&mut Browser>, frame: Option<&mut cef::Frame>, status: i32) {
+            if let (Some(browser), Some(frame)) = (browser, frame) && frame.is_main() != 0 {
                 if status >= 100 {
                     let url = CefString::from(&frame.url()).to_string();
                     if url::Url::parse(&url).is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https")) {
-                        (self.page_event)(PageEvent::Loaded { url, http_status: status });
+                        (self.navigation_finished)();
+                        // Popups share the request context and can inherit the opener's client.
+                        if browser.is_popup() == 0 {
+                            (self.page_event)(PageEvent::Loaded { url, http_status: status });
+                        }
                     }
                 }
                 // Only style scrollbar chrome; page layout and scrolling remain native.
