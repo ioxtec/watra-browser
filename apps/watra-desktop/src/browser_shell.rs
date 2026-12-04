@@ -28,7 +28,7 @@ use crate::{
     renderer_host::{RendererHost, RendererLayout},
     session_store::{
         MAX_SIDEBAR_WIDTH, MAX_TABS_PER_SPACE, MIN_SIDEBAR_WIDTH, SavedClosedTab, SavedSession,
-        SavedSpace, SavedTab, SessionPersistence,
+        SavedSpace, SavedTab, SavedTabGroup, SessionPersistence,
     },
     space_appearance::{SpaceAppearance, SpaceIcon, SpaceTheme},
 };
@@ -53,6 +53,7 @@ pub(crate) struct BrowserTab {
     stable_id: String,
     pub(crate) title: String,
     restored_url: Option<String>,
+    group_id: Option<String>,
     pub(crate) pinned_url: Option<String>,
     session: Option<BrowserSession>,
     last_active: Option<Instant>,
@@ -67,6 +68,7 @@ struct BrowserSpace {
     active_tab: u64,
     tabs: Vec<BrowserTab>,
     recently_closed: Vec<SavedClosedTab>,
+    tab_groups: Vec<SavedTabGroup>,
     tab_list_scroll: sidebar::TabListScroll,
 }
 
@@ -79,6 +81,7 @@ impl From<&SavedSpace> for BrowserSpace {
             active_tab: saved.active_tab_id,
             tabs: saved.tabs.iter().map(BrowserTab::from).collect(),
             recently_closed: saved.recently_closed.clone(),
+            tab_groups: saved.tab_groups.clone(),
             tab_list_scroll: sidebar::TabListScroll::default(),
         }
     }
@@ -91,6 +94,7 @@ impl From<&SavedTab> for BrowserTab {
             stable_id: saved.id.clone(),
             title: bounded_title(&saved.title),
             restored_url: saved.url.clone(),
+            group_id: saved.group_id.clone(),
             pinned_url: saved.pinned_url.clone(),
             session: None,
             last_active: None,
@@ -159,6 +163,7 @@ pub(crate) struct BrowserShell {
     pending_address_action: Rc<RefCell<Option<AddressAction>>>,
     pub(crate) tabs: Vec<BrowserTab>,
     recently_closed: Vec<SavedClosedTab>,
+    tab_groups: Vec<SavedTabGroup>,
     pub(crate) active_tab: u64,
     next_tab_id: u64,
     profile_id: String,
@@ -258,6 +263,7 @@ impl BrowserShell {
             address_editor_url,
             tabs,
             recently_closed: space.recently_closed.clone(),
+            tab_groups: space.tab_groups.clone(),
             active_tab: space.active_tab_id,
             next_tab_id: saved.next_tab_id,
             profile_id: saved.profile_id.clone(),
@@ -559,6 +565,7 @@ impl BrowserShell {
             ),
             url: url.map(str::to_owned),
             pinned_url: None,
+            group_id: None,
         }
     }
 
@@ -781,6 +788,7 @@ impl BrowserShell {
             active_tab_id: id,
             tabs: vec![self.new_tab_record(id, None, None)],
             recently_closed: Vec::new(),
+            tab_groups: Vec::new(),
         };
         // A persistent CEF directory must have a Space ID that is already on disk.
         if let Some(store) = &self.session_store
@@ -894,6 +902,7 @@ impl BrowserShell {
                     &mut self.recently_closed,
                     target.recently_closed,
                 ),
+                tab_groups: std::mem::replace(&mut self.tab_groups, target.tab_groups),
                 tab_list_scroll: std::mem::replace(
                     &mut self.tab_list_scroll,
                     target.tab_list_scroll,
@@ -1316,7 +1325,8 @@ impl BrowserShell {
                           appearance: SpaceAppearance,
                           active_tab_id: u64,
                           tabs: &[BrowserTab],
-                          recently_closed: &[SavedClosedTab]| SavedSpace {
+                          recently_closed: &[SavedClosedTab],
+                          tab_groups: &[SavedTabGroup]| SavedSpace {
             id: id.to_owned(),
             name: name.to_owned(),
             appearance,
@@ -1334,9 +1344,11 @@ impl BrowserShell {
                     }
                     .or_else(|| tab.pinned_url.clone()),
                     pinned_url: tab.pinned_url.clone(),
+                    group_id: tab.group_id.clone(),
                 })
                 .collect(),
             recently_closed: recently_closed.to_vec(),
+            tab_groups: tab_groups.to_vec(),
         };
         let spaces = self
             .space_order
@@ -1350,6 +1362,7 @@ impl BrowserShell {
                         self.active_tab,
                         &self.tabs,
                         &self.recently_closed,
+                        &self.tab_groups,
                     ))
                 } else {
                     self.inactive_spaces
@@ -1363,6 +1376,7 @@ impl BrowserShell {
                                 space.active_tab,
                                 &space.tabs,
                                 &space.recently_closed,
+                                &space.tab_groups,
                             )
                         })
                 }
