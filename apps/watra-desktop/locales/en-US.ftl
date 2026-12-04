@@ -76,6 +76,7 @@ space-close-save-failed = Watra couldn't close the space. Try closing it again.
 space-appearance-save-failed = Watra couldn't save the space appearance. Try again.
 session-temporary = Temporary session
 session-temporary-explanation = Watra couldn't open your saved profile. Tabs and site data from this session are discarded when Watra exits.
+session-checkpoint-failed = Watra couldn't save recent changes. It will retry.
 settings-shortcut-address = Open address editor
 settings-shortcut-address-tab-match = Switch to matching open tab from the address editor
 settings-shortcut-settings = Open settings

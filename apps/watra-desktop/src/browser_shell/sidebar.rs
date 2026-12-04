@@ -21,6 +21,9 @@ pub(super) fn render(
     let full_width = shell.sidebar_full_width(viewport_width);
     let storage_issue = shell.space_storage_issue_name();
     let has_page = shell.navigation_core.borrow().is_some();
+    let session_notice = shell.session_save_error.or(shell
+        .session_checkpoint_failed
+        .then_some("session-checkpoint-failed"));
     let space_notice = |name: &str| {
         storage_notice(
             name.to_owned(),
@@ -53,7 +56,7 @@ pub(super) fn render(
                             .flex_col()
                             .opacity(shell.sidebar_progress)
                             .child(space_header(shell, cx))
-                            .when_some(shell.session_save_error, |sidebar, message| {
+                            .when_some(session_notice, |sidebar, message| {
                                 sidebar.child(
                                     div()
                                         .mx_2()

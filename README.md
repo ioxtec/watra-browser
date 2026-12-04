@@ -50,6 +50,8 @@ If a page's renderer stops, its tab offers **Reload page** to retry using the sa
 
 If Watra cannot open the saved profile and starts a temporary session, it shows a notice in the sidebar. Each temporary space keeps its site data in memory until Watra exits.
 
+If an automatic session save fails, Watra shows a notice while it retries.
+
 Completed web page loads are recorded in a profile-local SQLite history database. Use **Command-Y** for the current space's history or **Command-Shift-Y** for visits recorded by the current tab, including visits from previous runs. Both actions are available from the Watra menu. Selecting a visit navigates in that window's space, even if another space has since become active. **Command-click** or middle-click a visit to open it in a new tab in that space. Restoring a tab does not create a new visit. History stays on this device.
 
 Select **Refresh** in a History window to reload visits for the space or tab in its heading.

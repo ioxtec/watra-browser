@@ -76,6 +76,7 @@ space-close-save-failed = Watra nie mogła zamknąć przestrzeni. Spróbuj zamkn
 space-appearance-save-failed = Watra nie mogła zapisać wyglądu przestrzeni. Spróbuj ponownie.
 session-temporary = Sesja tymczasowa
 session-temporary-explanation = Watra nie mogła otworzyć zapisanego profilu. Karty i dane witryn z tej sesji znikną po zamknięciu przeglądarki.
+session-checkpoint-failed = Watra nie mogła zapisać ostatnich zmian. Ponowi próbę.
 settings-shortcut-address = Otwórz edytor adresu
 settings-shortcut-address-tab-match = Przejdź do pasującej otwartej karty z edytora adresu
 settings-shortcut-settings = Otwórz ustawienia

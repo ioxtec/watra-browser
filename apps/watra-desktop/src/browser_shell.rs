@@ -165,6 +165,7 @@ pub(crate) struct BrowserShell {
     history: Option<Rc<HistoryStore>>,
     session_store: Option<Arc<SessionPersistence>>,
     session_save_error: Option<&'static str>,
+    session_checkpoint_failed: bool,
     space_id: String,
     space_name: String,
     appearance: SpaceAppearance,
@@ -264,6 +265,7 @@ impl BrowserShell {
             history,
             session_store,
             session_save_error: None,
+            session_checkpoint_failed: false,
             space_id: space.id.clone(),
             space_name: space.name.clone(),
             appearance: space.appearance,
@@ -1390,6 +1392,10 @@ impl BrowserShell {
 
     pub(crate) fn checkpoint_cookies(&self) {
         self.renderer.checkpoint_cookies();
+    }
+
+    pub(crate) fn set_session_checkpoint_failed(&mut self, failed: bool) -> bool {
+        std::mem::replace(&mut self.session_checkpoint_failed, failed) != failed
     }
 }
 

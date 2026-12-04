@@ -24,6 +24,12 @@ pub(super) fn render(
     } else {
         "sidebar-show"
     };
+    let show_checkpoint_warning = !shell.sidebar_open && shell.session_checkpoint_failed;
+    let mut toggle_label = shell.localization.text(toggle);
+    if show_checkpoint_warning {
+        toggle_label.push('\n');
+        toggle_label.push_str(&shell.localization.text("session-checkpoint-failed"));
+    }
     div()
         .h(px(address_layout::TOOLBAR_HEIGHT))
         .flex_shrink_0()
@@ -43,24 +49,30 @@ pub(super) fn render(
             }),
         )
         .child(
-            control(
-                "toggle-sidebar",
-                Icon::Sidebar,
-                shell.localization.text(toggle),
-                true,
-            )
-            .absolute()
-            .left(px(address_layout::TOGGLE_LEFT))
-            .top(px(address_layout::BAR_TOP))
-            .when(shell.sidebar_open, |button| button.bg(rgba(chrome::HOVER)))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|shell, _, _, cx| {
-                    cx.stop_propagation();
-                    shell.set_sidebar_open(!shell.sidebar_open);
-                    cx.notify();
-                }),
-            ),
+            control("toggle-sidebar", Icon::Sidebar, toggle_label, true)
+                .absolute()
+                .left(px(address_layout::TOGGLE_LEFT))
+                .top(px(address_layout::BAR_TOP))
+                .when(shell.sidebar_open, |button| button.bg(rgba(chrome::HOVER)))
+                .when(show_checkpoint_warning, |button| {
+                    button.child(
+                        div()
+                            .absolute()
+                            .top(px(4.))
+                            .right(px(4.))
+                            .size(px(7.))
+                            .rounded_full()
+                            .bg(rgb(0xf0b95a)),
+                    )
+                })
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|shell, _, _, cx| {
+                        cx.stop_propagation();
+                        shell.set_sidebar_open(!shell.sidebar_open);
+                        cx.notify();
+                    }),
+                ),
         )
         .child(
             div()

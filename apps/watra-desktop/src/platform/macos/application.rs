@@ -548,8 +548,29 @@ pub(crate) fn run() {
                     let result = cx
                         .background_spawn(async move { persistence.checkpoint(revision, session) })
                         .await;
-                    if let Err(error) = result {
-                        diagnostics::event(&format!("session.save.failed={error}"));
+                    if stop_saving.get() {
+                        break;
+                    }
+                    // A foreground write can supersede this result before it reaches the UI.
+                    if store.revision() != revision {
+                        continue;
+                    }
+                    let Ok(changed) = browser_window.update(cx, |shell, _, cx| {
+                        let changed = shell.set_session_checkpoint_failed(result.is_err());
+                        if changed {
+                            cx.notify();
+                        }
+                        changed
+                    }) else {
+                        break;
+                    };
+                    if changed {
+                        match result {
+                            Ok(()) => diagnostics::event("session.save.recovered"),
+                            Err(error) => {
+                                diagnostics::event(&format!("session.save.failed={error}"))
+                            }
+                        }
                     }
                 }
             })

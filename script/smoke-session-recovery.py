@@ -676,6 +676,46 @@ def exercise_navigation(executable):
         print("A committed error-page address loaded normally when its destination came back online", flush=True)
 
 
+def exercise_checkpoint_retry(executable):
+    with TemporaryDirectory(prefix="watra-checkpoint-retry-") as temporary, serve_fixture(storage="navigation") as (url, state):
+        root = Path(temporary).resolve()
+        directory = root / "Development"
+        seed_session(directory, url)
+        log = directory / "Logs/watra.log"
+        with run_app(executable, root, "checkpoint-retry") as process:
+            wait_for_navigation_snapshot(directory, process, 10, title="Navigation source", url=url)
+            previous = max(directory.glob("session-*.json"))
+            before_bytes = previous.read_bytes()
+            before = json.loads(before_bytes)
+            generation = int(previous.stem.removeprefix("session-"))
+            blocked = directory / f"session-{generation + 1:020}.json"
+            blocked.mkdir()
+            state["release_asset"].set()
+            state["advance"].set()
+            if await_report(state["reports"], process) != b"visited":
+                raise RuntimeError("The page did not finish loading with a blocked checkpoint")
+            await_log_event(log, "session.save.failed=", process)
+            if previous.read_bytes() != before_bytes:
+                raise RuntimeError("The failed checkpoint changed the last complete snapshot")
+
+            blocked.rmdir()
+            await_log_event(log, "session.save.recovered", process)
+            wait_for_navigation_snapshot(directory, process, 10, title="Visit ready", url=url + "visited")
+            after = json.loads(max(directory.glob("session-*.json")).read_text())
+            if (
+                after["active_space_id"] != before["active_space_id"]
+                or after["spaces"][0]["tabs"][0]["id"] != before["spaces"][0]["tabs"][0]["id"]
+                or after["spaces"][1] != before["spaces"][1]
+            ):
+                raise RuntimeError("Checkpoint retry changed the tab or another Space")
+
+        state["advance"].clear()
+        with run_app(executable, root, "restored-checkpoint") as process:
+            if await_report(state["reports"], process) != b"visited":
+                raise RuntimeError("The tab did not restore the page from the retried checkpoint")
+        print("The blocked autosave preserved the last snapshot, then retried and restored the new address", flush=True)
+
+
 def exercise_history_titles(executable):
     with TemporaryDirectory(prefix="watra-history-titles-") as temporary, serve_fixture(storage="history-titles") as (url, state):
         root = Path(temporary).resolve()
@@ -821,6 +861,7 @@ def main():
         ("--profile-files", "check that linked profile files are rejected", exercise_profile_files),
         ("--popup", "check popup cookie recovery and opener history isolation", exercise_popup),
         ("--navigation", "check the early checkpoint for a page with resources still loading", exercise_navigation),
+        ("--checkpoint-retry", "check recovery after a failed automatic save", exercise_checkpoint_retry),
         ("--history-titles", "check that reloading a URL keeps both history titles", exercise_history_titles),
         ("--renderer-crash", "check recovery after stopping the selected page renderer", exercise_renderer_crash),
         (
