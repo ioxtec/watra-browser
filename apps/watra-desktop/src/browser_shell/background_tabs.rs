@@ -1,5 +1,5 @@
 use super::{BrowserCore, BrowserShell, BrowserTab, MAX_TABS_PER_SPACE, is_web_url};
-use crate::diagnostics;
+use crate::{diagnostics, renderer_host::InitialPage};
 use gpui::Window;
 use raw_window_handle::HasWindowHandle;
 
@@ -56,7 +56,10 @@ impl BrowserShell {
                     self.renderer_layout(window),
                     &space_id,
                     tab_id,
-                    url,
+                    InitialPage {
+                        url,
+                        scroll_position: None,
+                    },
                 )
                 .map(BrowserCore::new);
         }

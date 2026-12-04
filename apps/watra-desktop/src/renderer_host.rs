@@ -1,4 +1,7 @@
-use crate::{address_suggestions::AddressCandidate, space_appearance::SpaceTheme};
+use crate::{
+    address_suggestions::AddressCandidate, session_store::ScrollPosition,
+    space_appearance::SpaceTheme,
+};
 use gpui::{App, Window};
 use raw_window_handle::RawWindowHandle;
 use watra_engine_api::BrowserEngine;
@@ -10,6 +13,11 @@ pub(crate) struct RendererLayout {
     pub(crate) sidebar_width: f32,
 }
 
+pub(crate) struct InitialPage<'a> {
+    pub(crate) url: &'a str,
+    pub(crate) scroll_position: Option<ScrollPosition>,
+}
+
 /// Native surface lifecycle boundary between shared UI and rendering backends.
 pub(crate) trait RendererHost {
     fn initialize(
@@ -18,7 +26,7 @@ pub(crate) trait RendererHost {
         layout: RendererLayout,
         space_id: &str,
         tab_id: u64,
-        initial_url: &str,
+        page: InitialPage<'_>,
         address: &str,
     ) -> Option<Box<dyn BrowserEngine>>;
     /// Prepares a browser without changing the visible tab.
@@ -28,7 +36,7 @@ pub(crate) trait RendererHost {
         layout: RendererLayout,
         space_id: &str,
         tab_id: u64,
-        initial_url: &str,
+        page: InitialPage<'_>,
     ) -> Option<Box<dyn BrowserEngine>>;
     fn activate_tab(&mut self, tab_id: u64, show_page: bool);
     fn set_tab_audio_muted(&self, tab_id: u64, muted: bool) -> bool;
@@ -43,6 +51,14 @@ pub(crate) trait RendererHost {
     fn update_new_tab_theme(&self, space_id: &str, theme: SpaceTheme);
     fn space_storage_unavailable(&self, space_id: &str) -> bool;
     fn checkpoint_cookies(&self);
+    fn sample_active_scroll(&self);
+    fn active_scroll_pending(&self) -> bool;
+    fn scroll_position(
+        &self,
+        tab_id: u64,
+        url: &str,
+        saved: Option<ScrollPosition>,
+    ) -> Option<ScrollPosition>;
     fn sync_layout(&mut self, parent: RawWindowHandle, layout: RendererLayout);
     fn focus_address(&self, candidates: Vec<AddressCandidate>, tabs_only: bool);
     fn focus_find(&mut self, parent: RawWindowHandle);

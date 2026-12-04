@@ -25,10 +25,10 @@ use crate::{
     history::{HistoryStore, Visit},
     localization::Localization,
     motion::Transition,
-    renderer_host::{RendererHost, RendererLayout},
+    renderer_host::{InitialPage, RendererHost, RendererLayout},
     session_store::{
         MAX_SIDEBAR_WIDTH, MAX_TABS_PER_SPACE, MIN_SIDEBAR_WIDTH, SavedClosedTab, SavedSession,
-        SavedSpace, SavedTab, SessionPersistence,
+        SavedSpace, SavedTab, ScrollPosition, SessionPersistence,
     },
     space_appearance::{SpaceAppearance, SpaceIcon, SpaceTheme},
 };
@@ -53,6 +53,7 @@ pub(crate) struct BrowserTab {
     stable_id: String,
     pub(crate) title: String,
     restored_url: Option<String>,
+    restored_scroll: Option<ScrollPosition>,
     pub(crate) pinned_url: Option<String>,
     session: Option<BrowserSession>,
     last_active: Option<Instant>,
@@ -91,6 +92,7 @@ impl From<&SavedTab> for BrowserTab {
             stable_id: saved.id.clone(),
             title: bounded_title(&saved.title),
             restored_url: saved.url.clone(),
+            restored_scroll: saved.scroll_position,
             pinned_url: saved.pinned_url.clone(),
             session: None,
             last_active: None,
@@ -386,17 +388,19 @@ impl BrowserShell {
         };
         let layout = self.renderer_layout(window);
         if self.navigation_core.borrow().is_none()
+            && let Some(tab) = self.tabs.iter().find(|tab| tab.id == self.active_tab)
             && let Some(engine) = self.renderer.initialize(
                 handle.as_raw(),
                 layout,
                 &self.space_id,
                 self.active_tab,
-                &self
-                    .tabs
-                    .iter()
-                    .find(|tab| tab.id == self.active_tab)
-                    .and_then(|tab| tab.restored_url.clone())
-                    .unwrap_or_else(|| new_tab::url(&self.localization, self.appearance.theme)),
+                InitialPage {
+                    url: &tab
+                        .restored_url
+                        .clone()
+                        .unwrap_or_else(|| new_tab::url(&self.localization, self.appearance.theme)),
+                    scroll_position: tab.restored_scroll,
+                },
                 &self.address_editor_url,
             )
         {
@@ -559,6 +563,7 @@ impl BrowserShell {
             ),
             url: url.map(str::to_owned),
             pinned_url: None,
+            scroll_position: None,
         }
     }
 
@@ -861,7 +866,10 @@ impl BrowserShell {
                 self.renderer_layout(window),
                 id,
                 target_tab,
-                &url,
+                InitialPage {
+                    url: &url,
+                    scroll_position: self.inactive_spaces[index].tabs[tab_index].restored_scroll,
+                },
             ) else {
                 self.pending_space_id = Some(id.to_owned());
                 self.pending_close_active_space = close_active;
@@ -1110,7 +1118,10 @@ impl BrowserShell {
                 self.renderer_layout(window),
                 &self.space_id,
                 tab_id,
-                &initial_url,
+                InitialPage {
+                    url: &initial_url,
+                    scroll_position: self.tabs[next_index].restored_scroll,
+                },
             ) else {
                 if !retrying {
                     crate::diagnostics::event("tab.restore.engine_pending");
@@ -1323,17 +1334,29 @@ impl BrowserShell {
             active_tab_id,
             tabs: tabs
                 .iter()
-                .map(|tab| SavedTab {
-                    id: tab.stable_id.clone(),
-                    runtime_id: tab.id,
-                    title: tab.title.clone(),
-                    url: match self.live_page_url_for_tab(tab) {
+                .map(|tab| {
+                    let url = match self.live_page_url_for_tab(tab) {
                         Some(url) => Some(url).filter(|url| is_web_url(url)),
                         // Restored and queued destinations have already passed URL validation.
                         None => tab.restored_url.clone(),
                     }
-                    .or_else(|| tab.pinned_url.clone()),
-                    pinned_url: tab.pinned_url.clone(),
+                    .or_else(|| tab.pinned_url.clone());
+                    let scroll_position = url.as_deref().and_then(|url| {
+                        let restored = tab
+                            .restored_url
+                            .as_deref()
+                            .filter(|saved| *saved == url)
+                            .and(tab.restored_scroll);
+                        self.renderer.scroll_position(tab.id, url, restored)
+                    });
+                    SavedTab {
+                        id: tab.stable_id.clone(),
+                        runtime_id: tab.id,
+                        title: tab.title.clone(),
+                        url,
+                        pinned_url: tab.pinned_url.clone(),
+                        scroll_position,
+                    }
                 })
                 .collect(),
             recently_closed: recently_closed.to_vec(),
@@ -1388,8 +1411,17 @@ impl BrowserShell {
         }
     }
 
-    pub(crate) fn checkpoint_cookies(&self) {
+    pub(crate) fn sample_session_state(&self) {
         self.renderer.checkpoint_cookies();
+        self.renderer.sample_active_scroll();
+    }
+
+    pub(crate) fn sample_active_scroll(&self) {
+        self.renderer.sample_active_scroll();
+    }
+
+    pub(crate) fn active_scroll_pending(&self) -> bool {
+        self.renderer.active_scroll_pending()
     }
 }
 

@@ -2,6 +2,7 @@
 #![allow(unsafe_code)]
 
 use super::native_find::{FindLabels, FindSession, NativeFind};
+use super::page_scroll::PageScroll;
 use crate::{
     address_layout::{ChromeLayout, PAGE_INSET, PAGE_RADIUS, TOOLBAR_HEIGHT},
     address_suggestions::{AddressAction, AddressCandidate},
@@ -9,8 +10,8 @@ use crate::{
     browser_shell::{FaviconStore, new_tab},
     diagnostics,
     platform::macos::address_editor::{AddressEditor, AddressLabels},
-    renderer_host::{RendererHost, RendererLayout},
-    session_store::SessionStore,
+    renderer_host::{InitialPage, RendererHost, RendererLayout},
+    session_store::{ScrollPosition, SessionStore},
     space_appearance::SpaceTheme,
 };
 use ::cef::{
@@ -28,14 +29,14 @@ use objc2::rc::Retained;
 use objc2_foundation::{NSPoint, NSSize};
 use raw_window_handle::{AppKitWindowHandle, RawWindowHandle};
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
     io,
     path::{Path, PathBuf},
     rc::Rc,
     time::{Duration, Instant},
 };
-use watra_engine_api::BrowserEngine;
+use watra_engine_api::{BrowserEngine, PageEvent};
 use watra_engine_cef::{
     BrowserTracker, CefEngine, LiveCefBrowser, NavigationCallbacks, TabLifetime, create_client,
 };
@@ -48,6 +49,8 @@ struct BrowserTab {
     browser: Browser,
     frame: Option<objc2_foundation::NSRect>,
     lifetime: Rc<TabLifetime>,
+    scroll: Rc<PageScroll>,
+    scroll_observer: OnceCell<cef::Registration>,
 }
 
 impl BrowserTab {
@@ -331,7 +334,7 @@ impl CefRendererHost {
         layout: RendererLayout,
         space_id: &str,
         tab_id: u64,
-        initial_url: &str,
+        initial_page: InitialPage<'_>,
         activate: bool,
     ) -> Option<Box<dyn BrowserEngine>> {
         let (mut request_context, navigation_finished) = self.context_for_space(space_id)?;
@@ -359,6 +362,9 @@ impl CefRendererHost {
         let tab_events = self.tab_events.clone();
         let events_lifetime = lifetime.clone();
         let find_session = Rc::downgrade(&self.find_session);
+        let scroll = Rc::new(PageScroll::new(&initial_page));
+        let scroll_events = scroll.clone();
+        let scroll_load = scroll.clone();
         let mut client = create_client(
             lifetime.clone(),
             Rc::new(move |bytes| {
@@ -382,6 +388,13 @@ impl CefRendererHost {
             Rc::new(|message| diagnostics::event(&message)),
             Rc::new(move |event| {
                 if events_lifetime.is_open() {
+                    match &event {
+                        PageEvent::DocumentStarted => scroll_events.document_started(),
+                        PageEvent::RendererAvailabilityChanged { available: false } => {
+                            scroll_events.renderer_stopped();
+                        }
+                        _ => {}
+                    }
                     tab_events
                         .borrow_mut()
                         .push((tab_id, TabEvent::Page(event)));
@@ -393,6 +406,9 @@ impl CefRendererHost {
                     if let Some(session) = find_session.upgrade() {
                         session.handle_event(event);
                     }
+                }),
+                main_frame_loaded: Rc::new(move |frame, url, status| {
+                    scroll_load.load_finished(frame, url, status);
                 }),
             },
             self.background_link_label.clone(),
@@ -408,7 +424,7 @@ impl CefRendererHost {
         let browser = cef::browser_host_create_browser_sync(
             Some(&info),
             Some(&mut client),
-            Some(&cef::CefString::from(initial_url)),
+            Some(&cef::CefString::from(initial_page.url)),
             Some(&cef::BrowserSettings::default()),
             None,
             Some(&mut request_context),
@@ -425,6 +441,8 @@ impl CefRendererHost {
             browser: browser.clone(),
             frame: None,
             lifetime,
+            scroll,
+            scroll_observer: OnceCell::new(),
         };
         if !activate {
             Self::set_tab_visible(&tab, false);
@@ -462,7 +480,7 @@ impl RendererHost for CefRendererHost {
         layout: RendererLayout,
         space_id: &str,
         tab_id: u64,
-        initial_url: &str,
+        page: InitialPage<'_>,
         address: &str,
     ) -> Option<Box<dyn BrowserEngine>> {
         let RawWindowHandle::AppKit(parent) = parent else {
@@ -481,7 +499,7 @@ impl RendererHost for CefRendererHost {
             editor.set_url(address);
             self.address_editor = Some(editor);
         }
-        self.create_browser(&parent, layout, space_id, tab_id, initial_url, true)
+        self.create_browser(&parent, layout, space_id, tab_id, page, true)
     }
 
     fn create_tab(
@@ -490,12 +508,12 @@ impl RendererHost for CefRendererHost {
         layout: RendererLayout,
         space_id: &str,
         tab_id: u64,
-        initial_url: &str,
+        page: InitialPage<'_>,
     ) -> Option<Box<dyn BrowserEngine>> {
         let RawWindowHandle::AppKit(parent) = parent else {
             return None;
         };
-        self.create_browser(&parent, layout, space_id, tab_id, initial_url, false)
+        self.create_browser(&parent, layout, space_id, tab_id, page, false)
     }
 
     fn activate_tab(&mut self, tab_id: u64, show_page: bool) {
@@ -512,6 +530,7 @@ impl RendererHost for CefRendererHost {
             .and_then(|id| self.tabs.iter().find(|tab| tab.id == id));
         let focus_page = previous.is_some_and(BrowserTab::has_page_focus);
         if let Some(tab) = previous {
+            tab.scroll.sample(&tab.browser, &tab.scroll_observer);
             Self::set_tab_visible(tab, false);
         }
         if let Some(tab) = self.tabs.iter().find(|tab| tab.id == tab_id) {
@@ -611,6 +630,31 @@ impl RendererHost for CefRendererHost {
             {
                 diagnostics::event(&format!("space.cookies.checkpoint_failed id={space_id}"));
             }
+        }
+    }
+
+    fn sample_active_scroll(&self) {
+        if let Some(tab) = self.tabs.iter().find(|tab| Some(tab.id) == self.active_tab) {
+            tab.scroll.sample(&tab.browser, &tab.scroll_observer);
+        }
+    }
+
+    fn active_scroll_pending(&self) -> bool {
+        self.tabs
+            .iter()
+            .find(|tab| Some(tab.id) == self.active_tab)
+            .is_some_and(|tab| tab.scroll.sample_pending())
+    }
+
+    fn scroll_position(
+        &self,
+        tab_id: u64,
+        url: &str,
+        saved: Option<ScrollPosition>,
+    ) -> Option<ScrollPosition> {
+        match self.tabs.iter().find(|tab| tab.id == tab_id) {
+            Some(tab) => tab.scroll.position_for(url),
+            None => saved,
         }
     }
 

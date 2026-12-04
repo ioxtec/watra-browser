@@ -74,6 +74,14 @@ pub(crate) struct SavedTab {
     pub(crate) url: Option<String>,
     #[serde(default)]
     pub(crate) pinned_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) scroll_position: Option<ScrollPosition>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ScrollPosition {
+    pub(crate) x: i32,
+    pub(crate) y: i32,
 }
 
 impl SavedSession {
@@ -97,6 +105,7 @@ impl SavedSession {
                     title: "New Tab".into(),
                     url: None,
                     pinned_url: None,
+                    scroll_position: None,
                 }],
                 recently_closed: Vec::new(),
             }],
@@ -713,6 +722,7 @@ mod tests {
                 title: "New Tab".into(),
                 url: None,
                 pinned_url: None,
+                scroll_position: None,
             }],
             recently_closed: Vec::new(),
         };
@@ -759,6 +769,7 @@ mod tests {
                 title: "New Tab".into(),
                 url: None,
                 pinned_url: None,
+                scroll_position: None,
             });
             session.next_tab_id = runtime_id + 1;
             if session.spaces[0].tabs.len() == MAX_TABS_PER_SPACE {

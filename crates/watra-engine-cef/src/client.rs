@@ -56,9 +56,12 @@ cef::wrap_find_handler! {
     }
 }
 
+type MainFrameLoaded = dyn Fn(&cef::Frame, &str, i32);
+
 pub struct NavigationCallbacks {
     pub finished: Rc<dyn Fn()>,
     pub find_event: Rc<dyn Fn(FindEvent)>,
+    pub main_frame_loaded: Rc<MainFrameLoaded>,
 }
 
 struct FaviconState {
@@ -326,14 +329,15 @@ cef::wrap_load_handler! {
         }
         fn on_load_end(&self, browser: Option<&mut Browser>, frame: Option<&mut cef::Frame>, status: i32) {
             if let (Some(browser), Some(frame)) = (browser, frame) && frame.is_main() != 0 {
-                if status >= 100 {
-                    let url = CefString::from(&frame.url()).to_string();
-                    if url::Url::parse(&url).is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https")) {
-                        (self.navigation.finished)();
-                        // Popups share the request context and can inherit the opener's client.
-                        if browser.is_popup() == 0 {
-                            (self.page_event)(PageEvent::Loaded { url, http_status: status });
-                        }
+                let url = CefString::from(&frame.url()).to_string();
+                if browser.is_popup() == 0 {
+                    (self.navigation.main_frame_loaded)(frame, &url, status);
+                }
+                if status >= 100 && url::Url::parse(&url).is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https")) {
+                    (self.navigation.finished)();
+                    // Popups share the request context and can inherit the opener's client.
+                    if browser.is_popup() == 0 {
+                        (self.page_event)(PageEvent::Loaded { url, http_status: status });
                     }
                 }
                 // Only style scrollbar chrome; page layout and scrolling remain native.

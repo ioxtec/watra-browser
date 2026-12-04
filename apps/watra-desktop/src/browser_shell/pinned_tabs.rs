@@ -113,6 +113,9 @@ impl BrowserShell {
             let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == self.active_tab) else {
                 return;
             };
+            if tab.restored_url.as_deref() != Some(url) {
+                tab.restored_scroll = None;
+            }
             tab.restored_url = Some(url.to_owned());
             tab.title = super::address_display::location_label(url);
             self.address_url = self.display_current_url();

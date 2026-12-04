@@ -31,6 +31,7 @@ use uuid::Uuid;
 use watra_engine_cef::BrowserTracker;
 
 const SESSION_SAVE_INTERVAL: Duration = Duration::from_millis(500);
+const SHUTDOWN_SCROLL_TIMEOUT: Duration = Duration::from_millis(150);
 
 actions!(
     watra,
@@ -537,7 +538,7 @@ pub(crate) fn run() {
                     let revision = store.revision();
                     let Ok(session) = browser_window.update(cx, |shell, _, _| {
                         if periodic {
-                            shell.checkpoint_cookies();
+                            shell.sample_session_state();
                         }
                         shell.saved_session()
                     }) else {
@@ -672,6 +673,18 @@ pub(crate) fn run() {
                 gpui::Timer::after(std::time::Duration::from_millis(10)).await;
             }
             diagnostics::event("shutdown.begin");
+            if shutdown_store.is_some() {
+                let _ = browser_window.read_with(cx, |shell, _| shell.sample_active_scroll());
+                // Give CEF time to answer without delaying quit indefinitely if a page is stuck.
+                let deadline = Instant::now() + SHUTDOWN_SCROLL_TIMEOUT;
+                while Instant::now() < deadline
+                    && browser_window
+                        .read_with(cx, |shell, _| shell.active_scroll_pending())
+                        .unwrap_or(false)
+                {
+                    gpui::Timer::after(Duration::from_millis(10)).await;
+                }
+            }
             let _ = browser_window.update(cx, |shell, window, cx| {
                 // Capture completed loads and titles before releasing their tab identities.
                 tab_event_tracker

@@ -119,6 +119,8 @@ def serve_fixture(*, storage="cookies"):
         )
     if storage == "history-titles":
         state.update(reload=Event(), version=0)
+    if storage == "tab-scroll":
+        state.update(seed=None, redirect=False)
     worker_resources = {}
     if storage == "service-worker":
         worker_resources = {
@@ -137,6 +139,30 @@ def serve_fixture(*, storage="cookies"):
             pass
 
         def do_GET(self):
+            if storage == "tab-scroll" and self.path in ("/", "/redirected"):
+                if self.path == "/" and state["redirect"]:
+                    self.send_response(302)
+                    self.send_header("Location", "/redirected")
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                position = json.dumps(state["seed"])
+                self.wfile.write(f"""<!doctype html><title>Tab scroll</title>
+<style>body {{ margin: 0; width: 4000px; height: 6000px; }}</style>
+<script>
+setTimeout(() => {{
+    const position = {position};
+    if (position) scrollTo(...position);
+    requestAnimationFrame(() => fetch("/report", {{
+        method: "POST",
+        body: JSON.stringify([location.pathname, scrollX, scrollY]),
+    }}));
+}}, 600);
+</script>""".encode())
+                return
             if storage == "navigation" and self.path in (
                 "/", "/advance", "/advance-location", "/advance-failure", "/redirect", "/visited", "/slow", "/dropped",
             ):
@@ -277,7 +303,7 @@ fetch("/report", {{ method: "POST", body: localStorage.getItem("watra_recovery")
                 self.send_error(400)
                 return
             payload = self.rfile.read(length)
-            if storage_page is not None or storage in ("navigation", "history-titles"):
+            if storage_page is not None or storage in ("navigation", "history-titles", "tab-scroll"):
                 state["reports"].put(payload)
             else:
                 cookies = SimpleCookie(self.headers.get("Cookie", ""))
@@ -323,11 +349,14 @@ def write_snapshot(directory, generation, session):
     snapshot.chmod(0o600)
 
 
-def select_space(directory, space):
+def select_space(directory, space, active_tab_id=None):
     latest = max(directory.glob("session-*.json"))
     generation = int(latest.stem.removeprefix("session-"))
     session = json.loads(latest.read_text())
     session["active_space_id"] = space
+    if active_tab_id is not None:
+        selected = next(saved for saved in session["spaces"] if saved["id"] == space)
+        selected["active_tab_id"] = active_tab_id
     write_snapshot(directory, generation + 1, session)
 
 
@@ -807,6 +836,54 @@ def exercise_site_storage(executable, storage, expected_report):
         print(f"Both spaces restored their own {storage} data for the same origin", flush=True)
 
 
+def exercise_tab_scroll(executable):
+    with TemporaryDirectory(prefix="watra-tab-scroll-") as temporary, serve_fixture(storage="tab-scroll") as (url, state):
+        root = Path(temporary).resolve()
+        directory = root / "Development"
+        first_cache, second_space = seed_session(directory, url)
+        first_space = first_cache.name
+        initial = json.loads(max(directory.glob("session-*.json")).read_text())
+        initial["spaces"][0]["tabs"].append(
+            {"id": str(uuid4()), "runtime_id": 3, "title": "Sibling", "url": url}
+        )
+        initial["next_tab_id"] = 4
+        write_snapshot(directory, 2, initial)
+
+        def verify(phase, space, tab_id, seed, expected, path="/", *, checkpoint=False):
+            select_space(directory, space, tab_id)
+            state["seed"] = seed
+            state["reports"] = Queue()
+            with run_app(executable, root, phase) as process:
+                report = json.loads(await_report(state["reports"], process))
+                if report != [path, *expected]:
+                    raise RuntimeError(f"{phase}: expected {path} at {expected}, got {report}")
+                if checkpoint:
+                    position = dict(zip(("x", "y"), expected)) if any(expected) else None
+                    deadline = time.monotonic() + 6
+                    while time.monotonic() < deadline and process.poll() is None:
+                        snapshot = json.loads(max(directory.glob("session-*.json")).read_text())
+                        tabs = next(saved["tabs"] for saved in snapshot["spaces"] if saved["id"] == space)
+                        tab = next(saved for saved in tabs if saved["runtime_id"] == tab_id)
+                        if tab["url"] == url.rstrip("/") + path and tab.get("scroll_position") == position:
+                            return
+                        time.sleep(0.05)
+                    raise RuntimeError(f"{phase}: the tab's position did not reach its session snapshot")
+
+        verify("scroll-first", first_space, 1, [150, 960], [150, 960], checkpoint=True)
+        verify("unvisited-sibling", first_space, 3, None, [0, 0])
+        verify("scroll-sibling", first_space, 3, [0, 2400], [0, 2400], checkpoint=True)
+        verify("unvisited-second-space", second_space, 2, None, [0, 0])
+        verify("scroll-second-space", second_space, 2, [300, 1760], [300, 1760], checkpoint=True)
+        verify("restore-first", first_space, 1, None, [150, 960])
+        verify("restore-sibling", first_space, 3, None, [0, 2400])
+        verify("restore-second-space", second_space, 2, None, [300, 1760])
+        verify("return-first-to-top", first_space, 1, [0, 0], [0, 0], checkpoint=True)
+        verify("restore-first-at-top", first_space, 1, None, [0, 0])
+        state["redirect"] = True
+        verify("redirect-second", second_space, 2, None, [0, 0], "/redirected", checkpoint=True)
+        print("Tabs restored their own scroll positions at the same URL, including after clearing a position", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path, help="debug Watra .app built by script/build_and_run.sh --build-only")
@@ -823,6 +900,7 @@ def main():
         ("--navigation", "check the early checkpoint for a page with resources still loading", exercise_navigation),
         ("--history-titles", "check that reloading a URL keeps both history titles", exercise_history_titles),
         ("--renderer-crash", "check recovery after stopping the selected page renderer", exercise_renderer_crash),
+        ("--tab-scroll", "check tab scroll recovery and isolation across two spaces", exercise_tab_scroll),
         (
             "--http-cache", "check HTTP cache recovery and isolation across two spaces",
             lambda executable: exercise_site_storage(
