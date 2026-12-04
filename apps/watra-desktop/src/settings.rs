@@ -87,6 +87,8 @@ impl Section {
 struct BrowserSettingsState {
     sidebar_open: bool,
     new_tabs_first: bool,
+    top_tabs: bool,
+    tab_layout_save_failed: bool,
     tab_order_save_failed: bool,
     tab_count: usize,
     space_count: usize,
@@ -127,6 +129,8 @@ impl SettingsView {
                 BrowserSettingsState {
                     sidebar_open: shell.sidebar_open(),
                     new_tabs_first: shell.new_tabs_first(),
+                    top_tabs: shell.top_tabs(),
+                    tab_layout_save_failed: shell.tab_layout_save_failed(),
                     tab_order_save_failed: shell.tab_order_save_failed(),
                     tab_count: shell.tabs.len(),
                     space_count: spaces.len(),
@@ -314,6 +318,22 @@ impl SettingsView {
                     |shell| shell.set_new_tabs_first(!shell.new_tabs_first()),
                     cx,
                 ))
+                .child(self.tab_toggle(
+                    "settings-top-tabs-toggle",
+                    "settings-top-tabs",
+                    "settings-top-tabs-detail",
+                    state.top_tabs,
+                    BrowserShell::toggle_top_tabs,
+                    cx,
+                ))
+                .when(state.tab_layout_save_failed, |section| {
+                    section.child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(0xffb7a9))
+                            .child(self.text("tab-layout-save-failed")),
+                    )
+                })
                 .when(state.tab_order_save_failed, |section| {
                     section.child(
                         div()

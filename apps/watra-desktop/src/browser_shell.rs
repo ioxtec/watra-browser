@@ -12,6 +12,7 @@ mod sidebar_tracking;
 mod spaces;
 mod tab_closing;
 mod tab_order;
+mod tab_strip;
 mod toolbar;
 
 pub(crate) use page_link::LinkFormat;
@@ -139,6 +140,8 @@ pub(crate) struct BrowserShell {
     sidebar_open: bool,
     sidebar_width: f32,
     new_tabs_first: bool,
+    top_tabs: bool,
+    tab_strip: tab_strip::TabStrip,
     sidebar_transition: Transition,
     sidebar_progress: f32,
     reduce_motion: bool,
@@ -238,6 +241,8 @@ impl BrowserShell {
                     .clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH),
             ),
             new_tabs_first: saved.new_tabs_first,
+            top_tabs: saved.top_tabs,
+            tab_strip: tab_strip::TabStrip::default(),
             sidebar_transition: Transition::new(f32::from(saved.sidebar_open)),
             sidebar_progress: f32::from(saved.sidebar_open),
             reduce_motion: false,
@@ -311,7 +316,10 @@ impl BrowserShell {
             return;
         };
         self.dismiss_address_editor();
-        self.renderer.focus_find(handle.as_raw());
+        self.renderer.focus_find(
+            handle.as_raw(),
+            crate::address_layout::page_top(self.top_tabs),
+        );
         self.sync_renderer_layout(window);
     }
 
@@ -418,6 +426,7 @@ impl BrowserShell {
             viewport_width: f32::from(window.viewport_size().width),
             viewport_height: f32::from(window.viewport_size().height),
             sidebar_width: self.visible_sidebar_width(f32::from(window.viewport_size().width)),
+            page_top: crate::address_layout::page_top(self.top_tabs),
         }
     }
 
@@ -1374,6 +1383,7 @@ impl BrowserShell {
             sidebar_open: self.sidebar_open,
             sidebar_width: self.sidebar_width.round() as u16,
             new_tabs_first: self.new_tabs_first,
+            top_tabs: self.top_tabs,
             active_space_id: self.space_id.clone(),
             spaces,
             next_tab_id: self.next_tab_id,
@@ -1411,6 +1421,9 @@ impl Render for BrowserShell {
             .text_size(px(15.))
             .text_color(rgb(chrome::TEXT))
             .child(toolbar::render(self, layout, cx))
+            .when(self.top_tabs, |window| {
+                window.child(tab_strip::render(self, cx))
+            })
             .child(sidebar::render(self, sidebar_width, viewport_width, cx))
     }
 }

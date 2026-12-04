@@ -3,7 +3,7 @@
 
 use super::{BrowserShell, address_display, maximum_sidebar_width};
 use crate::{
-    address_layout::{BAR_HEIGHT, BAR_TOP, ChromeLayout, TOOLBAR_HEIGHT},
+    address_layout::{BAR_HEIGHT, BAR_TOP, ChromeLayout, page_top},
     diagnostics,
     platform::macos::address_editor::reduce_motion,
     session_store::MIN_SIDEBAR_WIDTH,
@@ -198,7 +198,7 @@ fn track_pointer(
     let was_resize_cursor = shell.divider_hovered || shell.resizing_sidebar;
     let hovered = shell.sidebar_open
         && shell.sidebar_progress == 1.
-        && (TOOLBAR_HEIGHT..height).contains(&y)
+        && (page_top(shell.top_tabs)..height).contains(&y)
         && (x - sidebar_width).abs() <= 5.;
     if shell.divider_hovered != hovered {
         shell.divider_hovered = hovered;

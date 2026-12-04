@@ -75,39 +75,40 @@ pub(super) fn render(
                                     .py_2(),
                                 )
                             })
-                            .child(
-                                div()
-                                    .id("tab-list")
-                                    .flex_1()
-                                    .min_h(px(0.))
-                                    .overflow_y_scroll()
-                                    .track_scroll(&shell.tab_list_scroll.handle)
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(3.))
-                                    .children(pinned::render(shell, full_width - 20., cx))
-                                    .children(
-                                        shell
-                                            .tabs
-                                            .iter()
-                                            .filter(|tab| tab.pinned_url.is_none())
-                                            .map(|tab| tab_row(shell, tab, cx)),
-                                    ),
-                            )
+                            .child(div().id("tab-list").flex_1().min_h(px(0.)).when(
+                                !shell.top_tabs,
+                                |list| {
+                                    list.overflow_y_scroll()
+                                        .track_scroll(&shell.tab_list_scroll.handle)
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(3.))
+                                        .children(pinned::render(shell, full_width - 20., cx))
+                                        .children(
+                                            shell
+                                                .tabs
+                                                .iter()
+                                                .filter(|tab| tab.pinned_url.is_none())
+                                                .map(|tab| tab_row(shell, tab, None, cx)),
+                                        )
+                                },
+                            ))
                             .children(
                                 storage_issue
                                     .filter(|_| has_page)
                                     .map(|name| space_notice(name).mx_1().my_2().px_2().py_2()),
                             )
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(new_tab(shell, cx).flex_1())
-                                    .children(active_tab::button(shell, cx)),
-                            )
+                            .when(!shell.top_tabs, |sidebar| {
+                                sidebar.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .child(new_tab(shell, false, cx).flex_1())
+                                        .children(active_tab::button(shell, cx)),
+                                )
+                            })
                             .child(spaces::dock(shell, full_width, cx))
                             .when(shell.space_picker_open, |sidebar| {
                                 sidebar.child(spaces::picker(shell, cx))
@@ -314,7 +315,12 @@ fn unmute_button(
         )
 }
 
-fn new_tab(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> Stateful<Div> {
+pub(super) fn new_tab(
+    shell: &BrowserShell,
+    compact: bool,
+    cx: &mut Context<BrowserShell>,
+) -> Stateful<Div> {
+    let label = shell.localization.text("new-tab");
     div()
         .id("new-tab")
         .h(px(34.))
@@ -339,23 +345,35 @@ fn new_tab(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> Stateful<Div
             }),
         )
         .child(chrome::icon(Icon::Add, rgb(chrome::MUTED)))
-        .child(div().flex_1().child(shell.localization.text("new-tab")))
-        .child(
-            div()
-                .text_size(px(10.))
-                .text_color(rgb(chrome::DIM))
-                .child("⌘T"),
-        )
+        .when(compact, |button| {
+            button
+                .w(px(34.))
+                .justify_center()
+                .mb(px(0.))
+                .tooltip(move |_, cx| cx.new(|_| Tooltip(label.clone())).into())
+        })
+        .when(!compact, |button| {
+            button
+                .child(div().flex_1().child(shell.localization.text("new-tab")))
+                .child(
+                    div()
+                        .text_size(px(10.))
+                        .text_color(rgb(chrome::DIM))
+                        .child("⌘T"),
+                )
+        })
 }
 
-fn tab_row(
+pub(super) fn tab_row(
     shell: &BrowserShell,
     tab: &super::BrowserTab,
+    width: Option<Pixels>,
     cx: &mut Context<BrowserShell>,
 ) -> impl IntoElement + use<> {
     let id = tab.id;
     let group = SharedString::from(format!("tab-{id}"));
     let active = id == shell.active_tab;
+    let pinned = tab.pinned_url.is_some();
     let accent = Hsla::from(rgb(shell.appearance.theme.accent()));
     let favicon = shell.favicons.borrow().get(&id).cloned();
     let duration = Duration::from_millis(if shell.reduce_motion { 1 } else { 145 });
@@ -364,6 +382,7 @@ fn tab_row(
         .id(ElementId::Name(group.clone()))
         .group(group.clone())
         .h(px(33.))
+        .when_some(width, |row, width| row.w(width))
         .px(px(8.))
         .flex_shrink_0()
         .relative()
@@ -422,14 +441,20 @@ fn tab_row(
                         id,
                         group.clone(),
                         Icon::Pin,
-                        false,
-                        shell.localization.text("pin-tab"),
+                        pinned,
+                        shell
+                            .localization
+                            .text(if pinned { "toggle-tab-pin" } else { "pin-tab" }),
                     )
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |shell, _, _, cx| {
                             cx.stop_propagation();
-                            shell.pin_tab(id);
+                            if pinned {
+                                shell.unpin_tab(id);
+                            } else {
+                                shell.pin_tab(id);
+                            }
                             cx.notify();
                         }),
                     ),
@@ -453,7 +478,7 @@ fn tab_row(
                     ),
                 ),
         )
-        .when(active, |row| {
+        .when(active && width.is_none(), |row| {
             row.child(shell.tab_list_scroll.measure_active_tab(id))
         })
         .with_animation(

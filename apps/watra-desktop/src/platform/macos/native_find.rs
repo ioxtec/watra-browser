@@ -2,7 +2,6 @@
 #![allow(unsafe_code)]
 
 use super::native_overlay::NativeOverlayHost;
-use crate::address_layout::TOOLBAR_HEIGHT;
 use cef::{Browser, ImplBrowser, ImplBrowserHost};
 use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
@@ -25,7 +24,7 @@ use watra_engine_cef::{FindEvent, FindResult};
 
 const WIDTH: f64 = 382.;
 const HEIGHT: f64 = 42.;
-const TOP_INSET: f64 = TOOLBAR_HEIGHT as f64 + 14.;
+const PAGE_TOP_GAP: f64 = 14.;
 
 #[derive(Default)]
 pub(crate) struct FindSession {
@@ -265,7 +264,7 @@ impl NativeFind {
         }
     }
 
-    pub(crate) fn focus(&self, browser: &Browser) {
+    pub(crate) fn focus(&self, browser: &Browser, page_top: f32) {
         let controls = self.target.ivars();
         if controls.session.document_changed.get() {
             self.close();
@@ -275,7 +274,7 @@ impl NativeFind {
             self.overlay_host.raise_layers();
         }
         controls.panel.setHidden(false);
-        self.update();
+        self.update(page_top);
         if let Some(window) = controls.field.window() {
             window.makeFirstResponder(Some(&controls.field));
             unsafe { controls.field.selectText(None) };
@@ -302,7 +301,7 @@ impl NativeFind {
         }
     }
 
-    pub(crate) fn update(&self) {
+    pub(crate) fn update(&self, page_top: f32) {
         let controls = self.target.ivars();
         if controls.session.document_changed.get() {
             self.close();
@@ -313,10 +312,11 @@ impl NativeFind {
         }
         if let Some(parent) = unsafe { controls.panel.superview() } {
             let bounds = parent.bounds();
+            let top = f64::from(page_top) + PAGE_TOP_GAP;
             let y = if parent.isFlipped() {
-                bounds.origin.y + TOP_INSET
+                bounds.origin.y + top
             } else {
-                bounds.origin.y + bounds.size.height - TOP_INSET - HEIGHT
+                bounds.origin.y + bounds.size.height - top - HEIGHT
             };
             let rect = frame(
                 bounds.origin.x + bounds.size.width - WIDTH - 18.,
