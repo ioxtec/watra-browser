@@ -36,6 +36,8 @@ Choose **Navigation → Open Current Page in New Tab** to open the current web a
 
 Use **Command-Shift-C** to copy the current page URL or **Command-Option-Shift-C** to copy a Markdown link with the page title.
 
+Choose **Watra → Copy Space Tabs as Markdown** to copy the current space name and its open web tabs as a list in sidebar order.
+
 Use **Command-[** or **Command-]** to move through a tab's live navigation history and **Command-R** to reload. **Navigation → Paste and Go or Search** opens a clipboard address or searches for clipboard text in the active space.
 
 The desktop app saves spaces, each space's open tabs and active tab, its icon and color theme, and the selected space to a private application data directory. The centered icon dock at the bottom of the sidebar switches spaces; hover over an icon to see its name, right-click it to edit its appearance or close the space, and use `+` at the right to add one. On restart the app loads the selected page first and creates other CEF browsers when their tabs or spaces are selected. Session snapshots are stored under `~/Library/Application Support/Watra` on macOS, `%LOCALAPPDATA%\Watra` on Windows, and the XDG data directory on Linux. Page scroll position, form contents, and back/forward entries are not yet restored.

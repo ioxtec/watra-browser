@@ -43,6 +43,7 @@ actions!(
         SearchTabs,
         CopyPageUrl,
         CopyPageMarkdown,
+        CopySpaceTabsMarkdown,
         CutText,
         CopyText,
         PasteText,
@@ -91,14 +92,14 @@ fn ephemeral_profile_cache_path() -> PathBuf {
     path
 }
 
-fn copy_page_link(cx: &mut App, format: LinkFormat) {
+fn copy_browser_text(cx: &mut App, text: impl FnOnce(&BrowserShell) -> Option<String> + 'static) {
     cx.defer(move |cx| {
         let Some(browser) = front_browser_window(cx) else {
             return;
         };
         let _ = browser.update(cx, |shell, _, cx| {
-            if let Some(link) = shell.page_link(format) {
-                cx.write_to_clipboard(ClipboardItem::new_string(link));
+            if let Some(text) = text(shell) {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
             }
         });
     });
@@ -277,6 +278,10 @@ pub(crate) fn run() {
                 MenuItem::action(
                     localization.text("menu-copy-page-markdown"),
                     CopyPageMarkdown,
+                ),
+                MenuItem::action(
+                    localization.text("menu-copy-space-tabs-markdown"),
+                    CopySpaceTabsMarkdown,
                 ),
                 MenuItem::action(localization.text("toggle-tab-pin"), ToggleTabPin),
                 MenuItem::action(localization.text("menu-toggle-tab-mute"), ToggleTabMute),
@@ -597,8 +602,15 @@ pub(crate) fn run() {
         cx.on_action(|_: &SearchTabs, cx| {
             update_front_browser(cx, |shell, _| shell.focus_tab_search())
         });
-        cx.on_action(|_: &CopyPageUrl, cx| copy_page_link(cx, LinkFormat::Url));
-        cx.on_action(|_: &CopyPageMarkdown, cx| copy_page_link(cx, LinkFormat::Markdown));
+        cx.on_action(|_: &CopyPageUrl, cx| {
+            copy_browser_text(cx, |shell| shell.page_link(LinkFormat::Url));
+        });
+        cx.on_action(|_: &CopyPageMarkdown, cx| {
+            copy_browser_text(cx, |shell| shell.page_link(LinkFormat::Markdown));
+        });
+        cx.on_action(|_: &CopySpaceTabsMarkdown, cx| {
+            copy_browser_text(cx, BrowserShell::space_tab_links);
+        });
         cx.on_action(|_: &ToggleTabPin, cx| {
             update_front_browser(cx, |shell, _| shell.toggle_active_tab_pin())
         });
