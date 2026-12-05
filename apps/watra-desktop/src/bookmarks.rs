@@ -1,5 +1,5 @@
 use crate::{address_input::web_url_without_user_info, profile_database};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::{path::Path, time::Duration};
 use uuid::Uuid;
 use watra_engine_api::MAX_PAGE_TITLE_CHARS;
@@ -30,7 +30,7 @@ impl BookmarkStore {
         let connection = profile_database::open(path)?;
         connection.busy_timeout(Duration::from_secs(2))?;
         let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version > 1 {
+        if version > 2 {
             return Err(rusqlite::Error::InvalidQuery);
         }
         connection.execute_batch(
@@ -54,7 +54,13 @@ impl BookmarkStore {
                 FOREIGN KEY (profile_id, space_id, folder_id)
                     REFERENCES bookmark_folders (profile_id, space_id, id)
              );
-             PRAGMA user_version = 1;
+             CREATE TABLE IF NOT EXISTS bookmark_preferences (
+                profile_id TEXT NOT NULL,
+                space_id TEXT NOT NULL,
+                show_bar INTEGER NOT NULL CHECK (show_bar IN (0, 1)),
+                PRIMARY KEY (profile_id, space_id)
+             );
+             PRAGMA user_version = 2;
              COMMIT;",
         )?;
         Ok(Self {
@@ -131,6 +137,27 @@ impl BookmarkStore {
         Ok(())
     }
 
+    fn bar_enabled(&self, space: &str) -> rusqlite::Result<bool> {
+        self.connection
+            .query_row(
+                "SELECT show_bar FROM bookmark_preferences WHERE profile_id = ?1 AND space_id = ?2",
+                params![self.profile_id, space],
+                |row| row.get(0),
+            )
+            .optional()
+            .map(|enabled| enabled.unwrap_or(false))
+    }
+
+    fn set_bar_enabled(&self, space: &str, visible: bool) -> rusqlite::Result<()> {
+        self.connection.execute(
+            "INSERT INTO bookmark_preferences (profile_id, space_id, show_bar)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT (profile_id, space_id) DO UPDATE SET show_bar = excluded.show_bar",
+            params![self.profile_id, space, visible],
+        )?;
+        Ok(())
+    }
+
     fn remove(&self, space: &str, id: &str) -> rusqlite::Result<()> {
         self.connection.execute(
             "DELETE FROM bookmarks WHERE profile_id = ?1 AND space_id = ?2 AND id = ?3",
@@ -140,15 +167,42 @@ impl BookmarkStore {
     }
 }
 
+mod bar;
 mod folders;
 mod window;
 
+pub(crate) use bar::BookmarkBar;
 pub(crate) use window::open;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::{env, fs};
+
+    #[test]
+    fn upgrading_to_bookmark_bar_keeps_existing_entries_and_starts_hidden() {
+        let directory = env::temp_dir().join(format!("watra-bookmarks-upgrade-{}", Uuid::new_v4()));
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("Bookmarks.sqlite3");
+        let store = BookmarkStore::open(&path, "profile").unwrap();
+        store
+            .add("work", "https://example.org/article", "Article")
+            .unwrap();
+        let saved_id = store.list("work").unwrap().pop().unwrap().id;
+        store
+            .connection
+            .execute_batch("DROP TABLE bookmark_preferences; PRAGMA user_version = 1;")
+            .unwrap();
+        drop(store);
+
+        let store = BookmarkStore::open(&path, "profile").unwrap();
+        assert_eq!(store.list("work").unwrap()[0].id, saved_id);
+        assert!(!store.bar_enabled("work").unwrap());
+        store.set_bar_enabled("work", true).unwrap();
+        assert!(store.bar_enabled("work").unwrap());
+        drop(store);
+        fs::remove_dir_all(&directory).unwrap();
+    }
 
     #[test]
     fn bookmarks_persist_with_scoped_deduplication_and_deletion() {
@@ -184,13 +238,19 @@ mod tests {
             .unwrap();
         store.remove("home", &bookmark.id).unwrap();
         assert_eq!(store.list("home").unwrap().len(), 1);
+        assert!(!store.bar_enabled("work").unwrap());
+        store.set_bar_enabled("work", true).unwrap();
+        assert!(!store.bar_enabled("home").unwrap());
         drop(store);
 
         let other = BookmarkStore::open(&path, "other-profile").unwrap();
         assert!(other.list("work").unwrap().is_empty());
+        assert!(!other.bar_enabled("work").unwrap());
         other.remove("work", &bookmark.id).unwrap();
         drop(other);
         let reopened = BookmarkStore::open(&path, "original-profile").unwrap();
+        assert!(reopened.bar_enabled("work").unwrap());
+        assert!(!reopened.bar_enabled("home").unwrap());
         assert_eq!(reopened.list("work").unwrap()[0].id, bookmark.id);
         assert_eq!(reopened.list("work").unwrap()[0].title, "Research");
         reopened.rename("work", &bookmark.id, "New title").unwrap();

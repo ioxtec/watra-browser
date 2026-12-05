@@ -21,6 +21,7 @@ pub(crate) use tab_order::TabMoveDirection;
 
 use crate::{
     address_suggestions::{AddressAction, AddressCandidate, TabTarget},
+    bookmarks::{BookmarkBar, BookmarkStore},
     browser_session::NavigationCore,
     history::{HistoryStore, Visit},
     localization::Localization,
@@ -120,6 +121,7 @@ pub(crate) struct BrowserProfile {
     pub(crate) session: SavedSession,
     pub(crate) store: Option<Arc<SessionPersistence>>,
     pub(crate) history: Option<Rc<HistoryStore>>,
+    pub(crate) bookmarks: Option<Rc<BookmarkStore>>,
 }
 
 #[derive(Clone, Copy)]
@@ -163,6 +165,7 @@ pub(crate) struct BrowserShell {
     next_tab_id: u64,
     profile_id: String,
     history: Option<Rc<HistoryStore>>,
+    bookmark_bar: BookmarkBar,
     session_store: Option<Arc<SessionPersistence>>,
     session_save_error: Option<&'static str>,
     space_id: String,
@@ -201,6 +204,7 @@ impl BrowserShell {
             session: saved,
             store: session_store,
             history,
+            bookmarks,
         } = profile;
         let space = saved.active_space();
         let restored_url = space
@@ -262,6 +266,7 @@ impl BrowserShell {
             next_tab_id: saved.next_tab_id,
             profile_id: saved.profile_id.clone(),
             history,
+            bookmark_bar: BookmarkBar::new(bookmarks, &space.id),
             session_store,
             session_save_error: None,
             space_id: space.id.clone(),
@@ -311,7 +316,8 @@ impl BrowserShell {
             return;
         };
         self.dismiss_address_editor();
-        self.renderer.focus_find(handle.as_raw());
+        let page_top = self.page_top();
+        self.renderer.focus_find(handle.as_raw(), page_top);
         self.sync_renderer_layout(window);
     }
 
@@ -413,10 +419,41 @@ impl BrowserShell {
             .sync_layout(handle.as_raw(), self.renderer_layout(window));
     }
 
+    pub(crate) fn toggle_bookmark_bar(&mut self, window: &Window) {
+        if let Err(message) = self.bookmark_bar.toggle(&self.space_id) {
+            self.session_save_error = Some(message);
+            return;
+        }
+        if matches!(
+            self.session_save_error,
+            Some("bookmarks-unavailable" | "bookmarks-write-failed")
+        ) {
+            self.session_save_error = None;
+        }
+        self.sync_renderer_layout(window);
+    }
+
+    pub(crate) fn refresh_bookmark_bar(&mut self, space: &str, window: &Window) {
+        if self.space_id == space && self.bookmark_bar.visible() {
+            self.bookmark_bar.reload(space);
+            self.sync_renderer_layout(window);
+        }
+    }
+
+    pub(crate) fn page_top(&self) -> f32 {
+        crate::address_layout::TOOLBAR_HEIGHT
+            + if self.bookmark_bar.visible() {
+                crate::address_layout::BOOKMARK_BAR_HEIGHT
+            } else {
+                0.
+            }
+    }
+
     fn renderer_layout(&self, window: &Window) -> RendererLayout {
         RendererLayout {
             viewport_width: f32::from(window.viewport_size().width),
             viewport_height: f32::from(window.viewport_size().height),
+            page_top: self.page_top(),
             sidebar_width: self.visible_sidebar_width(f32::from(window.viewport_size().width)),
         }
     }
@@ -904,10 +941,12 @@ impl BrowserShell {
         if self.space_appearance_save_failed() {
             self.session_save_error = None;
         }
+        self.bookmark_bar.change_space(id);
         self.show_active_tab();
         self.address_url = self.display_current_url();
         self.set_renderer_current_address();
         self.dismiss_address_editor();
+        self.sync_renderer_layout(window);
         if let Some(index) = self.space_order.iter().position(|space_id| space_id == id) {
             self.space_scroll.scroll_to_item(index);
         }
@@ -1416,6 +1455,7 @@ impl Render for BrowserShell {
             .text_size(px(15.))
             .text_color(rgb(chrome::TEXT))
             .child(toolbar::render(self, layout, cx))
+            .children(self.bookmark_bar.render(self, cx))
             .child(sidebar::render(self, sidebar_width, viewport_width, cx))
     }
 }

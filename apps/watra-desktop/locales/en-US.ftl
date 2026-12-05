@@ -157,3 +157,4 @@ bookmarks-folder-new-title = New Bookmark Folder
 bookmarks-folder-rename-title = Rename Bookmark Folder
 bookmarks-folder-remove = Remove Folder
 bookmarks-folder-empty = This folder has no bookmarks yet.
+bookmarks-bar-toggle = Toggle Bookmarks Bar

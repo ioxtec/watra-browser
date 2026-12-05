@@ -30,6 +30,12 @@ pub(crate) fn open(
     }) else {
         return;
     };
+    if status == Some("bookmarks-added") {
+        let _ = browser.update(cx, |shell, window, cx| {
+            shell.refresh_bookmark_bar(&space_id, window);
+            cx.notify();
+        });
+    }
     let existing = cx
         .windows()
         .into_iter()
@@ -205,6 +211,17 @@ impl BookmarksView {
         self.reload();
     }
 
+    fn refresh_bar(&self, cx: &mut Context<Self>) {
+        let browser = self.browser;
+        let space = self.space_id.clone();
+        cx.defer(move |app| {
+            let _ = browser.update(app, |shell, window, cx| {
+                shell.refresh_bookmark_bar(&space, window);
+                cx.notify();
+            });
+        });
+    }
+
     fn text_input(&self, input: TextInput, window: &Window, cx: &mut Context<Self>) {
         let input = Rc::new(input);
         let (title, old_text, confirm) = match input.as_ref() {
@@ -243,6 +260,9 @@ impl BookmarksView {
                             if let Ok(view) = view.downcast::<Self>() {
                                 view.update(app, |view, cx| {
                                     view.accept_text(&input, text.trim());
+                                    if !matches!(input.as_ref(), TextInput::Search) {
+                                        view.refresh_bar(cx);
+                                    }
                                     cx.notify();
                                 });
                             }
@@ -393,6 +413,7 @@ impl BookmarksView {
                 )
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.remove(&remove_id);
+                    view.refresh_bar(cx);
                     cx.notify();
                 })),
             )

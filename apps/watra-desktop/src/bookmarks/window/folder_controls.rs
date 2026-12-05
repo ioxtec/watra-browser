@@ -126,6 +126,7 @@ pub(super) fn render(view: &BookmarksView, cx: &mut Context<BookmarksView>) -> D
                             "remove_folder",
                         );
                         view.moving_bookmark = None;
+                        view.refresh_bar(cx);
                         cx.notify();
                     }
                 })),
@@ -174,6 +175,7 @@ fn destination(
                     "move",
                 );
                 view.moving_bookmark = None;
+                view.refresh_bar(cx);
                 cx.notify();
             }
         }))

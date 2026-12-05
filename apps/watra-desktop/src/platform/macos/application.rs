@@ -68,6 +68,7 @@ actions!(
         OpenTabHistory,
         OpenBookmarks,
         BookmarkCurrentPage,
+        ToggleBookmarkBar,
         OpenSettings,
         NewSpace,
         NextSpace,
@@ -258,6 +259,7 @@ pub(crate) fn run() {
             KeyBinding::new("cmd-y", OpenHistory, None),
             KeyBinding::new("cmd-d", BookmarkCurrentPage, None),
             KeyBinding::new("cmd-shift-b", OpenBookmarks, None),
+            KeyBinding::new("cmd-alt-b", ToggleBookmarkBar, None),
             KeyBinding::new("cmd-shift-y", OpenTabHistory, None),
             KeyBinding::new("cmd-shift-a", SearchTabs, None),
             KeyBinding::new("cmd-shift-c", CopyPageUrl, None),
@@ -356,6 +358,7 @@ pub(crate) fn run() {
             items: vec![
                 MenuItem::action(localization.text("bookmarks-add-page"), BookmarkCurrentPage),
                 MenuItem::action(localization.text("bookmarks-menu-open"), OpenBookmarks),
+                MenuItem::action(localization.text("bookmarks-bar-toggle"), ToggleBookmarkBar),
             ],
         };
         cx.set_menus(vec![watra_menu, edit_menu, navigation_menu, bookmarks_menu]);
@@ -483,6 +486,7 @@ pub(crate) fn run() {
             session: saved_session.clone(),
             store: session_store.clone(),
             history: history_store.clone(),
+            bookmarks: bookmark_store.clone(),
         };
         let browser_window = cx
             .open_window(
@@ -614,6 +618,9 @@ pub(crate) fn run() {
         });
         cx.on_action(move |_: &BookmarkCurrentPage, cx| {
             open_bookmarks(cx, bookmark_store.clone(), true);
+        });
+        cx.on_action(|_: &ToggleBookmarkBar, cx| {
+            update_front_browser(cx, BrowserShell::toggle_bookmark_bar);
         });
         cx.on_action(|_: &GoBack, cx| update_front_browser(cx, |shell, _| shell.go_back()));
         cx.on_action(|_: &GoForward, cx| update_front_browser(cx, |shell, _| shell.go_forward()));

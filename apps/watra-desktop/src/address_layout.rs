@@ -1,5 +1,6 @@
 /// Shared window geometry for GPUI, the AppKit editor and the native CEF view.
 pub(crate) const TOOLBAR_HEIGHT: f32 = 54.;
+pub(crate) const BOOKMARK_BAR_HEIGHT: f32 = 32.;
 pub(crate) const BAR_TOP: f32 = 12.;
 pub(crate) const BAR_HEIGHT: f32 = 30.;
 pub(crate) const ADDRESS_ICON_INSET: f32 = 13.;

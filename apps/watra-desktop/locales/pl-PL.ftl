@@ -157,3 +157,4 @@ bookmarks-folder-new-title = Nowy folder zakładek
 bookmarks-folder-rename-title = Zmień nazwę folderu zakładek
 bookmarks-folder-remove = Usuń folder
 bookmarks-folder-empty = W tym folderze nie ma jeszcze zakładek.
+bookmarks-bar-toggle = Przełącz pasek zakładek
