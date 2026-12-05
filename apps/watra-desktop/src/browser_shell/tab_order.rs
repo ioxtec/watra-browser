@@ -32,7 +32,10 @@ impl BrowserShell {
             return;
         };
         let pinned = self.tabs[current].pinned_url.is_some();
-        let same_group = |tab: &BrowserTab| tab.pinned_url.is_some() == pinned;
+        let group = self.tabs[current].group_id.as_deref();
+        let same_group = |tab: &BrowserTab| {
+            tab.pinned_url.is_some() == pinned && (pinned || tab.group_id.as_deref() == group)
+        };
         let next = match direction {
             TabMoveDirection::Up => self.tabs[..current].iter().rposition(same_group),
             TabMoveDirection::Down => self.tabs[current + 1..]

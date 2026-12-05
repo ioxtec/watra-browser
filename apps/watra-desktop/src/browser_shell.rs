@@ -11,6 +11,7 @@ mod sidebar;
 mod sidebar_tracking;
 mod spaces;
 mod tab_closing;
+mod tab_groups;
 mod tab_order;
 mod toolbar;
 
@@ -174,6 +175,7 @@ pub(crate) struct BrowserShell {
     space_name: String,
     appearance: SpaceAppearance,
     space_picker_open: bool,
+    tab_group_menu: Option<sidebar::GroupMenu>,
     inactive_spaces: Vec<BrowserSpace>,
     space_order: Vec<String>,
     space_scroll: ScrollHandle,
@@ -274,6 +276,7 @@ impl BrowserShell {
             space_name: space.name.clone(),
             appearance: space.appearance,
             space_picker_open: false,
+            tab_group_menu: None,
             inactive_spaces,
             space_order,
             space_scroll,
@@ -343,6 +346,7 @@ impl BrowserShell {
             self.resizing_sidebar = false;
             self.divider_hovered = false;
             self.space_picker_open &= open;
+            self.tab_group_menu = None;
             self.sidebar_transition
                 .animate_to(f32::from(open), if self.reduce_motion { 0 } else { 220 });
             self.sidebar_progress = self.sidebar_transition.value();
@@ -824,6 +828,7 @@ impl BrowserShell {
             self.clear_pending_space_switch();
         }
         if id != self.space_id {
+            self.tab_group_menu = None;
             self.pending_tab_id = None;
         }
         if self
