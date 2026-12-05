@@ -515,7 +515,8 @@ pub(super) fn tab_row(
         .when(active && width.is_none(), |row| {
             row.child(shell.tab_list_scroll.measure_active_tab(id))
         });
-    row.when(!pinned, |row| groups::draggable_tab(row, shell, tab))
+    super::tab_hover::attach(row, shell, super::tab_hover::Target::Tab(id), cx)
+        .when(!pinned, |row| groups::draggable_tab(row, shell, tab))
         .with_animation(
             ElementId::Name(format!("tab-selection-{id}-{active}").into()),
             Animation::new(duration).with_easing(ease_out_quadratic),

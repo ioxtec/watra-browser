@@ -138,7 +138,7 @@ pub(in crate::browser_shell) fn header(
     let highlight = chrome::tint(group.theme.accent(), 0.26);
     let accent = rgb(group.theme.accent());
     let label = shell.localization.text("tab-group-options");
-    div()
+    let row = div()
         .id(ElementId::Name(format!("tab-group-{id}").into()))
         .relative()
         .h(px(30.))
@@ -229,7 +229,13 @@ pub(in crate::browser_shell) fn header(
         )
         .when(width.is_none() && active && group.collapsed, |row| {
             row.child(shell.tab_list_scroll.measure_active_tab(shell.active_tab))
-        })
+        });
+    crate::browser_shell::tab_hover::attach(
+        row,
+        shell,
+        crate::browser_shell::tab_hover::Target::Group(group.id.clone()),
+        cx,
+    )
 }
 
 #[cfg(test)]

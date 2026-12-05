@@ -12,6 +12,7 @@ mod sidebar_tracking;
 mod spaces;
 mod tab_closing;
 mod tab_groups;
+mod tab_hover;
 mod tab_order;
 mod tab_strip;
 mod toolbar;
@@ -179,6 +180,7 @@ pub(crate) struct BrowserShell {
     appearance: SpaceAppearance,
     space_picker_open: bool,
     tab_group_menu: Option<sidebar::GroupMenu>,
+    tab_hover: tab_hover::Hover,
     inactive_spaces: Vec<BrowserSpace>,
     space_order: Vec<String>,
     space_scroll: ScrollHandle,
@@ -282,6 +284,7 @@ impl BrowserShell {
             appearance: space.appearance,
             space_picker_open: false,
             tab_group_menu: None,
+            tab_hover: tab_hover::Hover::default(),
             inactive_spaces,
             space_order,
             space_scroll,

@@ -8,7 +8,7 @@ use crate::{
     platform::macos::address_editor::reduce_motion,
     session_store::MIN_SIDEBAR_WIDTH,
 };
-use gpui::{App, Timer, WindowHandle};
+use gpui::{App, Timer, WindowHandle, point, px};
 use objc2_app_kit::{NSCursor, NSEvent, NSView};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{cell::Cell, rc::Rc, time::Duration};
@@ -58,7 +58,8 @@ pub(crate) fn spawn(
                 {
                     let view = unsafe { &*handle.ns_view.as_ptr().cast::<NSView>() };
                     if let Some(native_window) = view.window() {
-                        let left_pressed = NSEvent::pressedMouseButtons() & 1 != 0;
+                        let buttons = NSEvent::pressedMouseButtons();
+                        let left_pressed = buttons & 1 != 0;
                         let pressed = left_pressed && !was_pressed;
                         was_pressed = left_pressed;
                         if native_window.isKeyWindow() {
@@ -74,6 +75,11 @@ pub(crate) fn spawn(
                             } else {
                                 (bounds.origin.y + bounds.size.height - position.y) as f32
                             };
+                            shell.update_tab_hover(
+                                native_window,
+                                point(px(x), px(y)),
+                                buttons != 0,
+                            );
                             redraw |= track_pointer(
                                 shell,
                                 x,
@@ -84,6 +90,7 @@ pub(crate) fn spawn(
                                 pressed,
                             );
                         } else {
+                            shell.tab_hover.clear();
                             redraw |= shell.resizing_sidebar
                                 || shell.divider_hovered
                                 || shell.address_hovered;
