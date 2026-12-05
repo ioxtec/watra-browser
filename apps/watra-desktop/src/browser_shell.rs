@@ -569,7 +569,7 @@ impl BrowserShell {
             ),
             url: url.map(str::to_owned),
             pinned_url: None,
-            group_id: None,
+            group_id: closed.and_then(|tab| tab.group_id.clone()),
         }
     }
 
@@ -588,6 +588,11 @@ impl BrowserShell {
         };
         let closed = closed_index.map(|index| &self.recently_closed[index]);
         let tab = self.new_tab_record(id, url, closed);
+        let expanded_group = tab.group_id.as_ref().and_then(|id| {
+            self.tab_groups
+                .iter()
+                .position(|group| &group.id == id && group.collapsed)
+        });
         let previous_title = self
             .navigation_state()
             .and_then(|snapshot| snapshot.title)
@@ -610,6 +615,9 @@ impl BrowserShell {
             if let Some(index) = closed_index {
                 space.recently_closed.remove(index);
             }
+            if let Some(index) = expanded_group {
+                space.tab_groups[index].collapsed = false;
+            }
             if let Err(error) = store.write_now(|store| store.save(session)) {
                 self.session_save_error = Some("tab-open-save-failed");
                 crate::diagnostics::event(&format!("tab.open.save_failed={error}"));
@@ -626,6 +634,9 @@ impl BrowserShell {
         self.tabs.insert(insertion_index, BrowserTab::from(&tab));
         if let Some(index) = closed_index {
             self.recently_closed.remove(index);
+        }
+        if let Some(index) = expanded_group {
+            self.tab_groups[index].collapsed = false;
         }
         self.active_tab = id;
         let address_was_editing = self.address_editing.get();

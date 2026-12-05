@@ -164,6 +164,7 @@ impl BrowserShell {
                 id: tab.stable_id.clone(),
                 title: tab.title.clone(),
                 url,
+                group_id: tab.group_id.clone(),
             })
     }
 
