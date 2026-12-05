@@ -204,7 +204,7 @@ impl TabEventTracker {
                 TabEvent::Page(PageEvent::TitleChanged { url, title }) => {
                     self.titles.insert(tab_id, (url.clone(), title.clone()));
                     if shell.tab_page_url(tab_id).as_deref() == Some(url.as_str())
-                        && shell.update_tab_title(tab_id, title.clone())
+                        && shell.update_tab_title(tab_id, &url, title.clone())
                     {
                         cx.notify();
                     }

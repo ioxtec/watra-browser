@@ -114,7 +114,7 @@ impl BrowserShell {
                 return;
             };
             tab.restored_url = Some(url.to_owned());
-            tab.title = super::address_display::location_label(url);
+            tab.set_title(super::address_display::location_label(url), None);
             self.address_url = self.display_current_url();
             self.set_renderer_current_address();
             self.checkpoint_session("tab.navigate.pending");

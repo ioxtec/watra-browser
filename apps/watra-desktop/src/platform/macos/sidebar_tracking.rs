@@ -147,7 +147,7 @@ fn update_page_chrome(shell: &mut BrowserShell) -> bool {
             } else {
                 address_display::location_label(&raw)
             };
-            shell.update_active_tab_title(title);
+            shell.update_active_tab_location_title(&raw, title);
             shell.address_url = display_url;
             redraw = true;
         }

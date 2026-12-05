@@ -52,6 +52,7 @@ pub(crate) struct BrowserTab {
     pub(crate) id: u64,
     stable_id: String,
     pub(crate) title: String,
+    title_url: Option<String>,
     restored_url: Option<String>,
     pub(crate) pinned_url: Option<String>,
     session: Option<BrowserSession>,
@@ -90,12 +91,35 @@ impl From<&SavedTab> for BrowserTab {
             id: saved.runtime_id,
             stable_id: saved.id.clone(),
             title: bounded_title(&saved.title),
+            title_url: saved.url.clone(),
             restored_url: saved.url.clone(),
             pinned_url: saved.pinned_url.clone(),
             session: None,
             last_active: None,
             renderer_stopped: false,
             audio_muted: false,
+        }
+    }
+}
+
+impl BrowserTab {
+    fn set_title(&mut self, title: String, url: Option<&str>) -> bool {
+        self.title_url = url.map(str::to_owned);
+        if self.title == title {
+            return false;
+        }
+        self.title = title;
+        true
+    }
+
+    fn set_location_title(&mut self, url: &str, title: String) {
+        // The renderer can report a page title before the address bar observes the URL.
+        let matches_page_title = self
+            .title_url
+            .as_deref()
+            .is_some_and(|title_url| title_url.split('#').next() == url.split('#').next());
+        if !matches_page_title {
+            self.set_title(title, None);
         }
     }
 }
@@ -1226,11 +1250,13 @@ impl BrowserShell {
         self.set_renderer_address(&value);
     }
 
-    pub(crate) fn update_active_tab_title(&mut self, title: String) -> bool {
-        self.update_tab_title(self.active_tab, title)
+    pub(crate) fn update_active_tab_location_title(&mut self, url: &str, title: String) {
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == self.active_tab) {
+            tab.set_location_title(url, title);
+        }
     }
 
-    pub(crate) fn update_tab_title(&mut self, tab_id: u64, title: String) -> bool {
+    pub(crate) fn update_tab_title(&mut self, tab_id: u64, url: &str, title: String) -> bool {
         let title = bounded_title(&title);
         let tab = self
             .tabs
@@ -1243,10 +1269,8 @@ impl BrowserShell {
             .find(|tab| tab.id == tab_id);
         if let Some(tab) = tab
             && !title.trim().is_empty()
-            && tab.title != title
         {
-            tab.title = title;
-            return true;
+            return tab.set_title(title, Some(url));
         }
         false
     }
@@ -1417,8 +1441,29 @@ impl Render for BrowserShell {
 
 #[cfg(test)]
 mod tests {
-    use super::bounded_title;
+    use super::{BrowserTab, SavedSession, bounded_title};
     use watra_engine_api::MAX_PAGE_TITLE_CHARS;
+
+    #[test]
+    fn address_refresh_preserves_the_title_of_the_same_page() {
+        let url = "https://example.test/visited";
+        let session = SavedSession::fresh();
+        let mut saved_tab = session.active_space().tabs[0].clone();
+        saved_tab.title = "Previous page".into();
+        saved_tab.url = Some("https://example.test/previous".into());
+        let mut tab = BrowserTab::from(&saved_tab);
+
+        tab.set_title("Visit ready".into(), Some(url));
+        tab.set_location_title(url, "example.test".into());
+        tab.set_location_title(
+            "https://example.test/visited#details",
+            "example.test".into(),
+        );
+        assert_eq!(tab.title, "Visit ready");
+
+        tab.set_location_title("https://example.test/other", "example.test".into());
+        assert_eq!(tab.title, "example.test");
+    }
 
     #[test]
     fn page_title_limit_keeps_unicode_characters_intact() {
