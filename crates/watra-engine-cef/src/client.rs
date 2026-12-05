@@ -1,6 +1,7 @@
-mod background_links;
 mod lifetime;
+mod link_menu;
 mod page_keyboard;
+mod peek_gesture;
 
 use cef::rc::Rc as _;
 use cef::{
@@ -21,6 +22,8 @@ use std::{
 use watra_engine_api::PageEvent;
 
 pub use lifetime::{BrowserTracker, TabLifetime};
+pub use link_menu::LinkMenuLabels;
+pub use peek_gesture::install_peek_gesture;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct FindResult {
@@ -75,7 +78,7 @@ cef::wrap_client! {
         favicon: Rc<FaviconState>,
         page_event: Rc<dyn Fn(PageEvent)>,
         navigation: Rc<NavigationCallbacks>,
-        background_links: cef::ContextMenuHandler,
+        link_menu: Option<cef::ContextMenuHandler>,
     }
     impl Client {
         fn life_span_handler(&self) -> Option<cef::LifeSpanHandler> {
@@ -95,13 +98,13 @@ cef::wrap_client! {
             Some(PageDisplay::new(self.favicon.clone(), self.page_event.clone()))
         }
         fn context_menu_handler(&self) -> Option<cef::ContextMenuHandler> {
-            Some(self.background_links.clone())
+            self.link_menu.clone()
         }
         fn request_handler(&self) -> Option<RequestHandler> {
             Some(RendererAvailability::new(self.page_event.clone()))
         }
         fn keyboard_handler(&self) -> Option<cef::KeyboardHandler> {
-            Some(page_keyboard::handler(self.page_event.clone()))
+            Some(page_keyboard::handler(self.page_event.clone(), self.link_menu.is_none()))
         }
     }
 }
@@ -114,9 +117,9 @@ pub fn create_client(
     report: Rc<dyn Fn(String)>,
     page_event: Rc<dyn Fn(PageEvent)>,
     navigation: NavigationCallbacks,
-    background_link_label: String,
+    link_menu_labels: Option<LinkMenuLabels>,
 ) -> cef::Client {
-    let background_links = background_links::handler(background_link_label, page_event.clone());
+    let link_menu = link_menu_labels.map(|labels| link_menu::handler(labels, page_event.clone()));
     BrowserClient::new(
         Rc::new(FaviconState {
             lifetime,
@@ -128,7 +131,7 @@ pub fn create_client(
         }),
         page_event,
         Rc::new(navigation),
-        background_links,
+        link_menu,
     )
 }
 

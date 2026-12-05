@@ -195,6 +195,12 @@ impl TabEventTracker {
                         self.checkpoint_requested.set(true);
                     }
                 }
+                TabEvent::Page(PageEvent::PeekAtLink { url }) => {
+                    if !quitting {
+                        shell.open_peek(tab_id, &url, window);
+                        cx.notify();
+                    }
+                }
                 TabEvent::Page(PageEvent::OpenLinkInBackground { url }) => {
                     if !quitting {
                         shell.open_background_link(tab_id, &url, window);

@@ -59,6 +59,9 @@ impl BrowserShell {
             }
         }
 
+        if was_active {
+            self.dismiss_peek();
+        }
         if was_active || self.pending_tab_id == Some(tab_id) {
             self.pending_tab_id = None;
         }

@@ -3,6 +3,12 @@ use gpui::{App, Window};
 use raw_window_handle::RawWindowHandle;
 use watra_engine_api::BrowserEngine;
 
+pub(crate) enum PeekEvent {
+    Cancel,
+    RendererAvailability(bool),
+    AddressChanged,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct RendererLayout {
     pub(crate) viewport_width: f32,
@@ -30,6 +36,16 @@ pub(crate) trait RendererHost {
         tab_id: u64,
         initial_url: &str,
     ) -> Option<Box<dyn BrowserEngine>>;
+    fn open_peek(
+        &mut self,
+        parent: RawWindowHandle,
+        layout: RendererLayout,
+        space_id: &str,
+        url: &str,
+    ) -> Option<Box<dyn BrowserEngine>>;
+    fn close_peek(&mut self, show_source: bool);
+    fn drain_peek_events(&self) -> Vec<PeekEvent>;
+    fn set_peek_visible(&self, visible: bool);
     fn activate_tab(&mut self, tab_id: u64, show_page: bool);
     fn set_tab_audio_muted(&self, tab_id: u64, muted: bool) -> bool;
     fn close_tab(

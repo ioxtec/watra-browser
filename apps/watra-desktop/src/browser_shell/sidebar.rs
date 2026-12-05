@@ -156,7 +156,7 @@ pub(super) fn render(
                     },
                 ),
         )
-        .child(
+        .child(super::peek::render(shell, cx).unwrap_or_else(|| {
             div()
                 .flex_1()
                 .min_w(px(0.))
@@ -183,8 +183,8 @@ pub(super) fn render(
                                 .px_4()
                                 .child(space_notice(name).max_w(px(360.)).px_4().py_3())
                         })),
-                ),
-        )
+                )
+        }))
 }
 
 fn renderer_recovery(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl IntoElement {

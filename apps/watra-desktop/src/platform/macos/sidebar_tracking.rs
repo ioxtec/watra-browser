@@ -42,6 +42,7 @@ pub(crate) fn spawn(
                     redraw = true;
                 }
 
+                redraw |= shell.update_peek_events();
                 redraw |= shell.flush_address_action(window);
                 shell.initialize_renderer(window);
                 redraw |= shell.update_space_storage_issue();

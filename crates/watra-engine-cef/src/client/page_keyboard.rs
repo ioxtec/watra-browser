@@ -9,8 +9,8 @@ use watra_engine_api::PageEvent;
 
 const ESCAPE_KEY: i32 = 27;
 
-pub(super) fn handler(page_event: Rc<dyn Fn(PageEvent)>) -> KeyboardHandler {
-    PageKeyboard::new(page_event)
+pub(super) fn handler(page_event: Rc<dyn Fn(PageEvent)>, preview: bool) -> KeyboardHandler {
+    PageKeyboard::new(page_event, preview)
 }
 
 fn is_escape(event: &KeyEvent) -> bool {
@@ -25,21 +25,36 @@ fn is_escape(event: &KeyEvent) -> bool {
         KeyEventType::RAWKEYDOWN | KeyEventType::KEYDOWN
     ) && event.windows_key_code == ESCAPE_KEY
         && event.modifiers & modifiers == 0
-        && event.focus_on_editable_field == 0
 }
 
 cef::wrap_keyboard_handler! {
     struct PageKeyboard {
         page_event: Rc<dyn Fn(PageEvent)>,
+        preview: bool,
     }
     impl KeyboardHandler {
+        fn on_pre_key_event(
+            &self,
+            browser: Option<&mut Browser>,
+            event: Option<&KeyEvent>,
+            _os_event: *mut u8,
+            _is_keyboard_shortcut: Option<&mut i32>,
+        ) -> i32 {
+            if self.preview && event.is_some_and(is_escape) && browser.is_some_and(|browser| browser.is_popup() == 0) {
+                (self.page_event)(PageEvent::CancelPressed);
+                return 1;
+            }
+            0
+        }
+
         fn on_key_event(
             &self,
             browser: Option<&mut Browser>,
             event: Option<&KeyEvent>,
             _os_event: *mut u8,
         ) -> i32 {
-            if event.is_some_and(is_escape)
+            if !self.preview
+                && event.is_some_and(|event| is_escape(event) && event.focus_on_editable_field == 0)
                 && let Some(browser) = browser.filter(|browser| browser.is_popup() == 0)
                 && let Some(frame) = browser.main_frame()
                 && CefString::from(&frame.url()).to_string().starts_with("data:")

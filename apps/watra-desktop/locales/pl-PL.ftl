@@ -132,3 +132,7 @@ find-count = Liczba wyników
 find-next = Następny wynik
 find-previous = Poprzedni wynik
 find-close = Zamknij wyszukiwanie
+
+menu-peek-at-link = Podejrzyj link
+peek-open-as-tab = Otwórz w nowej karcie
+peek-close = Zamknij podgląd

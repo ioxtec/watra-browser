@@ -434,7 +434,10 @@ pub(crate) fn run() {
                 next: localization.text("find-next"),
                 close: localization.text("find-close"),
             },
-            background_link_label: localization.text("menu-open-link-in-background"),
+            link_menu_labels: watra_engine_cef::LinkMenuLabels {
+                background: localization.text("menu-open-link-in-background"),
+                peek: localization.text("menu-peek-at-link"),
+            },
             tab_events: tab_events.clone(),
             profile_cache_root: session_store.as_ref().map(|_| profile.clone()),
         }));
@@ -626,7 +629,9 @@ pub(crate) fn run() {
                 Some(FrontWindow::Managed(front)) => {
                     if let Some(browser) = front.downcast::<BrowserShell>() {
                         let _ = browser.update(cx, |shell, window, cx| {
-                            shell.close_tab(shell.active_tab, window);
+                            if !shell.dismiss_peek() {
+                                shell.close_tab(shell.active_tab, window);
+                            }
                             cx.notify();
                         });
                     } else {

@@ -132,3 +132,7 @@ find-count = Number of matches
 find-next = Next match
 find-previous = Previous match
 find-close = Close search
+
+menu-peek-at-link = Peek at Link
+peek-open-as-tab = Open in New Tab
+peek-close = Close Preview

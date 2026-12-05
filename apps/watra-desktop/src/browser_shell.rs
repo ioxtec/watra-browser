@@ -4,6 +4,7 @@ mod background_tabs;
 mod chrome;
 pub(crate) mod new_tab;
 mod page_link;
+pub(crate) mod peek;
 mod pinned_tabs;
 mod sidebar;
 #[cfg(target_os = "macos")]
@@ -160,6 +161,7 @@ pub(crate) struct BrowserShell {
     pub(crate) tabs: Vec<BrowserTab>,
     recently_closed: Vec<SavedClosedTab>,
     pub(crate) active_tab: u64,
+    peek: Option<peek::Peek>,
     next_tab_id: u64,
     profile_id: String,
     history: Option<Rc<HistoryStore>>,
@@ -259,6 +261,7 @@ impl BrowserShell {
             tabs,
             recently_closed: space.recently_closed.clone(),
             active_tab: space.active_tab_id,
+            peek: None,
             next_tab_id: saved.next_tab_id,
             profile_id: saved.profile_id.clone(),
             history,
@@ -288,10 +291,12 @@ impl BrowserShell {
     }
 
     pub(crate) fn focus_address(&mut self) {
+        self.dismiss_peek();
         self.request_address_focus(false);
     }
 
     pub(crate) fn focus_tab_search(&mut self) {
+        self.dismiss_peek();
         self.request_address_focus(true);
     }
 
@@ -304,6 +309,7 @@ impl BrowserShell {
     }
 
     pub(crate) fn focus_find(&mut self, window: &Window) {
+        self.dismiss_peek();
         if self.active_renderer_stopped() {
             return;
         }
@@ -368,6 +374,7 @@ impl BrowserShell {
     }
 
     pub(crate) fn detach_sessions_for_shutdown(&mut self) {
+        self.peek.take();
         self.navigation_core.borrow_mut().take();
         for tab in &mut self.tabs {
             tab.session.take();
@@ -474,14 +481,23 @@ impl BrowserShell {
     }
 
     pub(crate) fn go_back(&mut self) {
+        if self.dismiss_peek() {
+            return;
+        }
         self.run_navigation_command(|core| core.go_back());
     }
 
     pub(crate) fn go_forward(&mut self) {
+        if self.dismiss_peek() {
+            return;
+        }
         self.run_navigation_command(|core| core.go_forward());
     }
 
     pub(crate) fn reload(&mut self) {
+        if self.dismiss_peek() {
+            return;
+        }
         self.run_navigation_command(|core| {
             if core.snapshot().is_loading {
                 core.stop()
@@ -496,6 +512,7 @@ impl BrowserShell {
     }
 
     pub(crate) fn navigate_to(&mut self, url: &str) {
+        self.dismiss_peek();
         if let Ok(request) = watra_engine_api::NavigationRequest::new(url) {
             self.run_navigation_command(|core| core.navigate(request));
         }
@@ -606,6 +623,7 @@ impl BrowserShell {
             }
         }
 
+        self.dismiss_peek();
         self.pending_tab_id = None;
         self.store_active_tab_session(current_index);
         if let Some(title) = previous_title {
@@ -831,6 +849,7 @@ impl BrowserShell {
         let Some(index) = self.inactive_spaces.iter().position(|space| space.id == id) else {
             return;
         };
+        self.dismiss_peek();
         let target_tab = self.inactive_spaces[index].active_tab;
         let Some(tab_index) = self.inactive_spaces[index]
             .tabs
@@ -1085,6 +1104,7 @@ impl BrowserShell {
     }
 
     pub(crate) fn activate_tab(&mut self, tab_id: u64, window: &Window) {
+        self.dismiss_peek();
         let Some(next_index) = self.tabs.iter().position(|tab| tab.id == tab_id) else {
             return;
         };
@@ -1403,6 +1423,7 @@ impl Render for BrowserShell {
         let sidebar_width = self.visible_sidebar_width(viewport_width);
         let layout = crate::address_layout::ChromeLayout::new(viewport_width, sidebar_width);
         div()
+            .id("browser-shell")
             .relative()
             .size_full()
             .flex()
@@ -1410,6 +1431,14 @@ impl Render for BrowserShell {
             .bg(rgb(self.appearance.theme.background()))
             .text_size(px(15.))
             .text_color(rgb(chrome::TEXT))
+            .when(self.peek.is_some(), |shell| {
+                shell.on_key_down(cx.listener(|shell, event: &KeyDownEvent, _, cx| {
+                    if event.keystroke.key == "escape" && shell.dismiss_peek() {
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }))
+            })
             .child(toolbar::render(self, layout, cx))
             .child(sidebar::render(self, sidebar_width, viewport_width, cx))
     }
