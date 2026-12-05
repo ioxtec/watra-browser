@@ -80,6 +80,8 @@ pub(crate) struct SavedClosedTab {
     pub(crate) id: String,
     pub(crate) title: String,
     pub(crate) url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) group_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,6 +198,10 @@ impl SavedSession {
                         && space.recently_closed.iter().all(|tab| {
                             Uuid::parse_str(&tab.id).is_ok()
                                 && stable_ids.insert(&tab.id)
+                                && tab
+                                    .group_id
+                                    .as_deref()
+                                    .is_none_or(|id| local_groups.contains(id))
                                 && tab.url.len() <= 8192
                                 && url::Url::parse(&tab.url)
                                     .is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https"))
@@ -726,6 +732,7 @@ mod tests {
             id: Uuid::new_v4().to_string(),
             title: "Work page".into(),
             url: "https://work.example/".into(),
+            group_id: None,
         });
         session.next_tab_id = 3;
         session.spaces.push(second);
@@ -737,6 +744,7 @@ mod tests {
             restored.spaces[1].recently_closed[0].url,
             "https://work.example/"
         );
+        assert_eq!(restored.spaces[1].recently_closed[0].group_id, None);
     }
 
     #[test]
@@ -767,12 +775,23 @@ mod tests {
         };
         session.spaces[0].tab_groups.push(group.clone());
         session.spaces[0].tabs[0].group_id = Some(group.id.clone());
+        let closed = SavedClosedTab {
+            id: Uuid::new_v4().to_string(),
+            title: "Closed page".into(),
+            url: "https://example.test/closed".into(),
+            group_id: Some(group.id.clone()),
+        };
+        session.spaces[0].recently_closed.push(closed);
         let bytes = serde_json::to_vec(&session).unwrap();
         assert_eq!(parse_snapshot(&bytes), Some(session.clone()));
 
         session.spaces[1].tabs[0].group_id = Some(group.id.clone());
         assert!(session.validate().is_err());
         session.spaces[1].tabs[0].group_id = None;
+        let closed = session.spaces[0].recently_closed.pop().unwrap();
+        session.spaces[1].recently_closed.push(closed);
+        assert!(session.validate().is_err());
+        session.spaces[1].recently_closed.clear();
         session.spaces[1].tab_groups.push(group);
         assert!(session.validate().is_err());
     }

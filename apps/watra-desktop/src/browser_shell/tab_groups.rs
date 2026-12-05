@@ -54,9 +54,15 @@ impl GroupChange {
                     return false;
                 };
                 space.tab_groups.remove(index);
-                for tab in &mut space.tabs {
-                    if tab.group_id.as_ref() == Some(&id) {
-                        tab.group_id = None;
+                let memberships = space.tabs.iter_mut().map(|tab| &mut tab.group_id).chain(
+                    space
+                        .recently_closed
+                        .iter_mut()
+                        .map(|tab| &mut tab.group_id),
+                );
+                for group_id in memberships {
+                    if group_id.as_ref() == Some(&id) {
+                        *group_id = None;
                     }
                 }
             }
@@ -101,6 +107,7 @@ impl BrowserShell {
         }
         let groups = space.tab_groups.clone();
         let memberships: Vec<_> = space.tabs.iter().map(|tab| tab.group_id.clone()).collect();
+        let recently_closed = space.recently_closed.clone();
         if let Some(store) = &self.session_store
             && let Err(error) = store.write_now(|store| store.save(session))
         {
@@ -110,6 +117,7 @@ impl BrowserShell {
         }
         self.session_save_error = None;
         self.tab_groups = groups;
+        self.recently_closed = recently_closed;
         for (tab, group) in self.tabs.iter_mut().zip(memberships) {
             tab.group_id = group;
         }
@@ -119,7 +127,7 @@ impl BrowserShell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session_store::SavedSession;
+    use crate::session_store::{SavedClosedTab, SavedSession};
 
     #[test]
     fn only_a_local_group_can_receive_a_tab_and_dissolving_preserves_the_tab() {
@@ -152,9 +160,16 @@ mod tests {
             .apply(&mut source)
         );
         assert!(!source.tab_groups[0].collapsed);
+        source.recently_closed.push(SavedClosedTab {
+            id: Uuid::new_v4().to_string(),
+            title: "Closed page".into(),
+            url: "https://example.test/closed".into(),
+            group_id: Some(id.clone()),
+        });
         assert!(GroupChange::Dissolve(id).apply(&mut source));
         assert!(source.tab_groups.is_empty());
         assert_eq!(source.tabs[0].id, session.active_space().tabs[0].id);
         assert_eq!(source.tabs[0].group_id, None);
+        assert_eq!(source.recently_closed[0].group_id, None);
     }
 }
