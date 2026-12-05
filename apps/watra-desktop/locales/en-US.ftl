@@ -146,6 +146,7 @@ tab-group-unpin = Unpin group
 tab-group-dissolve = Ungroup tabs
 tab-group-name-invalid = Enter a group name of 1–80 characters without line breaks.
 tab-group-save-failed = Watra couldn't save the tab group. Try again.
+tab-group-color = Group Color
 tab-group-color-slate = Slate
 tab-group-color-rose = Rose
 tab-group-color-lavender = Lavender

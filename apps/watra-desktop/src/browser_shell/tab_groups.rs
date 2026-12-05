@@ -5,6 +5,7 @@ use crate::{
 };
 use uuid::Uuid;
 
+#[derive(Clone)]
 pub(super) enum GroupChange {
     Create { tab: u64, name: String },
     Assign { tab: u64, group: Option<String> },

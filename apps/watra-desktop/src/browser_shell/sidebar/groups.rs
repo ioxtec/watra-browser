@@ -1,18 +1,16 @@
 use super::{BrowserShell, chrome, tab_row};
+use crate::browser_shell::BrowserTab;
 use crate::{
-    browser_shell::tab_groups::GroupChange,
-    platform::macos::space_name_prompt,
-    session_store::{MAX_TABS_PER_SPACE, SavedTabGroup},
+    browser_shell::tab_groups::GroupChange, session_store::SavedTabGroup,
     space_appearance::SpaceTheme,
 };
 use gpui::{prelude::*, *};
 use std::collections::HashMap;
 
-#[derive(Clone, PartialEq, Eq)]
-pub(in crate::browser_shell) enum GroupMenu {
-    Tab(u64),
-    Group(String),
-}
+mod menu;
+
+pub(super) use menu::render as menu;
+pub(in crate::browser_shell) use menu::{GroupMenu, open_menu};
 
 pub(super) struct TabDrag {
     space_id: String,
@@ -56,53 +54,78 @@ pub(super) fn draggable_tab(
     )
 }
 
-pub(super) fn rows(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> Vec<AnyElement> {
-    let mut groups = HashMap::<&str, Vec<_>>::new();
+pub(in crate::browser_shell) enum TabListItem<'a> {
+    Group(&'a SavedTabGroup, bool),
+    Tab(&'a BrowserTab, Option<SpaceTheme>),
+}
+
+impl TabListItem<'_> {
+    pub(in crate::browser_shell) fn represents(&self, tab_id: u64) -> bool {
+        match self {
+            Self::Group(group, active) => group.collapsed && *active,
+            Self::Tab(tab, _) => tab.id == tab_id,
+        }
+    }
+}
+
+pub(in crate::browser_shell) fn visible_items<'a>(
+    tabs: &'a [BrowserTab],
+    groups: &'a [SavedTabGroup],
+    active_tab: u64,
+) -> Vec<TabListItem<'a>> {
+    let mut members = HashMap::<&str, Vec<_>>::new();
     let mut ungrouped = Vec::new();
-    for tab in shell.tabs.iter().filter(|tab| tab.pinned_url.is_none()) {
+    for tab in tabs.iter().filter(|tab| tab.pinned_url.is_none()) {
         if let Some(id) = tab.group_id.as_deref() {
-            groups.entry(id).or_default().push(tab);
+            members.entry(id).or_default().push(tab);
         } else {
             ungrouped.push(tab);
         }
     }
 
-    let mut rows = Vec::new();
+    let mut items = Vec::new();
     for pinned in [true, false] {
-        for group in shell
-            .tab_groups
-            .iter()
-            .filter(|group| group.pinned == pinned)
-        {
-            let tabs = groups.remove(group.id.as_str()).unwrap_or_default();
-            let active = tabs.iter().any(|tab| tab.id == shell.active_tab);
-            rows.push(header(shell, group, active, cx).into_any_element());
+        for group in groups.iter().filter(|group| group.pinned == pinned) {
+            let tabs = members.remove(group.id.as_str()).unwrap_or_default();
+            let active = tabs.iter().any(|tab| tab.id == active_tab);
+            items.push(TabListItem::Group(group, active));
             if !group.collapsed {
-                rows.extend(tabs.into_iter().map(|tab| {
-                    div()
-                        .ml(px(10.))
-                        .border_l_1()
-                        .border_color(chrome::tint(group.theme.accent(), 0.4))
-                        .child(tab_row(shell, tab, None, cx))
-                        .into_any_element()
-                }));
+                items.extend(
+                    tabs.into_iter()
+                        .map(|tab| TabListItem::Tab(tab, Some(group.theme))),
+                );
             }
         }
         if pinned {
-            rows.extend(
-                ungrouped
-                    .drain(..)
-                    .map(|tab| tab_row(shell, tab, None, cx).into_any_element()),
-            );
+            items.extend(ungrouped.drain(..).map(|tab| TabListItem::Tab(tab, None)));
         }
     }
-    rows
+    items
 }
 
-fn header(
+pub(super) fn rows(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> Vec<AnyElement> {
+    visible_items(&shell.tabs, &shell.tab_groups, shell.active_tab)
+        .into_iter()
+        .map(|item| match item {
+            TabListItem::Group(group, active) => {
+                header(shell, group, active, None, cx).into_any_element()
+            }
+            TabListItem::Tab(tab, Some(theme)) => div()
+                .ml(px(10.))
+                .border_l_1()
+                .border_color(chrome::tint(theme.accent(), 0.4))
+                .child(tab_row(shell, tab, None, cx))
+                .into_any_element(),
+            TabListItem::Tab(tab, None) => tab_row(shell, tab, None, cx).into_any_element(),
+        })
+        .collect()
+}
+
+pub(in crate::browser_shell) fn header(
     shell: &BrowserShell,
     group: &SavedTabGroup,
     active: bool,
+    width: Option<Pixels>,
     cx: &mut Context<BrowserShell>,
 ) -> impl IntoElement {
     let space_id = shell.space_id.clone();
@@ -119,6 +142,7 @@ fn header(
         .id(ElementId::Name(format!("tab-group-{id}").into()))
         .relative()
         .h(px(30.))
+        .when_some(width, |row, width| row.w(width))
         .flex_shrink_0()
         .px_2()
         .rounded_md()
@@ -190,295 +214,69 @@ fn header(
                 .tooltip(move |_, cx| cx.new(|_| chrome::Tooltip(label.clone())).into())
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |shell, _, _, cx| {
+                    cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        shell.open_tab_group_menu(GroupMenu::Group(menu_id.clone()));
-                        cx.notify();
+                        open_menu(
+                            shell,
+                            GroupMenu::Group(menu_id.clone()),
+                            event.position,
+                            window,
+                            cx,
+                        );
                     }),
                 )
                 .child(chrome::icon(chrome::Icon::Menu, rgb(chrome::MUTED))),
         )
-        .when(active && group.collapsed, |row| {
+        .when(width.is_none() && active && group.collapsed, |row| {
             row.child(shell.tab_list_scroll.measure_active_tab(shell.active_tab))
         })
 }
 
-pub(super) fn menu(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> Option<AnyElement> {
-    let mut menu = div()
-        .id("tab-group-menu")
-        .occlude()
-        .absolute()
-        .bottom(px(76.))
-        .left(px(10.))
-        .right(px(10.))
-        .max_h(px(240.))
-        .overflow_y_scroll()
-        .p_2()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .rounded(px(9.))
-        .border_1()
-        .border_color(rgb(0x505762))
-        .bg(rgb(0x292d33))
-        .shadow_lg()
-        .text_sm();
-    let (heading, items) = match shell.tab_group_menu.as_ref()? {
-        GroupMenu::Tab(id) => {
-            let tab = shell.tabs.iter().find(|tab| tab.id == *id)?;
-            (
-                tab.title.clone(),
-                assignment_actions(shell, *id, tab.group_id.as_deref(), cx),
-            )
-        }
-        GroupMenu::Group(id) => {
-            let group = shell.tab_groups.iter().find(|group| group.id == *id)?;
-            (group.name.clone(), group_actions(shell, group, cx))
-        }
-    };
-    menu = menu.child(
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .px_2()
-                    .child(heading),
-            )
-            .child(action(
-                "dismiss-tab-group-menu",
-                "×".into(),
-                cx,
-                |shell, _, _| {
-                    shell.tab_group_menu = None;
-                },
-            )),
-    );
-    Some(menu.children(items).into_any_element())
-}
+#[cfg(test)]
+mod tests {
+    use super::{BrowserTab, SavedTabGroup, SpaceTheme, TabListItem, visible_items};
+    use crate::session_store::SavedSession;
 
-fn assignment_actions(
-    shell: &BrowserShell,
-    id: u64,
-    group_id: Option<&str>,
-    cx: &mut Context<BrowserShell>,
-) -> Vec<Stateful<Div>> {
-    let mut actions = Vec::new();
-    if shell.tab_groups.len() < MAX_TABS_PER_SPACE {
-        actions.push(action(
-            "group-create",
-            shell.localization.text("tab-group-create"),
-            cx,
-            move |shell, window, cx| {
-                shell.prompt_tab_group_name(GroupMenu::Tab(id), window, cx);
+    #[test]
+    fn collapsed_group_represents_its_active_tab_and_pinned_tabs_stay_separate() {
+        let session = SavedSession::fresh();
+        let mut tab = session.active_space().tabs[0].clone();
+        tab.group_id = Some("first".into());
+        let member = BrowserTab::from(&tab);
+        tab.runtime_id = 2;
+        tab.group_id = Some("pinned".into());
+        let pinned_member = BrowserTab::from(&tab);
+        tab.runtime_id = 3;
+        tab.pinned_url = Some("https://example.test/".into());
+        let individual_pin = BrowserTab::from(&tab);
+        tab.runtime_id = 4;
+        tab.group_id = None;
+        tab.pinned_url = None;
+        let ungrouped = BrowserTab::from(&tab);
+        let tabs = [member, pinned_member, individual_pin, ungrouped];
+        let groups = [
+            SavedTabGroup {
+                id: "first".into(),
+                name: "Research".into(),
+                theme: SpaceTheme::Forest,
+                collapsed: true,
+                pinned: false,
             },
-        ));
-    }
-    if group_id.is_some() {
-        actions.push(change_action(
-            shell,
-            "group-remove-tab",
-            shell.localization.text("tab-group-remove-tab"),
-            cx,
-            move || GroupChange::Assign {
-                tab: id,
-                group: None,
+            SavedTabGroup {
+                id: "pinned".into(),
+                name: "Work".into(),
+                theme: SpaceTheme::Ocean,
+                collapsed: false,
+                pinned: true,
             },
-        ));
-    }
-    actions.extend(
-        shell
-            .tab_groups
-            .iter()
-            .filter(|group| Some(group.id.as_str()) != group_id)
-            .map(|group| {
-                let group_id = group.id.clone();
-                change_action(
-                    shell,
-                    format!("group-assign-{group_id}"),
-                    group.name.clone(),
-                    cx,
-                    move || GroupChange::Assign {
-                        tab: id,
-                        group: Some(group_id.clone()),
-                    },
-                )
-                .text_color(rgb(group.theme.accent()))
-            }),
-    );
-    actions
-}
-
-fn group_actions(
-    shell: &BrowserShell,
-    group: &SavedTabGroup,
-    cx: &mut Context<BrowserShell>,
-) -> Vec<Stateful<Div>> {
-    let id = group.id.clone();
-    let rename_id = id.clone();
-    let pin_id = id.clone();
-    let pin_label = if group.pinned {
-        "tab-group-unpin"
-    } else {
-        "tab-group-pin"
-    };
-    let mut actions = vec![
-        action(
-            "group-rename",
-            shell.localization.text("space-rename"),
-            cx,
-            move |shell, window, cx| {
-                shell.prompt_tab_group_name(GroupMenu::Group(rename_id.clone()), window, cx);
-            },
-        ),
-        change_action(
-            shell,
-            "group-pin",
-            shell.localization.text(pin_label),
-            cx,
-            move || GroupChange::TogglePinned(pin_id.clone()),
-        ),
-    ];
-    let colors = div().id("group-colors").flex().flex_wrap().gap_1().px_2();
-    actions.push(colors.children(SpaceTheme::ALL.into_iter().map(|theme| {
-        let id = id.clone();
-        let label = shell.localization.text(match theme {
-            SpaceTheme::Slate => "tab-group-color-slate",
-            SpaceTheme::Rose => "tab-group-color-rose",
-            SpaceTheme::Lavender => "tab-group-color-lavender",
-            SpaceTheme::Ocean => "tab-group-color-ocean",
-            SpaceTheme::Forest => "tab-group-color-forest",
-            SpaceTheme::Amber => "tab-group-color-amber",
-            SpaceTheme::Charcoal => "tab-group-color-charcoal",
-            SpaceTheme::Clay => "tab-group-color-clay",
-        });
-        change_action(
-            shell,
-            format!("group-color-{theme:?}"),
-            String::new(),
-            cx,
-            move || GroupChange::SetTheme(id.clone(), theme),
-        )
-        .size(px(17.))
-        .p_0()
-        .rounded_full()
-        .bg(rgb(theme.accent()))
-        .when(group.theme == theme, |dot| {
-            dot.border_2().border_color(rgb(0xffffff))
-        })
-        .tooltip(move |_, cx| cx.new(|_| chrome::Tooltip(label.clone())).into())
-    })));
-    actions.push(change_action(
-        shell,
-        "group-dissolve",
-        shell.localization.text("tab-group-dissolve"),
-        cx,
-        move || GroupChange::Dissolve(id.clone()),
-    ));
-    actions
-}
-
-fn change_action(
-    shell: &BrowserShell,
-    id: impl Into<SharedString>,
-    label: String,
-    cx: &mut Context<BrowserShell>,
-    change: impl Fn() -> GroupChange + 'static,
-) -> Stateful<Div> {
-    let space_id = shell.space_id.clone();
-    action(id, label, cx, move |shell, _, _| {
-        shell.tab_group_menu = None;
-        shell.change_tab_group(&space_id, change());
-    })
-}
-
-fn action(
-    id: impl Into<SharedString>,
-    label: String,
-    cx: &mut Context<BrowserShell>,
-    run: impl Fn(&mut BrowserShell, &Window, &mut Context<BrowserShell>) + 'static,
-) -> Stateful<Div> {
-    div()
-        .id(ElementId::Name(id.into()))
-        .flex_shrink_0()
-        .px_2()
-        .py_1()
-        .rounded_md()
-        .min_w_0()
-        .overflow_hidden()
-        .text_ellipsis()
-        .whitespace_nowrap()
-        .cursor_pointer()
-        .hover(|style| style.bg(rgba(chrome::HOVER)))
-        .child(label)
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |shell, _, window, cx| {
-                cx.stop_propagation();
-                run(shell, window, cx);
-                cx.notify();
-            }),
-        )
-}
-
-impl BrowserShell {
-    pub(super) fn open_tab_group_menu(&mut self, menu: GroupMenu) {
-        self.space_picker_open = false;
-        self.tab_group_menu = (self.tab_group_menu.as_ref() != Some(&menu)).then_some(menu);
-    }
-
-    fn prompt_tab_group_name(
-        &mut self,
-        target: GroupMenu,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.tab_group_menu = None;
-        let (title, old_name) = match &target {
-            GroupMenu::Tab(_) => ("tab-group-create-title", ""),
-            GroupMenu::Group(id) => {
-                let Some(group) = self.tab_groups.iter().find(|group| group.id == *id) else {
-                    return;
-                };
-                ("tab-group-rename-title", group.name.as_str())
-            }
-        };
-        let space_id = self.space_id.clone();
-        let async_window = window.to_async(cx);
-        let executor = cx.foreground_executor().clone();
-        space_name_prompt::show(
-            window,
-            &self.localization.text(title),
-            old_name,
-            &self.localization.text("space-rename-save"),
-            &self.localization.text("space-cancel"),
-            move |name| {
-                let mut window = async_window.clone();
-                let space_id = space_id.clone();
-                let name = name.trim().to_owned();
-                let change = match &target {
-                    GroupMenu::Tab(tab) => GroupChange::Create { tab: *tab, name },
-                    GroupMenu::Group(id) => GroupChange::Rename(id.clone(), name),
-                };
-                executor
-                    .spawn(async move {
-                        let _ = window.update_root(|view, _, app| {
-                            if let Ok(shell) = view.downcast::<Self>() {
-                                shell.update(app, |shell, cx| {
-                                    shell.change_tab_group(&space_id, change);
-                                    cx.notify();
-                                });
-                            }
-                        });
-                    })
-                    .detach();
-            },
-        );
+        ];
+        let items = visible_items(&tabs, &groups, 1);
+        assert!(matches!(items.as_slice(), [
+            TabListItem::Group(group, false),
+            TabListItem::Tab(tab, Some(SpaceTheme::Ocean)),
+            TabListItem::Tab(ungrouped, None),
+            TabListItem::Group(active, true),
+        ] if group.id == "pinned" && tab.id == 2 && ungrouped.id == 4 && active.id == "first"));
+        assert_eq!(items.iter().position(|item| item.represents(1)), Some(3));
     }
 }

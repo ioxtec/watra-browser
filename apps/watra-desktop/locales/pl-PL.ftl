@@ -146,6 +146,7 @@ tab-group-unpin = Odepnij grupę
 tab-group-dissolve = Rozgrupuj karty
 tab-group-name-invalid = Wpisz nazwę grupy o długości od 1 do 80 znaków, bez podziału wiersza.
 tab-group-save-failed = Watra nie mogła zapisać grupy kart. Spróbuj ponownie.
+tab-group-color = Kolor grupy
 tab-group-color-slate = Łupek
 tab-group-color-rose = Róż
 tab-group-color-lavender = Lawenda

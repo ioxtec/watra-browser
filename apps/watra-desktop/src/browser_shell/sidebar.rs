@@ -8,7 +8,7 @@ use gpui::{prelude::*, *};
 use std::time::Duration;
 
 mod active_tab;
-mod groups;
+pub(super) mod groups;
 mod pinned;
 
 pub(super) use groups::GroupMenu;
@@ -107,7 +107,9 @@ pub(super) fn render(
                                 )
                             })
                             .child(spaces::dock(shell, full_width, cx))
-                            .children(groups::menu(shell, cx))
+                            .when(!shell.top_tabs, |sidebar| {
+                                sidebar.children(groups::menu(shell, cx))
+                            })
                             .when(shell.space_picker_open, |sidebar| {
                                 sidebar.child(spaces::picker(shell, cx))
                             }),
@@ -401,14 +403,15 @@ pub(super) fn tab_row(
             shell.activate_tab(id, window);
             cx.notify();
         }))
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |shell, _, _, cx| {
-                cx.stop_propagation();
-                shell.open_tab_group_menu(GroupMenu::Tab(id));
-                cx.notify();
-            }),
-        )
+        .when(!pinned, |row| {
+            row.on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    groups::open_menu(shell, GroupMenu::Tab(id), event.position, window, cx);
+                }),
+            )
+        })
         .child(
             div()
                 .flex_shrink_0()
@@ -441,24 +444,31 @@ pub(super) fn tab_row(
                 .items_center()
                 .gap(px(1.))
                 .flex_shrink_0()
-                .child(
-                    row_action(
-                        "groups",
-                        id,
-                        group.clone(),
-                        Icon::Menu,
-                        false,
-                        shell.localization.text("tab-group-options"),
+                .when(!pinned, |actions| {
+                    actions.child(
+                        row_action(
+                            "groups",
+                            id,
+                            group.clone(),
+                            Icon::Menu,
+                            false,
+                            shell.localization.text("tab-group-options"),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
+                                cx.stop_propagation();
+                                groups::open_menu(
+                                    shell,
+                                    GroupMenu::Tab(id),
+                                    event.position,
+                                    window,
+                                    cx,
+                                );
+                            }),
+                        ),
                     )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |shell, _, _, cx| {
-                            cx.stop_propagation();
-                            shell.open_tab_group_menu(GroupMenu::Tab(id));
-                            cx.notify();
-                        }),
-                    ),
-                )
+                })
                 .child(
                     row_action(
                         "pin",
@@ -505,17 +515,18 @@ pub(super) fn tab_row(
         .when(active && width.is_none(), |row| {
             row.child(shell.tab_list_scroll.measure_active_tab(id))
         });
-    groups::draggable_tab(row, shell, tab).with_animation(
-        ElementId::Name(format!("tab-selection-{id}-{active}").into()),
-        Animation::new(duration).with_easing(ease_out_quadratic),
-        move |row, progress| {
-            if active {
-                row.bg(accent.opacity(0.07 + progress * 0.085))
-            } else {
-                row
-            }
-        },
-    )
+    row.when(!pinned, |row| groups::draggable_tab(row, shell, tab))
+        .with_animation(
+            ElementId::Name(format!("tab-selection-{id}-{active}").into()),
+            Animation::new(duration).with_easing(ease_out_quadratic),
+            move |row, progress| {
+                if active {
+                    row.bg(accent.opacity(0.07 + progress * 0.085))
+                } else {
+                    row
+                }
+            },
+        )
 }
 
 fn row_action(

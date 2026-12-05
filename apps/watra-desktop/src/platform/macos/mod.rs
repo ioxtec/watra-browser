@@ -2,6 +2,7 @@ pub(crate) mod address_editor;
 pub(crate) mod application;
 pub(crate) mod cef_application;
 pub(crate) mod cef_pump;
+pub(crate) mod context_menu;
 pub(crate) mod native_find;
 pub(crate) mod native_overlay;
 pub(crate) mod renderer_host;
