@@ -8,7 +8,10 @@ use gpui::{prelude::*, *};
 use std::time::Duration;
 
 mod active_tab;
+mod groups;
 mod pinned;
+
+pub(super) use groups::GroupMenu;
 
 pub(super) use active_tab::TabListScroll;
 
@@ -84,13 +87,7 @@ pub(super) fn render(
                                         .flex_col()
                                         .gap(px(3.))
                                         .children(pinned::render(shell, full_width - 20., cx))
-                                        .children(
-                                            shell
-                                                .tabs
-                                                .iter()
-                                                .filter(|tab| tab.pinned_url.is_none())
-                                                .map(|tab| tab_row(shell, tab, None, cx)),
-                                        )
+                                        .children(groups::rows(shell, cx))
                                 },
                             ))
                             .children(
@@ -110,6 +107,7 @@ pub(super) fn render(
                                 )
                             })
                             .child(spaces::dock(shell, full_width, cx))
+                            .children(groups::menu(shell, cx))
                             .when(shell.space_picker_open, |sidebar| {
                                 sidebar.child(spaces::picker(shell, cx))
                             }),
@@ -252,6 +250,7 @@ fn space_header(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl In
             MouseButton::Left,
             cx.listener(move |shell, _, window, cx| {
                 cx.stop_propagation();
+                shell.tab_group_menu = None;
                 if shell.space_picker_open {
                     shell.space_picker_open = false;
                 } else {
@@ -340,6 +339,7 @@ pub(super) fn new_tab(
             MouseButton::Left,
             cx.listener(|shell, _, window, cx| {
                 cx.stop_propagation();
+                shell.tab_group_menu = None;
                 shell.create_tab(window);
                 cx.notify();
             }),
@@ -378,7 +378,7 @@ pub(super) fn tab_row(
     let favicon = shell.favicons.borrow().get(&id).cloned();
     let duration = Duration::from_millis(if shell.reduce_motion { 1 } else { 145 });
 
-    div()
+    let row = div()
         .id(ElementId::Name(group.clone()))
         .group(group.clone())
         .h(px(33.))
@@ -396,10 +396,16 @@ pub(super) fn tab_row(
         })
         .text_color(rgb(if active { chrome::TEXT } else { chrome::MUTED }))
         .text_size(px(12.5))
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            shell.tab_group_menu = None;
+            shell.activate_tab(id, window);
+            cx.notify();
+        }))
         .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |shell, _, window, cx| {
-                shell.activate_tab(id, window);
+            MouseButton::Right,
+            cx.listener(move |shell, _, _, cx| {
+                cx.stop_propagation();
+                shell.open_tab_group_menu(GroupMenu::Tab(id));
                 cx.notify();
             }),
         )
@@ -435,6 +441,24 @@ pub(super) fn tab_row(
                 .items_center()
                 .gap(px(1.))
                 .flex_shrink_0()
+                .child(
+                    row_action(
+                        "groups",
+                        id,
+                        group.clone(),
+                        Icon::Menu,
+                        false,
+                        shell.localization.text("tab-group-options"),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |shell, _, _, cx| {
+                            cx.stop_propagation();
+                            shell.open_tab_group_menu(GroupMenu::Tab(id));
+                            cx.notify();
+                        }),
+                    ),
+                )
                 .child(
                     row_action(
                         "pin",
@@ -480,18 +504,18 @@ pub(super) fn tab_row(
         )
         .when(active && width.is_none(), |row| {
             row.child(shell.tab_list_scroll.measure_active_tab(id))
-        })
-        .with_animation(
-            ElementId::Name(format!("tab-selection-{id}-{active}").into()),
-            Animation::new(duration).with_easing(ease_out_quadratic),
-            move |row, progress| {
-                if active {
-                    row.bg(accent.opacity(0.07 + progress * 0.085))
-                } else {
-                    row
-                }
-            },
-        )
+        });
+    groups::draggable_tab(row, shell, tab).with_animation(
+        ElementId::Name(format!("tab-selection-{id}-{active}").into()),
+        Animation::new(duration).with_easing(ease_out_quadratic),
+        move |row, progress| {
+            if active {
+                row.bg(accent.opacity(0.07 + progress * 0.085))
+            } else {
+                row
+            }
+        },
+    )
 }
 
 fn row_action(
