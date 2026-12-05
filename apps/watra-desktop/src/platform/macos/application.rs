@@ -54,6 +54,7 @@ actions!(
         OpenPageInNewTab,
         ToggleTabPin,
         ToggleTabMute,
+        ToggleSplitView,
         ReturnToPinnedAddress,
         NewTab,
         CloseTab,
@@ -140,6 +141,7 @@ fn update_front_browser(cx: &mut App, command: impl FnOnce(&mut BrowserShell, &W
             return;
         };
         let _ = browser.update(cx, |shell, window, cx| {
+            shell.activate_focused_split_pane(window);
             command(shell, window);
             cx.notify();
         });
@@ -336,6 +338,8 @@ pub(crate) fn run() {
                 ),
                 MenuItem::separator(),
                 MenuItem::action(localization.text("menu-paste-and-go"), PasteAndGo),
+                MenuItem::separator(),
+                MenuItem::action(localization.text("menu-toggle-split-view"), ToggleSplitView),
             ],
         };
         cx.set_menus(vec![watra_menu, edit_menu, navigation_menu]);
@@ -636,6 +640,9 @@ pub(crate) fn run() {
                 Some(FrontWindow::Native(front)) => front.performClose(None),
                 None => {}
             });
+        });
+        cx.on_action(|_: &ToggleSplitView, cx| {
+            update_front_browser(cx, BrowserShell::toggle_split_view)
         });
         cx.on_action(|_: &ReopenTab, cx| {
             update_front_browser(cx, BrowserShell::reopen_last_closed_tab)

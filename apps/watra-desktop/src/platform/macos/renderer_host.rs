@@ -205,6 +205,7 @@ cef::wrap_request_context_handler! {
 pub(crate) struct CefRendererHost {
     tabs: Vec<BrowserTab>,
     active_tab: Option<u64>,
+    second_pane: Option<u64>,
     focus_after_close: Option<u64>,
     address_editor: Option<AddressEditor>,
     native_find: Option<NativeFind>,
@@ -244,6 +245,7 @@ impl CefRendererHost {
         Self {
             tabs: Vec::new(),
             active_tab: None,
+            second_pane: None,
             focus_after_close: None,
             address_editor: None,
             native_find: None,
@@ -336,6 +338,9 @@ impl CefRendererHost {
     ) -> Option<Box<dyn BrowserEngine>> {
         let (mut request_context, navigation_finished) = self.context_for_space(space_id)?;
         let page = ChromeLayout::new(layout.viewport_width, layout.sidebar_width).page;
+        let page = layout
+            .split_view
+            .map_or(page, |split| split.pane(page, tab_id));
         let info = cef::WindowInfo {
             runtime_style: cef::RuntimeStyle::ALLOY,
             ..Default::default()
@@ -439,7 +444,7 @@ impl CefRendererHost {
         }
         self.tabs.push(tab);
         if activate {
-            self.activate_tab(tab_id, true);
+            self.activate_tab(tab_id, true, None);
         } else if let Some(search) = &self.native_find {
             search.raise_if_visible();
         }
@@ -498,21 +503,31 @@ impl RendererHost for CefRendererHost {
         self.create_browser(&parent, layout, space_id, tab_id, initial_url, false)
     }
 
-    fn activate_tab(&mut self, tab_id: u64, show_page: bool) {
+    fn activate_tab(&mut self, tab_id: u64, show_page: bool, second_pane: Option<(u64, bool)>) {
         if self.active_tab != Some(tab_id) || !show_page {
             self.close_find();
         }
         if self.focus_after_close != Some(tab_id) {
             self.focus_after_close = None;
         }
-        // Background browsers start hidden, so only the old and new views need updating.
+        let other_id = second_pane.map(|(id, _)| id);
         let previous = self
             .active_tab
             .filter(|id| *id != tab_id)
             .and_then(|id| self.tabs.iter().find(|tab| tab.id == id));
         let focus_page = previous.is_some_and(BrowserTab::has_page_focus);
-        if let Some(tab) = previous {
-            Self::set_tab_visible(tab, false);
+        for id in [self.active_tab, self.second_pane].into_iter().flatten() {
+            if id != tab_id
+                && Some(id) != other_id
+                && let Some(tab) = self.tabs.iter().find(|tab| tab.id == id)
+            {
+                Self::set_tab_visible(tab, false);
+            }
+        }
+        if let Some((id, visible)) = second_pane
+            && let Some(tab) = self.tabs.iter().find(|tab| tab.id == id)
+        {
+            Self::set_tab_visible(tab, visible);
         }
         if let Some(tab) = self.tabs.iter().find(|tab| tab.id == tab_id) {
             Self::set_tab_visible(tab, show_page);
@@ -527,11 +542,20 @@ impl RendererHost for CefRendererHost {
             }
         }
         self.active_tab = Some(tab_id);
+        self.second_pane = other_id;
         if self.address_editing.get()
             && let Some(address) = &self.address_editor
         {
             address.raise();
         }
+    }
+
+    fn focused_second_pane(&self) -> Option<u64> {
+        let id = self.second_pane?;
+        self.tabs
+            .iter()
+            .find(|tab| tab.id == id && tab.has_page_focus())
+            .map(|tab| tab.id)
     }
 
     fn set_tab_audio_muted(&self, tab_id: u64, muted: bool) -> bool {
@@ -622,65 +646,71 @@ impl RendererHost for CefRendererHost {
             .address_editor
             .as_ref()
             .is_some_and(|address| address.update_layout(layout));
-        let Some(tab) = self
+        let active = self.active_tab;
+        let second_pane = self.second_pane;
+        for tab in self
             .tabs
             .iter_mut()
-            .find(|tab| Some(tab.id) == self.active_tab)
-        else {
-            return;
-        };
-        let Some(host) = tab.browser.host() else {
-            return;
-        };
-        let view = host.window_handle() as id;
-        if view.is_null() {
-            return;
-        }
-        let native_view = unsafe { &*view.cast::<objc2_app_kit::NSView>() };
-        if restore_page_focus
-            && !native_view.isHidden()
-            && !self
-                .native_find
-                .as_ref()
-                .is_some_and(NativeFind::is_visible)
+            .filter(|tab| Some(tab.id) == active || Some(tab.id) == second_pane)
         {
-            host.set_focus(1);
-        }
-        let Some(parent) = (unsafe { native_view.superview() }) else {
-            return;
-        };
-        let bounds = parent.bounds();
-        let page = ChromeLayout::new(bounds.size.width as f32, layout.sidebar_width).page;
-        let y = if parent.isFlipped() {
-            TOOLBAR_HEIGHT
-        } else {
-            PAGE_INSET
-        };
-        let frame = objc2_foundation::NSRect::new(
-            NSPoint::new(
-                bounds.origin.x + f64::from(page.left),
-                bounds.origin.y + f64::from(y),
-            ),
-            NSSize::new(
-                f64::from(page.width),
-                (bounds.size.height - f64::from(TOOLBAR_HEIGHT + PAGE_INSET)).max(1.),
-            ),
-        );
-        if tab.frame == Some(frame) {
-            return;
-        }
-        if tab.frame.is_none() {
-            unsafe { view.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable) };
-            native_view.setWantsLayer(true);
-            if let Some(layer) = native_view.layer() {
-                unsafe {
-                    let _: () = objc2::msg_send![&*layer, setCornerRadius: f64::from(PAGE_RADIUS)];
-                }
-                layer.setMasksToBounds(true);
+            let Some(host) = tab.browser.host() else {
+                continue;
+            };
+            let view = host.window_handle() as id;
+            if view.is_null() {
+                continue;
             }
+            let native_view = unsafe { &*view.cast::<objc2_app_kit::NSView>() };
+            if restore_page_focus
+                && Some(tab.id) == active
+                && !native_view.isHidden()
+                && !self
+                    .native_find
+                    .as_ref()
+                    .is_some_and(NativeFind::is_visible)
+            {
+                host.set_focus(1);
+            }
+            let Some(parent) = (unsafe { native_view.superview() }) else {
+                continue;
+            };
+            let bounds = parent.bounds();
+            let page = ChromeLayout::new(bounds.size.width as f32, layout.sidebar_width).page;
+            let page = layout
+                .split_view
+                .map_or(page, |split| split.pane(page, tab.id));
+            let y = if parent.isFlipped() {
+                TOOLBAR_HEIGHT
+            } else {
+                PAGE_INSET
+            };
+            let frame = objc2_foundation::NSRect::new(
+                NSPoint::new(
+                    bounds.origin.x + f64::from(page.left),
+                    bounds.origin.y + f64::from(y),
+                ),
+                NSSize::new(
+                    f64::from(page.width),
+                    (bounds.size.height - f64::from(TOOLBAR_HEIGHT + PAGE_INSET)).max(1.),
+                ),
+            );
+            if tab.frame == Some(frame) {
+                continue;
+            }
+            if tab.frame.is_none() {
+                unsafe { view.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable) };
+                native_view.setWantsLayer(true);
+                if let Some(layer) = native_view.layer() {
+                    unsafe {
+                        let _: () =
+                            objc2::msg_send![&*layer, setCornerRadius: f64::from(PAGE_RADIUS)];
+                    }
+                    layer.setMasksToBounds(true);
+                }
+            }
+            native_view.setFrame(frame);
+            tab.frame = Some(frame);
         }
-        native_view.setFrame(frame);
-        tab.frame = Some(frame);
     }
 
     fn focus_address(&self, candidates: Vec<AddressCandidate>, tabs_only: bool) {
@@ -751,6 +781,7 @@ impl RendererHost for CefRendererHost {
         self.space_contexts.clear();
         self.context_retry_after.clear();
         self.active_tab = None;
+        self.second_pane = None;
         self.focus_after_close = None;
     }
 }

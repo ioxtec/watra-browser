@@ -14,6 +14,7 @@ mod renderer_host;
 mod session_store;
 mod settings;
 mod space_appearance;
+mod split_view;
 
 #[cfg(target_os = "macos")]
 pub(crate) use platform::{cef_application, cef_pump, window_chrome};

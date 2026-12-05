@@ -132,3 +132,8 @@ find-count = Number of matches
 find-next = Next match
 find-previous = Previous match
 find-close = Close search
+
+menu-toggle-split-view = Toggle Split View
+split-view-with-tab = Show beside the current tab
+split-view-resize = Resize split panes
+split-view-save-failed = Watra couldn't save Split View. Try again.

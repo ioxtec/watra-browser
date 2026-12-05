@@ -1,4 +1,5 @@
 use crate::space_appearance::SpaceAppearance;
+use crate::split_view::SplitView;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashSet, VecDeque},
@@ -54,6 +55,8 @@ pub(crate) struct SavedSpace {
     #[serde(default)]
     pub(crate) appearance: SpaceAppearance,
     pub(crate) active_tab_id: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) split_view: Option<SplitView>,
     pub(crate) tabs: Vec<SavedTab>,
     #[serde(default)]
     pub(crate) recently_closed: Vec<SavedClosedTab>,
@@ -91,6 +94,7 @@ impl SavedSession {
                 name: "Default".into(),
                 appearance: SpaceAppearance::default(),
                 active_tab_id: 1,
+                split_view: None,
                 tabs: vec![SavedTab {
                     id: Uuid::new_v4().to_string(),
                     runtime_id: 1,
@@ -141,6 +145,11 @@ impl SavedSession {
                             .tabs
                             .iter()
                             .any(|tab| tab.runtime_id == space.active_tab_id)
+                        && space.split_view.is_none_or(|split| {
+                            split.valid(space.active_tab_id, |id| {
+                                space.tabs.iter().any(|tab| tab.runtime_id == id)
+                            })
+                        })
                         && space.tabs.iter().all(|tab| {
                             Uuid::parse_str(&tab.id).is_ok()
                                 && tab.runtime_id < self.next_tab_id
@@ -700,6 +709,37 @@ mod tests {
     }
 
     #[test]
+    fn split_view_requires_distinct_tabs_in_its_own_space() {
+        let mut session = SavedSession::fresh();
+        let mut tab = session.spaces[0].tabs[0].clone();
+        tab.id = Uuid::new_v4().to_string();
+        tab.runtime_id = 2;
+        session.next_tab_id = 3;
+        session.spaces[0].tabs.push(tab);
+        let legacy = serde_json::to_value(&session).unwrap();
+        assert!(legacy["spaces"][0].get("split_view").is_none());
+        assert_eq!(
+            serde_json::from_value::<SavedSession>(legacy).unwrap(),
+            session
+        );
+        session.spaces[0].split_view = Some(SplitView::new(1, 2));
+        let snapshot = serde_json::to_vec(&session).unwrap();
+        assert_eq!(parse_snapshot(&snapshot), Some(session.clone()));
+        session.spaces[0].split_view = Some(SplitView::new(1, 1));
+        assert!(session.validate().is_err());
+        session.spaces[0].split_view = Some(SplitView::new(1, 2));
+        let mut other = session.spaces[0].clone();
+        other.id = Uuid::new_v4().to_string();
+        other.active_tab_id = 2;
+        other.tabs = vec![session.spaces[0].tabs.pop().unwrap()];
+        other.split_view = None;
+        session.spaces.push(other);
+        assert!(session.validate().is_err());
+        session.spaces[0].split_view = None;
+        session.validate().unwrap();
+    }
+
+    #[test]
     fn accepts_multiple_spaces_with_distinct_tabs() {
         let mut session = SavedSession::fresh();
         let second = SavedSpace {
@@ -707,6 +747,7 @@ mod tests {
             name: "Work".into(),
             appearance: SpaceAppearance::default(),
             active_tab_id: 2,
+            split_view: None,
             tabs: vec![SavedTab {
                 id: Uuid::new_v4().to_string(),
                 runtime_id: 2,

@@ -132,3 +132,8 @@ find-count = Liczba wyników
 find-next = Następny wynik
 find-previous = Poprzedni wynik
 find-close = Zamknij wyszukiwanie
+
+menu-toggle-split-view = Przełącz widok podzielony
+split-view-with-tab = Pokaż obok bieżącej karty
+split-view-resize = Zmień szerokość paneli
+split-view-save-failed = Watra nie mogła zapisać widoku podzielonego. Spróbuj ponownie.

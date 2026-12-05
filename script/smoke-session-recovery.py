@@ -137,6 +137,16 @@ def serve_fixture(*, storage="cookies"):
             pass
 
         def do_GET(self):
+            if storage == "split-view" and self.path in ("/seed", "/left", "/right", "/other"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                if self.path == "/seed":
+                    self.send_header("Set-Cookie", "watra_persistent=split; Path=/; Max-Age=3600")
+                self.end_headers()
+                self.wfile.write(b"<!doctype html><title>Split View fixture</title>")
+                state["reports"].put((self.path, self.headers.get("Cookie", "")))
+                return
             if storage == "navigation" and self.path in (
                 "/", "/advance", "/advance-location", "/advance-failure", "/redirect", "/visited", "/slow", "/dropped",
             ):
@@ -807,6 +817,47 @@ def exercise_site_storage(executable, storage, expected_report):
         print(f"Both spaces restored their own {storage} data for the same origin", flush=True)
 
 
+def exercise_split_view(executable):
+    with TemporaryDirectory(prefix="watra-split-recovery-") as temporary, serve_fixture(storage="split-view") as (url, state):
+        root = Path(temporary).resolve()
+        directory = root / "Development"
+        profile, second_space = seed_session(directory, url + "seed")
+        with run_app(executable, root, "seed") as process:
+            if await_report(state["reports"], process)[0] != "/seed":
+                raise RuntimeError("The split fixture did not seed its first Space")
+            time.sleep(2)
+        if "watra_persistent" not in read_cookie_names(profile):
+            raise RuntimeError("The split fixture's cookie did not reach disk")
+
+        latest = max(directory.glob("session-*.json"))
+        generation = int(latest.stem.removeprefix("session-"))
+        session = json.loads(latest.read_text())
+        first, second = session["spaces"]
+        first["tabs"][0]["url"] = url + "left"
+        first["tabs"].append(dict(id=str(uuid4()), runtime_id=3, title="Right", url=url + "right"))
+        first["split_view"] = dict(left=1, right=3, left_share=60)
+        second["tabs"][0]["url"] = url + "other"
+        session["next_tab_id"] = 4
+        write_snapshot(directory, generation + 1, session)
+
+        for phase in ("split", "split-restarted"):
+            with run_app(executable, root, phase) as process:
+                readings = dict(await_report(state["reports"], process) for _ in range(2))
+            if set(readings) != {"/left", "/right"} or any(
+                value != "watra_persistent=split" for value in readings.values()
+            ):
+                raise RuntimeError(f"Both panes must load with their Space's cookie: {readings}")
+            restored = json.loads(max(directory.glob("session-*.json")).read_text())
+            if restored["spaces"][0].get("split_view") != first["split_view"]:
+                raise RuntimeError("Forced restart lost the split pair or its divider position")
+
+        select_space(directory, second_space)
+        with run_app(executable, root, "other-space") as process:
+            if await_report(state["reports"], process) != ("/other", ""):
+                raise RuntimeError("The other Space received a pane or a cookie from Split View")
+        print("Both split panes restored in their original Space and kept its cookie isolated", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path, help="debug Watra .app built by script/build_and_run.sh --build-only")
@@ -823,6 +874,7 @@ def main():
         ("--navigation", "check the early checkpoint for a page with resources still loading", exercise_navigation),
         ("--history-titles", "check that reloading a URL keeps both history titles", exercise_history_titles),
         ("--renderer-crash", "check recovery after stopping the selected page renderer", exercise_renderer_crash),
+        ("--split-view", "check Split View restores both panes within their original Space", exercise_split_view),
         (
             "--http-cache", "check HTTP cache recovery and isolation across two spaces",
             lambda executable: exercise_site_storage(

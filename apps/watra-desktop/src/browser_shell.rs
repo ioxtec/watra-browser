@@ -10,6 +10,7 @@ mod sidebar;
 #[path = "platform/macos/sidebar_tracking.rs"]
 mod sidebar_tracking;
 mod spaces;
+mod split_view;
 mod tab_closing;
 mod tab_order;
 mod toolbar;
@@ -31,6 +32,7 @@ use crate::{
         SavedSpace, SavedTab, SessionPersistence,
     },
     space_appearance::{SpaceAppearance, SpaceIcon, SpaceTheme},
+    split_view::SplitView,
 };
 use gpui::{prelude::*, *};
 use raw_window_handle::HasWindowHandle;
@@ -65,6 +67,7 @@ struct BrowserSpace {
     name: String,
     appearance: SpaceAppearance,
     active_tab: u64,
+    split_view: Option<SplitView>,
     tabs: Vec<BrowserTab>,
     recently_closed: Vec<SavedClosedTab>,
     tab_list_scroll: sidebar::TabListScroll,
@@ -77,6 +80,7 @@ impl From<&SavedSpace> for BrowserSpace {
             name: saved.name.clone(),
             appearance: saved.appearance,
             active_tab: saved.active_tab_id,
+            split_view: saved.split_view,
             tabs: saved.tabs.iter().map(BrowserTab::from).collect(),
             recently_closed: saved.recently_closed.clone(),
             tab_list_scroll: sidebar::TabListScroll::default(),
@@ -160,6 +164,8 @@ pub(crate) struct BrowserShell {
     pub(crate) tabs: Vec<BrowserTab>,
     recently_closed: Vec<SavedClosedTab>,
     pub(crate) active_tab: u64,
+    split_view: Option<SplitView>,
+    split_drag_origin: Option<SplitView>,
     next_tab_id: u64,
     profile_id: String,
     history: Option<Rc<HistoryStore>>,
@@ -259,6 +265,8 @@ impl BrowserShell {
             tabs,
             recently_closed: space.recently_closed.clone(),
             active_tab: space.active_tab_id,
+            split_view: space.split_view,
+            split_drag_origin: None,
             next_tab_id: saved.next_tab_id,
             profile_id: saved.profile_id.clone(),
             history,
@@ -401,7 +409,9 @@ impl BrowserShell {
             )
         {
             *self.navigation_core.borrow_mut() = Some(watra_core::BrowserCore::new(engine));
+            self.show_active_tab();
         }
+        self.prepare_split_partner(window);
         self.renderer.sync_layout(handle.as_raw(), layout);
     }
 
@@ -418,6 +428,7 @@ impl BrowserShell {
             viewport_width: f32::from(window.viewport_size().width),
             viewport_height: f32::from(window.viewport_size().height),
             sidebar_width: self.visible_sidebar_width(f32::from(window.viewport_size().width)),
+            split_view: self.split_view,
         }
     }
 
@@ -592,6 +603,7 @@ impl BrowserShell {
             session.next_tab_id = next_tab_id;
             let space = session.active_space_mut();
             space.active_tab_id = id;
+            space.split_view = None;
             if let Some(title) = &previous_title {
                 space.tabs[current_index].title.clone_from(title);
             }
@@ -617,12 +629,14 @@ impl BrowserShell {
             self.recently_closed.remove(index);
         }
         self.active_tab = id;
+        self.split_view = None;
+        self.split_drag_origin = None;
         let address_was_editing = self.address_editing.get();
         self.dismiss_address_editor();
         self.initialize_renderer(window);
         if self.navigation_core.borrow().is_none() {
             // Hide the previous page while retrying browser creation for the selected tab.
-            self.renderer.activate_tab(id, true);
+            self.show_active_tab();
         }
         if let Some(url) = url {
             self.address_url = address_display::format(url, &self.localization.text("new-tab"));
@@ -779,6 +793,7 @@ impl BrowserShell {
             name,
             appearance: SpaceAppearance::for_new_space(self.space_order.len()),
             active_tab_id: id,
+            split_view: None,
             tabs: vec![self.new_tab_record(id, None, None)],
             recently_closed: Vec::new(),
         };
@@ -889,6 +904,7 @@ impl BrowserShell {
                 name: std::mem::replace(&mut self.space_name, target.name),
                 appearance: std::mem::replace(&mut self.appearance, target.appearance),
                 active_tab: std::mem::replace(&mut self.active_tab, target.active_tab),
+                split_view: std::mem::replace(&mut self.split_view, target.split_view),
                 tabs: std::mem::replace(&mut self.tabs, target.tabs),
                 recently_closed: std::mem::replace(
                     &mut self.recently_closed,
@@ -900,6 +916,7 @@ impl BrowserShell {
                 ),
             },
         );
+        self.split_drag_origin = None;
         *self.navigation_core.borrow_mut() = self.tabs[tab_index].session.take();
         if self.space_appearance_save_failed() {
             self.session_save_error = None;
@@ -1128,6 +1145,13 @@ impl BrowserShell {
         let next = &mut self.tabs[next_index];
         *self.navigation_core.borrow_mut() = next.session.take();
         self.active_tab = tab_id;
+        if self
+            .split_view
+            .is_some_and(|split| split.other(tab_id).is_none())
+        {
+            self.split_view = None;
+            self.split_drag_origin = None;
+        }
         self.address_url = self.display_current_url();
         self.show_active_tab();
         self.set_renderer_current_address();
@@ -1150,8 +1174,16 @@ impl BrowserShell {
     }
 
     fn show_active_tab(&mut self) {
-        self.renderer
-            .activate_tab(self.active_tab, !self.active_renderer_stopped());
+        let second_pane = self
+            .split_view
+            .and_then(|split| split.other(self.active_tab))
+            .and_then(|id| self.tabs.iter().find(|tab| tab.id == id))
+            .map(|tab| (tab.id, !tab.renderer_stopped));
+        self.renderer.activate_tab(
+            self.active_tab,
+            !self.active_renderer_stopped(),
+            second_pane,
+        );
     }
 
     pub(crate) fn update_renderer_availability(&mut self, tab_id: u64, available: bool) -> bool {
@@ -1174,11 +1206,14 @@ impl BrowserShell {
         tab.renderer_stopped = stopped;
         let state = if available { "ready" } else { "stopped" };
         crate::diagnostics::event(&format!("tab.renderer.{state} id={tab_id}"));
-        let active = tab_id == self.active_tab;
-        if active {
+        let visible = tab_id == self.active_tab
+            || self
+                .split_view
+                .is_some_and(|split| split.other(tab_id).is_some());
+        if visible {
             self.show_active_tab();
         }
-        active
+        visible
     }
 
     pub(crate) fn switch_tab_relative(&mut self, direction: isize, window: &Window) {
@@ -1315,12 +1350,14 @@ impl BrowserShell {
                           name: &str,
                           appearance: SpaceAppearance,
                           active_tab_id: u64,
+                          split_view: Option<SplitView>,
                           tabs: &[BrowserTab],
                           recently_closed: &[SavedClosedTab]| SavedSpace {
             id: id.to_owned(),
             name: name.to_owned(),
             appearance,
             active_tab_id,
+            split_view,
             tabs: tabs
                 .iter()
                 .map(|tab| SavedTab {
@@ -1348,6 +1385,7 @@ impl BrowserShell {
                         &self.space_name,
                         self.appearance,
                         self.active_tab,
+                        self.split_drag_origin.or(self.split_view),
                         &self.tabs,
                         &self.recently_closed,
                     ))
@@ -1361,6 +1399,7 @@ impl BrowserShell {
                                 &space.name,
                                 space.appearance,
                                 space.active_tab,
+                                space.split_view,
                                 &space.tabs,
                                 &space.recently_closed,
                             )

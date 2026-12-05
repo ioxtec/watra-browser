@@ -23,8 +23,12 @@ impl BrowserShell {
             (None, self.next_tab_id)
         };
         let was_active = tab_id == self.active_tab;
+        let split_partner = self.split_view.and_then(|split| split.other(tab_id));
+        let next_split = self.split_view.filter(|_| split_partner.is_none());
         let active_tab = if let Some(tab) = &replacement {
             tab.runtime_id
+        } else if was_active && let Some(partner) = split_partner {
+            partner
         } else if was_active {
             let next_index = if index + 1 < self.tabs.len() {
                 index + 1
@@ -49,6 +53,7 @@ impl BrowserShell {
             space.tabs.remove(index);
             space.tabs.extend(replacement.iter().cloned());
             space.active_tab_id = active_tab;
+            space.split_view = next_split;
             if let Some(tabs) = &recently_closed {
                 space.recently_closed.clone_from(tabs);
             }
@@ -77,10 +82,17 @@ impl BrowserShell {
             self.tabs.push(BrowserTab::from(tab));
             self.next_tab_id = next_tab_id;
         }
+        self.split_view = next_split;
+        if split_partner.is_some() {
+            self.split_drag_origin = None;
+        }
         if was_active {
-            let next_index = index.min(self.tabs.len() - 1);
             self.active_tab = active_tab;
-            *self.navigation_core.borrow_mut() = self.tabs[next_index].session.take();
+            *self.navigation_core.borrow_mut() = self
+                .tabs
+                .iter_mut()
+                .find(|tab| tab.id == active_tab)
+                .and_then(|tab| tab.session.take());
             self.show_active_tab();
             self.address_url = self.display_current_url();
             self.set_renderer_current_address();
@@ -92,6 +104,11 @@ impl BrowserShell {
             if replacement.is_some() {
                 self.focus_address();
             }
+        } else if split_partner.is_some() {
+            self.show_active_tab();
+        }
+        if split_partner.is_some() {
+            self.sync_renderer_layout(window);
         }
     }
 
@@ -127,10 +144,18 @@ impl BrowserShell {
             .chain(self.recently_closed.iter().cloned())
             .take(MAX_RECENTLY_CLOSED_TABS)
             .collect::<Vec<_>>();
+        let next_split = self.split_view.filter(|split| {
+            split.other(active_tab).is_some_and(|id| {
+                self.tabs
+                    .iter()
+                    .any(|tab| tab.id == id && keep_tab(id, tab.pinned_url.is_some()))
+            })
+        });
         self.session_save_error = None;
         if let Some(store) = &self.session_store {
             let mut session = self.saved_session();
             let space = session.active_space_mut();
+            space.split_view = next_split;
             space
                 .tabs
                 .retain(|tab| keep_tab(tab.runtime_id, tab.pinned_url.is_some()));
@@ -155,6 +180,11 @@ impl BrowserShell {
             .pending_tab_id
             .filter(|id| self.tabs.iter().any(|tab| tab.id == *id));
         self.recently_closed = recently_closed;
+        if self.split_view != next_split {
+            self.split_view = next_split;
+            self.split_drag_origin = None;
+            self.show_active_tab();
+        }
     }
 
     fn closed_tab_record(&self, tab: &BrowserTab) -> Option<SavedClosedTab> {

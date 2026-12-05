@@ -39,6 +39,7 @@ pub(super) enum Icon {
     Site,
     Insecure,
     Tab,
+    Split,
     Pin,
     AudioMuted,
     Close,
@@ -130,6 +131,15 @@ pub(super) fn icon(icon: Icon, color: impl Into<Hsla>) -> impl IntoElement {
                     path.curve_to(p(4., 3.), p(3., 3.));
                     path.move_to(p(3., 6.));
                     path.line_to(p(13., 6.));
+                }
+                Icon::Split => {
+                    path.move_to(p(2., 4.));
+                    path.line_to(p(14., 4.));
+                    path.line_to(p(14., 12.));
+                    path.line_to(p(2., 12.));
+                    path.close();
+                    path.move_to(p(8., 4.));
+                    path.line_to(p(8., 12.));
                 }
                 Icon::Pin => {
                     path.move_to(p(5., 3.));

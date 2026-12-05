@@ -3,7 +3,10 @@ use super::{
     chrome::{self, Icon, Tooltip},
     spaces,
 };
-use crate::address_layout::{PAGE_INSET, PAGE_RADIUS};
+use crate::{
+    address_layout::{ChromeLayout, PAGE_INSET, PAGE_RADIUS},
+    split_view::DIVIDER_WIDTH,
+};
 use gpui::{prelude::*, *};
 use std::time::Duration;
 
@@ -163,32 +166,79 @@ pub(super) fn render(
                 .h_full()
                 .px(px(PAGE_INSET))
                 .pb(px(PAGE_INSET))
-                .child(
-                    div()
-                        .size_full()
-                        .rounded(px(PAGE_RADIUS))
-                        .bg(rgb(shell.appearance.theme.background()))
-                        .border_1()
-                        .border_color(rgba(chrome::LINE))
-                        .shadow_md()
-                        .when(shell.active_renderer_stopped(), |page| {
-                            page.child(renderer_recovery(shell, cx))
-                        })
-                        .children(storage_issue.filter(|_| !has_page).map(|name| {
-                            div()
+                .flex()
+                .map(|page| {
+                    if let Some(split) = shell.split_view {
+                        let (left, _) =
+                            split.panes(ChromeLayout::new(viewport_width, sidebar_width).page);
+                        page.child(page_surface(shell, split.left, cx).w(px(left.width)))
+                            .child(split_divider(shell, cx))
+                            .child(page_surface(shell, split.right, cx).flex_1().min_w_0())
+                    } else {
+                        page.child(
+                            page_surface(shell, shell.active_tab, cx)
                                 .size_full()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .px_4()
-                                .child(space_notice(name).max_w(px(360.)).px_4().py_3())
-                        })),
-                ),
+                                .children(storage_issue.filter(|_| !has_page).map(|name| {
+                                    div()
+                                        .size_full()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .px_4()
+                                        .child(space_notice(name).max_w(px(360.)).px_4().py_3())
+                                })),
+                        )
+                    }
+                }),
         )
 }
 
-fn renderer_recovery(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl IntoElement {
-    let tab_id = shell.active_tab;
+fn page_surface(shell: &BrowserShell, tab_id: u64, cx: &mut Context<BrowserShell>) -> Div {
+    div()
+        .h_full()
+        .rounded(px(PAGE_RADIUS))
+        .bg(rgb(shell.appearance.theme.background()))
+        .border_1()
+        .border_color(rgba(chrome::LINE))
+        .shadow_md()
+        .when(
+            shell
+                .tabs
+                .iter()
+                .any(|tab| tab.id == tab_id && tab.renderer_stopped),
+            |page| page.child(renderer_recovery(shell, tab_id, cx)),
+        )
+}
+
+fn split_divider(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl IntoElement {
+    let accent = chrome::tint(shell.appearance.theme.accent(), 0.5);
+    let label = shell.localization.text("split-view-resize");
+    div()
+        .id("split-divider")
+        .w(px(DIVIDER_WIDTH))
+        .flex_shrink_0()
+        .h_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor(CursorStyle::ResizeLeftRight)
+        .tooltip(move |_, cx| cx.new(|_| Tooltip(label.clone())).into())
+        .child(div().w(px(2.)).h(px(32.)).rounded_full().bg(accent))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|shell, _, _, cx| {
+                cx.stop_propagation();
+                shell.begin_split_resize();
+                cx.notify();
+            }),
+        )
+}
+
+fn renderer_recovery(
+    shell: &BrowserShell,
+    tab_id: u64,
+    cx: &mut Context<BrowserShell>,
+) -> impl IntoElement {
     div()
         .size_full()
         .flex()
@@ -200,7 +250,7 @@ fn renderer_recovery(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
         .child(shell.localization.text("page-renderer-stopped"))
         .child(
             div()
-                .id("recover-page")
+                .id(ElementId::Name(format!("recover-page-{tab_id}").into()))
                 .rounded_md()
                 .border_1()
                 .border_color(rgba(chrome::LINE))
@@ -211,7 +261,13 @@ fn renderer_recovery(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
                 .py_2()
                 .text_sm()
                 .child(shell.localization.text("toolbar-reload"))
-                .on_click(cx.listener(move |shell, _, _, _| {
+                .on_click(cx.listener(move |shell, _, window, _| {
+                    if shell
+                        .split_view
+                        .is_some_and(|split| split.other(tab_id).is_some())
+                    {
+                        shell.activate_tab(tab_id, window);
+                    }
                     if shell.active_tab == tab_id && shell.active_renderer_stopped() {
                         shell.reload_page();
                     }
@@ -416,6 +472,28 @@ fn tab_row(
                 .items_center()
                 .gap(px(1.))
                 .flex_shrink_0()
+                .when(!active, |actions| {
+                    actions.child(
+                        row_action(
+                            "split",
+                            id,
+                            group.clone(),
+                            Icon::Split,
+                            shell
+                                .split_view
+                                .is_some_and(|split| split.other(id).is_some()),
+                            shell.localization.text("split-view-with-tab"),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |shell, _, window, cx| {
+                                cx.stop_propagation();
+                                shell.split_with(id, window);
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                })
                 .child(
                     row_action(
                         "pin",

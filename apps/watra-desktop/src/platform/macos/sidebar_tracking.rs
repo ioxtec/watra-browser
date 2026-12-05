@@ -62,6 +62,7 @@ pub(crate) fn spawn(
                         let pressed = left_pressed && !was_pressed;
                         was_pressed = left_pressed;
                         if native_window.isKeyWindow() {
+                            redraw |= shell.activate_focused_split_pane(window);
                             let mouse = native_window.mouseLocationOutsideOfEventStream();
                             let position = view.convertPoint_fromView(
                                 objc2_foundation::NSPoint::new(mouse.x, mouse.y),
@@ -84,6 +85,11 @@ pub(crate) fn spawn(
                                 pressed,
                             );
                         } else {
+                            redraw |= shell.track_split_resize(
+                                0.,
+                                f32::from(window.viewport_size().width),
+                                false,
+                            );
                             redraw |= shell.resizing_sidebar
                                 || shell.divider_hovered
                                 || shell.address_hovered;
@@ -173,7 +179,7 @@ fn track_pointer(
     let chrome = ChromeLayout::new(width, sidebar_width);
     let in_bar = (chrome.bar.left..=chrome.bar.right()).contains(&x)
         && (BAR_TOP..=BAR_TOP + BAR_HEIGHT).contains(&y);
-    let mut redraw = false;
+    let mut redraw = shell.track_split_resize(x, width, left_pressed);
     if shell.address_editing.get() && pressed && !shell.address_focus_pending {
         let editor = chrome.editor(1., shell.renderer.address_extra_rows());
         let in_editor = (editor.horizontal.left..=editor.horizontal.right()).contains(&x)

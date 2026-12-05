@@ -1,4 +1,6 @@
-use crate::{address_suggestions::AddressCandidate, space_appearance::SpaceTheme};
+use crate::{
+    address_suggestions::AddressCandidate, space_appearance::SpaceTheme, split_view::SplitView,
+};
 use gpui::{App, Window};
 use raw_window_handle::RawWindowHandle;
 use watra_engine_api::BrowserEngine;
@@ -8,6 +10,7 @@ pub(crate) struct RendererLayout {
     pub(crate) viewport_width: f32,
     pub(crate) viewport_height: f32,
     pub(crate) sidebar_width: f32,
+    pub(crate) split_view: Option<SplitView>,
 }
 
 /// Native surface lifecycle boundary between shared UI and rendering backends.
@@ -30,7 +33,8 @@ pub(crate) trait RendererHost {
         tab_id: u64,
         initial_url: &str,
     ) -> Option<Box<dyn BrowserEngine>>;
-    fn activate_tab(&mut self, tab_id: u64, show_page: bool);
+    fn activate_tab(&mut self, tab_id: u64, show_page: bool, second_pane: Option<(u64, bool)>);
+    fn focused_second_pane(&self) -> Option<u64>;
     fn set_tab_audio_muted(&self, tab_id: u64, muted: bool) -> bool;
     fn close_tab(
         &mut self,
