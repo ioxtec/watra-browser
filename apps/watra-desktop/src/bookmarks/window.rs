@@ -161,6 +161,35 @@ enum TextInput {
 }
 
 impl BookmarksView {
+    fn export_html(&self, window: &Window, cx: &mut Context<Self>) {
+        let home = std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_default();
+        let receiver = cx.prompt_for_new_path(&home, Some("Watra Bookmarks.html"));
+        let html = super::transfer::export_html(&self.bookmarks, &self.folders);
+        cx.spawn_in(window, async move |view, cx| {
+            let result = match receiver.await {
+                Ok(Ok(Some(path))) => {
+                    cx.background_spawn(async move { super::transfer::write_html(&path, &html) })
+                        .await
+                }
+                Ok(Ok(None)) => return,
+                Ok(Err(_)) | Err(_) => {
+                    Err(std::io::Error::other("Could not select an export path"))
+                }
+            };
+            let _ = view.update_in(cx, |view, _, cx| {
+                view.status = Some(if result.is_ok() {
+                    "bookmarks-exported"
+                } else {
+                    "bookmarks-export-failed"
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn reload(&mut self) {
         let Some(store) = self.store.as_deref() else {
             self.read_failed = true;
@@ -450,6 +479,15 @@ impl Render for BookmarksView {
                         view.text_input(TextInput::Search, window, cx)
                     })),
                 );
+        }
+        if !self.read_failed {
+            header = header.child(
+                button(
+                    "export-bookmarks",
+                    self.localization.text("bookmarks-export"),
+                )
+                .on_click(cx.listener(|view, _, window, cx| view.export_html(window, cx))),
+            );
         }
         layout = layout.child(header);
         if self.read_failed {

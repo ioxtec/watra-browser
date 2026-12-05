@@ -169,6 +169,7 @@ impl BookmarkStore {
 
 mod bar;
 mod folders;
+mod transfer;
 mod window;
 
 pub(crate) use bar::BookmarkBar;
