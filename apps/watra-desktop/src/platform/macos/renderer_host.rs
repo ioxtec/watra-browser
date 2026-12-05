@@ -2,6 +2,7 @@
 #![allow(unsafe_code)]
 
 use super::native_find::{FindLabels, FindSession, NativeFind};
+use super::picture_in_picture::{self, Activity, Mode};
 use crate::{
     address_layout::{ChromeLayout, PAGE_INSET, PAGE_RADIUS, TOOLBAR_HEIGHT},
     address_suggestions::{AddressAction, AddressCandidate},
@@ -48,6 +49,7 @@ struct BrowserTab {
     browser: Browser,
     frame: Option<objc2_foundation::NSRect>,
     lifetime: Rc<TabLifetime>,
+    picture_in_picture: Option<cef::Registration>,
 }
 
 impl BrowserTab {
@@ -205,8 +207,7 @@ cef::wrap_request_context_handler! {
 pub(crate) struct CefRendererHost {
     tabs: Vec<BrowserTab>,
     active_tab: Option<u64>,
-    picture_in_picture: Option<cef::Registration>,
-    picture_in_picture_source: Rc<Cell<Option<u64>>>,
+    picture_in_picture_activity: Rc<Activity>,
     focus_after_close: Option<u64>,
     address_editor: Option<AddressEditor>,
     native_find: Option<NativeFind>,
@@ -246,8 +247,7 @@ impl CefRendererHost {
         Self {
             tabs: Vec::new(),
             active_tab: None,
-            picture_in_picture: None,
-            picture_in_picture_source: Rc::default(),
+            picture_in_picture_activity: Rc::default(),
             focus_after_close: None,
             address_editor: None,
             native_find: None,
@@ -429,6 +429,7 @@ impl CefRendererHost {
             browser: browser.clone(),
             frame: None,
             lifetime,
+            picture_in_picture: None,
         };
         if !activate {
             Self::set_tab_visible(&tab, false);
@@ -455,6 +456,18 @@ impl CefRendererHost {
     fn set_tab_visible(tab: &BrowserTab, visible: bool) {
         if let Some(view) = tab.view() {
             view.setHidden(!visible);
+        }
+    }
+    fn run_picture_in_picture(&mut self, tab_id: u64, mode: Mode) {
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id)
+            && let Some(registration) = picture_in_picture::run(
+                &tab.browser,
+                tab_id,
+                self.picture_in_picture_activity.clone(),
+                mode,
+            )
+        {
+            tab.picture_in_picture = Some(registration);
         }
     }
 }
@@ -504,7 +517,6 @@ impl RendererHost for CefRendererHost {
 
     fn activate_tab(&mut self, tab_id: u64, show_page: bool) {
         if self.active_tab != Some(tab_id) || !show_page {
-            self.picture_in_picture = None;
             self.close_find();
         }
         if self.focus_after_close != Some(tab_id) {
@@ -515,6 +527,16 @@ impl RendererHost for CefRendererHost {
             .active_tab
             .filter(|id| *id != tab_id)
             .and_then(|id| self.tabs.iter().find(|tab| tab.id == id));
+        let auto_source = previous
+            .filter(|previous| {
+                show_page
+                    && self.picture_in_picture_activity.can_start_automatically()
+                    && self
+                        .tabs
+                        .iter()
+                        .any(|next| next.id == tab_id && next.space_id == previous.space_id)
+            })
+            .map(|tab| tab.id);
         let focus_page = previous.is_some_and(BrowserTab::has_page_focus);
         if let Some(tab) = previous {
             Self::set_tab_visible(tab, false);
@@ -532,6 +554,9 @@ impl RendererHost for CefRendererHost {
             }
         }
         self.active_tab = Some(tab_id);
+        if let Some(source) = auto_source {
+            self.run_picture_in_picture(source, Mode::Automatic);
+        }
         if self.address_editing.get()
             && let Some(address) = &self.address_editor
         {
@@ -540,19 +565,22 @@ impl RendererHost for CefRendererHost {
     }
 
     fn picture_in_picture(&mut self, tab_id: u64, close_only: bool) {
-        self.picture_in_picture = None;
-        if let Some(tab) = self.tabs.iter().find(|tab| tab.id == tab_id) {
-            self.picture_in_picture = super::picture_in_picture::run(
-                &tab.browser,
-                tab_id,
-                self.picture_in_picture_source.clone(),
-                close_only,
-            );
-        }
+        let mode = if close_only {
+            Mode::Close
+        } else {
+            Mode::Toggle
+        };
+        self.run_picture_in_picture(tab_id, mode);
+    }
+
+    fn set_automatic_picture_in_picture(&mut self, active: bool) {
+        self.picture_in_picture_activity
+            .automatic_enabled
+            .set(active);
     }
 
     fn picture_in_picture_source(&self) -> Option<u64> {
-        self.picture_in_picture_source.get()
+        self.picture_in_picture_activity.recent_source.get()
     }
 
     fn set_tab_audio_muted(&self, tab_id: u64, muted: bool) -> bool {
@@ -575,8 +603,9 @@ impl RendererHost for CefRendererHost {
         stable_id: &str,
         focus_replacement: Option<u64>,
     ) {
-        if self.picture_in_picture_source.get() == Some(tab_id) {
-            self.picture_in_picture_source.set(None);
+        self.picture_in_picture_activity.closed(tab_id);
+        if self.picture_in_picture_activity.recent_source.get() == Some(tab_id) {
+            self.picture_in_picture_activity.recent_source.set(None);
         }
         self.tab_events.borrow_mut().push((
             tab_id,
@@ -589,7 +618,6 @@ impl RendererHost for CefRendererHost {
             return;
         };
         if self.active_tab == Some(tab_id) {
-            self.picture_in_picture = None;
             self.close_find();
         }
         let tab = self.tabs.remove(index);

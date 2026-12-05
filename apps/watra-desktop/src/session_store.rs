@@ -42,6 +42,8 @@ pub(crate) struct SavedSession {
     pub(crate) sidebar_width: u16,
     #[serde(default)]
     pub(crate) new_tabs_first: bool,
+    #[serde(default)]
+    pub(crate) automatic_picture_in_picture: bool,
     pub(crate) active_space_id: String,
     pub(crate) spaces: Vec<SavedSpace>,
     pub(crate) next_tab_id: u64,
@@ -85,6 +87,7 @@ impl SavedSession {
             sidebar_open: true,
             sidebar_width: default_sidebar_width(),
             new_tabs_first: false,
+            automatic_picture_in_picture: false,
             active_space_id: space_id.clone(),
             spaces: vec![SavedSpace {
                 id: space_id,
@@ -621,19 +624,26 @@ mod tests {
         legacy.as_object_mut().unwrap().remove("sidebar_open");
         legacy.as_object_mut().unwrap().remove("sidebar_width");
         legacy.as_object_mut().unwrap().remove("new_tabs_first");
+        legacy
+            .as_object_mut()
+            .unwrap()
+            .remove("automatic_picture_in_picture");
         let restored: SavedSession = serde_json::from_value(legacy).unwrap();
         assert!(restored.sidebar_open);
         assert_eq!(restored.sidebar_width, 240);
         assert!(!restored.new_tabs_first);
+        assert!(!restored.automatic_picture_in_picture);
 
         session.sidebar_open = false;
         session.sidebar_width = 325;
         session.new_tabs_first = true;
+        session.automatic_picture_in_picture = true;
         let restored: SavedSession =
             serde_json::from_str(&serde_json::to_string(&session).unwrap()).unwrap();
         assert!(!restored.sidebar_open);
         assert_eq!(restored.sidebar_width, 325);
         assert!(restored.new_tabs_first);
+        assert!(restored.automatic_picture_in_picture);
     }
 
     #[test]

@@ -139,6 +139,7 @@ pub(crate) struct BrowserShell {
     sidebar_open: bool,
     sidebar_width: f32,
     new_tabs_first: bool,
+    automatic_picture_in_picture: bool,
     sidebar_transition: Transition,
     sidebar_progress: f32,
     reduce_motion: bool,
@@ -189,7 +190,7 @@ pub(crate) struct BrowserShell {
 
 impl BrowserShell {
     pub(crate) fn new(
-        renderer: Box<dyn RendererHost>,
+        mut renderer: Box<dyn RendererHost>,
         navigation_core: NavigationCore,
         address: AddressInteraction,
         favicons: FaviconStore,
@@ -229,6 +230,7 @@ impl BrowserShell {
         {
             space_scroll.scroll_to_item(index);
         }
+        renderer.set_automatic_picture_in_picture(saved.automatic_picture_in_picture);
         Self {
             renderer,
             sidebar_open: saved.sidebar_open,
@@ -238,6 +240,7 @@ impl BrowserShell {
                     .clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH),
             ),
             new_tabs_first: saved.new_tabs_first,
+            automatic_picture_in_picture: saved.automatic_picture_in_picture,
             sidebar_transition: Transition::new(f32::from(saved.sidebar_open)),
             sidebar_progress: f32::from(saved.sidebar_open),
             reduce_motion: false,
@@ -521,6 +524,31 @@ impl BrowserShell {
 
     pub(crate) fn create_tab(&mut self, window: &Window) {
         self.create_tab_at(window, None);
+    }
+
+    pub(crate) fn automatic_picture_in_picture(&self) -> bool {
+        self.automatic_picture_in_picture
+    }
+
+    pub(crate) fn set_automatic_picture_in_picture(&mut self, enabled: bool) {
+        self.session_save_error = None;
+        if let Some(store) = &self.session_store {
+            let mut session = self.saved_session();
+            session.automatic_picture_in_picture = enabled;
+            if let Err(error) = store.write_now(|store| store.checkpoint(session)) {
+                self.session_save_error = Some("picture-in-picture-setting-save-failed");
+                crate::diagnostics::event(&format!(
+                    "picture_in_picture.setting.save_failed={error}"
+                ));
+                return;
+            }
+        }
+        self.automatic_picture_in_picture = enabled;
+        self.renderer.set_automatic_picture_in_picture(enabled);
+    }
+
+    pub(crate) fn picture_in_picture_setting_save_failed(&self) -> bool {
+        self.session_save_error == Some("picture-in-picture-setting-save-failed")
     }
 
     pub(crate) fn toggle_picture_in_picture(&mut self) {
@@ -1402,6 +1430,7 @@ impl BrowserShell {
             sidebar_open: self.sidebar_open,
             sidebar_width: self.sidebar_width.round() as u16,
             new_tabs_first: self.new_tabs_first,
+            automatic_picture_in_picture: self.automatic_picture_in_picture,
             active_space_id: self.space_id.clone(),
             spaces,
             next_tab_id: self.next_tab_id,
