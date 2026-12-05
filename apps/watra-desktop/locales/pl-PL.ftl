@@ -83,7 +83,7 @@ settings-shortcut-new-tab = Nowa karta
 settings-shortcut-close-tab = Zamknij kartę
 settings-shortcut-close-empty-tab = Zamknij pustą nową kartę
 settings-shortcut-reopen-tab = Przywróć zamkniętą kartę
-settings-shortcut-switch-tab = Przełącz kartę
+settings-shortcut-switch-tab = Przełączaj ostatnie karty
 settings-shortcut-tab-number = Przejdź do karty według pozycji
 settings-shortcut-history = Otwórz historię
 settings-shortcut-tab-history = Historia karty
@@ -132,3 +132,6 @@ find-count = Liczba wyników
 find-next = Następny wynik
 find-previous = Poprzedni wynik
 find-close = Zamknij wyszukiwanie
+
+recent-tabs = Ostatnie karty
+recent-tabs-controls = Ctrl–Tab zmienia wybór  ·  Puść Ctrl, by przełączyć  ·  Esc anuluje

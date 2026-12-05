@@ -83,7 +83,7 @@ settings-shortcut-new-tab = New tab
 settings-shortcut-close-tab = Close tab
 settings-shortcut-close-empty-tab = Close empty new tab
 settings-shortcut-reopen-tab = Reopen closed tab
-settings-shortcut-switch-tab = Switch tab
+settings-shortcut-switch-tab = Switch between recent tabs
 settings-shortcut-tab-number = Jump to a tab by position
 settings-shortcut-history = Open history
 settings-shortcut-tab-history = Tab History
@@ -132,3 +132,6 @@ find-count = Number of matches
 find-next = Next match
 find-previous = Previous match
 find-close = Close search
+
+recent-tabs = Recent Tabs
+recent-tabs-controls = Ctrl–Tab to cycle  ·  Release Ctrl to switch  ·  Esc to cancel

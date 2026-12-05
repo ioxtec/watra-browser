@@ -157,33 +157,38 @@ pub(super) fn render(
                 ),
         )
         .child(
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .h_full()
-                .px(px(PAGE_INSET))
-                .pb(px(PAGE_INSET))
-                .child(
+            super::tab_switcher::render(shell, cx)
+                .map(IntoElement::into_any_element)
+                .unwrap_or_else(|| {
                     div()
-                        .size_full()
-                        .rounded(px(PAGE_RADIUS))
-                        .bg(rgb(shell.appearance.theme.background()))
-                        .border_1()
-                        .border_color(rgba(chrome::LINE))
-                        .shadow_md()
-                        .when(shell.active_renderer_stopped(), |page| {
-                            page.child(renderer_recovery(shell, cx))
-                        })
-                        .children(storage_issue.filter(|_| !has_page).map(|name| {
+                        .flex_1()
+                        .min_w(px(0.))
+                        .h_full()
+                        .px(px(PAGE_INSET))
+                        .pb(px(PAGE_INSET))
+                        .child(
                             div()
                                 .size_full()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .px_4()
-                                .child(space_notice(name).max_w(px(360.)).px_4().py_3())
-                        })),
-                ),
+                                .rounded(px(PAGE_RADIUS))
+                                .bg(rgb(shell.appearance.theme.background()))
+                                .border_1()
+                                .border_color(rgba(chrome::LINE))
+                                .shadow_md()
+                                .when(shell.active_renderer_stopped(), |page| {
+                                    page.child(renderer_recovery(shell, cx))
+                                })
+                                .children(storage_issue.filter(|_| !has_page).map(|name| {
+                                    div()
+                                        .size_full()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .px_4()
+                                        .child(space_notice(name).max_w(px(360.)).px_4().py_3())
+                                })),
+                        )
+                        .into_any_element()
+                }),
         )
 }
 

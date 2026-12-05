@@ -534,6 +534,25 @@ impl RendererHost for CefRendererHost {
         }
     }
 
+    fn hide_tab_for_switcher(&mut self) -> bool {
+        self.close_find();
+        let Some(tab) = self.tabs.iter().find(|tab| Some(tab.id) == self.active_tab) else {
+            return false;
+        };
+        let focused = tab.has_page_focus();
+        Self::set_tab_visible(tab, false);
+        focused
+    }
+
+    fn restore_tab_focus(&self) {
+        if let Some(tab) = self.tabs.iter().find(|tab| Some(tab.id) == self.active_tab)
+            && tab.view().is_some_and(|view| !view.isHidden())
+            && let Some(host) = tab.browser.host()
+        {
+            host.set_focus(1);
+        }
+    }
+
     fn set_tab_audio_muted(&self, tab_id: u64, muted: bool) -> bool {
         let Some(host) = self
             .tabs

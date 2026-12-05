@@ -5,7 +5,7 @@ use super::{BrowserShell, address_display, maximum_sidebar_width};
 use crate::{
     address_layout::{BAR_HEIGHT, BAR_TOP, ChromeLayout, TOOLBAR_HEIGHT},
     diagnostics,
-    platform::macos::address_editor::reduce_motion,
+    platform::macos::{address_editor::reduce_motion, native_tab_switcher::NativeTabSwitcher},
     session_store::MIN_SIDEBAR_WIDTH,
 };
 use gpui::{App, Timer, WindowHandle};
@@ -19,6 +19,10 @@ pub(crate) fn spawn(
     quitting: Rc<Cell<bool>>,
 ) {
     cx.spawn(async move |cx| {
+        let tab_switcher = browser_window
+            .update(cx, |_, window, _| NativeTabSwitcher::attach(window))
+            .ok()
+            .flatten();
         let mut was_pressed = false;
         let mut next_motion_check = std::time::Instant::now();
         loop {
@@ -42,6 +46,11 @@ pub(crate) fn spawn(
                     redraw = true;
                 }
 
+                if let Some(switcher) = &tab_switcher {
+                    for action in switcher.drain() {
+                        redraw |= shell.handle_switcher_key(action, window);
+                    }
+                }
                 redraw |= shell.flush_address_action(window);
                 shell.initialize_renderer(window);
                 redraw |= shell.update_space_storage_issue();

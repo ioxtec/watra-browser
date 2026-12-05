@@ -12,6 +12,7 @@ mod sidebar_tracking;
 mod spaces;
 mod tab_closing;
 mod tab_order;
+mod tab_switcher;
 mod toolbar;
 
 pub(crate) use page_link::LinkFormat;
@@ -160,6 +161,7 @@ pub(crate) struct BrowserShell {
     pub(crate) tabs: Vec<BrowserTab>,
     recently_closed: Vec<SavedClosedTab>,
     pub(crate) active_tab: u64,
+    tab_switcher: Option<tab_switcher::TabSwitcher>,
     next_tab_id: u64,
     profile_id: String,
     history: Option<Rc<HistoryStore>>,
@@ -259,6 +261,7 @@ impl BrowserShell {
             tabs,
             recently_closed: space.recently_closed.clone(),
             active_tab: space.active_tab_id,
+            tab_switcher: None,
             next_tab_id: saved.next_tab_id,
             profile_id: saved.profile_id.clone(),
             history,
@@ -288,10 +291,12 @@ impl BrowserShell {
     }
 
     pub(crate) fn focus_address(&mut self) {
+        self.dismiss_tab_switcher();
         self.request_address_focus(false);
     }
 
     pub(crate) fn focus_tab_search(&mut self) {
+        self.dismiss_tab_switcher();
         self.request_address_focus(true);
     }
 
@@ -304,6 +309,7 @@ impl BrowserShell {
     }
 
     pub(crate) fn focus_find(&mut self, window: &Window) {
+        self.dismiss_tab_switcher();
         if self.active_renderer_stopped() {
             return;
         }
@@ -401,6 +407,9 @@ impl BrowserShell {
             )
         {
             *self.navigation_core.borrow_mut() = Some(watra_core::BrowserCore::new(engine));
+            if self.tab_switcher.is_some() {
+                self.show_active_tab();
+            }
         }
         self.renderer.sync_layout(handle.as_raw(), layout);
     }
@@ -496,6 +505,7 @@ impl BrowserShell {
     }
 
     pub(crate) fn navigate_to(&mut self, url: &str) {
+        self.dismiss_tab_switcher();
         if let Ok(request) = watra_engine_api::NavigationRequest::new(url) {
             self.run_navigation_command(|core| core.navigate(request));
         }
@@ -606,6 +616,7 @@ impl BrowserShell {
             }
         }
 
+        self.dismiss_tab_switcher();
         self.pending_tab_id = None;
         self.store_active_tab_session(current_index);
         if let Some(title) = previous_title {
@@ -831,6 +842,7 @@ impl BrowserShell {
         let Some(index) = self.inactive_spaces.iter().position(|space| space.id == id) else {
             return;
         };
+        self.dismiss_tab_switcher();
         let target_tab = self.inactive_spaces[index].active_tab;
         let Some(tab_index) = self.inactive_spaces[index]
             .tabs
@@ -1085,6 +1097,7 @@ impl BrowserShell {
     }
 
     pub(crate) fn activate_tab(&mut self, tab_id: u64, window: &Window) {
+        self.dismiss_tab_switcher();
         let Some(next_index) = self.tabs.iter().position(|tab| tab.id == tab_id) else {
             return;
         };
@@ -1150,8 +1163,10 @@ impl BrowserShell {
     }
 
     fn show_active_tab(&mut self) {
-        self.renderer
-            .activate_tab(self.active_tab, !self.active_renderer_stopped());
+        self.renderer.activate_tab(
+            self.active_tab,
+            self.tab_switcher.is_none() && !self.active_renderer_stopped(),
+        );
     }
 
     pub(crate) fn update_renderer_availability(&mut self, tab_id: u64, available: bool) -> bool {

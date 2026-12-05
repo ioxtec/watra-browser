@@ -31,6 +31,8 @@ pub(crate) trait RendererHost {
         initial_url: &str,
     ) -> Option<Box<dyn BrowserEngine>>;
     fn activate_tab(&mut self, tab_id: u64, show_page: bool);
+    fn hide_tab_for_switcher(&mut self) -> bool;
+    fn restore_tab_focus(&self);
     fn set_tab_audio_muted(&self, tab_id: u64, muted: bool) -> bool;
     fn close_tab(
         &mut self,

@@ -4,6 +4,7 @@ use gpui::Window;
 
 impl BrowserShell {
     pub(crate) fn close_tab(&mut self, tab_id: u64, window: &Window) {
+        self.dismiss_tab_switcher();
         let Some(index) = self.tabs.iter().position(|tab| tab.id == tab_id) else {
             return;
         };
@@ -112,6 +113,7 @@ impl BrowserShell {
     }
 
     pub(crate) fn close_other_unpinned_tabs(&mut self) {
+        self.dismiss_tab_switcher();
         let active_tab = self.active_tab;
         let keep_tab = |id, pinned| id == active_tab || pinned;
         let mut closing = self
