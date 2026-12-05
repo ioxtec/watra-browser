@@ -1,5 +1,6 @@
 use crate::{
     address_input::navigation_target,
+    bookmarks::{self, BookmarkStore},
     browser_session::TabEventQueue,
     browser_shell::{
         self, AddressInteraction, BrowserProfile, BrowserShell, LinkFormat, TabMoveDirection,
@@ -65,6 +66,8 @@ actions!(
         PreviousTab,
         OpenHistory,
         OpenTabHistory,
+        OpenBookmarks,
+        BookmarkCurrentPage,
         OpenSettings,
         NewSpace,
         NextSpace,
@@ -175,6 +178,14 @@ fn open_history(cx: &mut App, browser: WindowHandle<BrowserShell>, scope: histor
     });
 }
 
+fn open_bookmarks(cx: &mut App, store: Option<Rc<BookmarkStore>>, add_current: bool) {
+    cx.defer(move |cx| {
+        if let Some(browser) = front_browser_window(cx) {
+            bookmarks::open(browser, store, add_current, cx);
+        }
+    });
+}
+
 pub(crate) fn run() {
     let development_profile = std::env::args_os()
         .skip(1)
@@ -245,6 +256,8 @@ pub(crate) fn run() {
             KeyBinding::new("cmd-alt-n", NewSpace, None),
             KeyBinding::new("cmd-shift-t", ReopenTab, None),
             KeyBinding::new("cmd-y", OpenHistory, None),
+            KeyBinding::new("cmd-d", BookmarkCurrentPage, None),
+            KeyBinding::new("cmd-shift-b", OpenBookmarks, None),
             KeyBinding::new("cmd-shift-y", OpenTabHistory, None),
             KeyBinding::new("cmd-shift-a", SearchTabs, None),
             KeyBinding::new("cmd-shift-c", CopyPageUrl, None),
@@ -338,7 +351,14 @@ pub(crate) fn run() {
                 MenuItem::action(localization.text("menu-paste-and-go"), PasteAndGo),
             ],
         };
-        cx.set_menus(vec![watra_menu, edit_menu, navigation_menu]);
+        let bookmarks_menu = Menu {
+            name: localization.text("bookmarks-title").into(),
+            items: vec![
+                MenuItem::action(localization.text("bookmarks-add-page"), BookmarkCurrentPage),
+                MenuItem::action(localization.text("bookmarks-menu-open"), OpenBookmarks),
+            ],
+        };
+        cx.set_menus(vec![watra_menu, edit_menu, navigation_menu, bookmarks_menu]);
         let args = cef::args::Args::new();
         // GPUI owns the event loop; CEF is pumped on the same main thread.
         let (session_store, saved_session, profile, ephemeral_profile) = match stored_session {
@@ -356,18 +376,33 @@ pub(crate) fn run() {
                 (None, SavedSession::fresh(), profile.clone(), Some(profile))
             }
         };
-        let history_store = session_store.as_ref().and_then(|store| {
-            let directory = match store.profile_directory(&saved_session.profile_id) {
-                Ok(directory) => directory,
+        let profile_directory = session_store.as_ref().and_then(|store| {
+            match store.profile_directory(&saved_session.profile_id) {
+                Ok(directory) => Some(directory),
                 Err(error) => {
-                    diagnostics::event(&format!("history.directory.failed={error}"));
-                    return None;
+                    diagnostics::event(&format!("session.database_directory.failed={error}"));
+                    None
                 }
-            };
-            match HistoryStore::open(&directory.join("history.sqlite3")) {
-                Ok(history) => Some(Rc::new(history)),
+            }
+        });
+        let history_store =
+            profile_directory.as_ref().and_then(|directory| {
+                match HistoryStore::open(&directory.join("history.sqlite3")) {
+                    Ok(history) => Some(Rc::new(history)),
+                    Err(error) => {
+                        diagnostics::event(&format!("history.open.failed={error}"));
+                        None
+                    }
+                }
+            });
+        let bookmark_store = profile_directory.as_ref().and_then(|directory| {
+            match BookmarkStore::open(
+                &directory.join("bookmarks.sqlite3"),
+                &saved_session.profile_id,
+            ) {
+                Ok(bookmarks) => Some(Rc::new(bookmarks)),
                 Err(error) => {
-                    diagnostics::event(&format!("history.open.failed={error}"));
+                    diagnostics::event(&format!("bookmarks.open.failed={error}"));
                     None
                 }
             }
@@ -572,6 +607,13 @@ pub(crate) fn run() {
         });
         cx.on_action(move |_: &OpenTabHistory, cx| {
             open_history(cx, browser_window, history::Scope::ActiveTab);
+        });
+        let manage_bookmarks = bookmark_store.clone();
+        cx.on_action(move |_: &OpenBookmarks, cx| {
+            open_bookmarks(cx, manage_bookmarks.clone(), false);
+        });
+        cx.on_action(move |_: &BookmarkCurrentPage, cx| {
+            open_bookmarks(cx, bookmark_store.clone(), true);
         });
         cx.on_action(|_: &GoBack, cx| update_front_browser(cx, |shell, _| shell.go_back()));
         cx.on_action(|_: &GoForward, cx| update_front_browser(cx, |shell, _| shell.go_forward()));

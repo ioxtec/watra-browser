@@ -123,15 +123,15 @@ pub(crate) struct BrowserProfile {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum HistoryTarget {
+pub(crate) enum SpaceNavigationTarget {
     CurrentTab,
     NewTab,
 }
 
-struct PendingHistoryVisit {
+struct PendingSpaceNavigation {
     space_id: String,
     url: String,
-    target: HistoryTarget,
+    target: SpaceNavigationTarget,
 }
 
 pub(crate) struct BrowserShell {
@@ -176,7 +176,7 @@ pub(crate) struct BrowserShell {
     pending_space_id: Option<String>,
     space_storage_issue: Option<String>,
     pending_tab_id: Option<u64>,
-    pending_history_visit: Option<PendingHistoryVisit>,
+    pending_space_navigation: Option<PendingSpaceNavigation>,
     pending_space_focus: bool,
     pending_space_picker: bool,
     pending_close_active_space: bool,
@@ -275,7 +275,7 @@ impl BrowserShell {
             pending_space_id: None,
             space_storage_issue: None,
             pending_tab_id: None,
-            pending_history_visit: None,
+            pending_space_navigation: None,
             pending_space_focus: false,
             pending_space_picker: false,
             pending_close_active_space: false,
@@ -819,11 +819,11 @@ impl BrowserShell {
             self.pending_tab_id = None;
         }
         if self
-            .pending_history_visit
+            .pending_space_navigation
             .as_ref()
             .is_some_and(|visit| visit.space_id != id)
         {
-            self.pending_history_visit = None;
+            self.pending_space_navigation = None;
         }
         if id == self.space_id {
             return;
@@ -875,7 +875,7 @@ impl BrowserShell {
             && !self.save_space_removal(closed_id, Some(id))
         {
             self.clear_pending_space_switch();
-            self.pending_history_visit = None;
+            self.pending_space_navigation = None;
             return;
         }
         if let Some(index) = self.tabs.iter().position(|tab| tab.id == self.active_tab) {
@@ -921,19 +921,19 @@ impl BrowserShell {
         } else {
             self.checkpoint_session("space.switch");
         }
-        if let Some(visit) = self.pending_history_visit.take()
+        if let Some(visit) = self.pending_space_navigation.take()
             && visit.space_id == self.space_id
         {
-            self.open_history_target(&visit.url, visit.target, window);
+            self.open_space_navigation_target(&visit.url, visit.target, window);
         }
     }
 
-    /// A history window keeps the Space it was opened for even if the user switches Spaces.
-    pub(crate) fn navigate_history_visit(
+    /// Auxiliary windows keep their source Space even after the active Space changes.
+    pub(crate) fn navigate_in_space(
         &mut self,
         space_id: &str,
         url: &str,
-        target: HistoryTarget,
+        target: SpaceNavigationTarget,
         window: &Window,
     ) -> bool {
         if !self.has_space(space_id) || !is_web_url(url) {
@@ -941,9 +941,9 @@ impl BrowserShell {
         }
         if space_id == self.space_id {
             self.switch_space(space_id, window);
-            self.open_history_target(url, target, window);
+            self.open_space_navigation_target(url, target, window);
         } else {
-            self.pending_history_visit = Some(PendingHistoryVisit {
+            self.pending_space_navigation = Some(PendingSpaceNavigation {
                 space_id: space_id.to_owned(),
                 url: url.to_owned(),
                 target,
@@ -953,10 +953,15 @@ impl BrowserShell {
         true
     }
 
-    fn open_history_target(&mut self, url: &str, target: HistoryTarget, window: &Window) {
+    fn open_space_navigation_target(
+        &mut self,
+        url: &str,
+        target: SpaceNavigationTarget,
+        window: &Window,
+    ) {
         match target {
-            HistoryTarget::CurrentTab => self.navigate_from_address(url, window),
-            HistoryTarget::NewTab => self.create_tab_at(window, Some(url)),
+            SpaceNavigationTarget::CurrentTab => self.navigate_from_address(url, window),
+            SpaceNavigationTarget::NewTab => self.create_tab_at(window, Some(url)),
         }
     }
 
@@ -1067,7 +1072,7 @@ impl BrowserShell {
         let space = self.inactive_spaces.remove(index);
         if self.pending_space_id.as_deref() == Some(id) {
             self.clear_pending_space_switch();
-            self.pending_history_visit = None;
+            self.pending_space_navigation = None;
         }
         for tab in space.tabs {
             self.renderer.close_tab(tab.id, id, &tab.stable_id, None);

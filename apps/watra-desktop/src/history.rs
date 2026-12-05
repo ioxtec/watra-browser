@@ -1,12 +1,12 @@
 use crate::{
     address_input::web_url_without_user_info,
     browser_session::{TabEvent, TabEventQueue},
-    browser_shell::{BrowserShell, HistoryTarget},
+    browser_shell::{BrowserShell, SpaceNavigationTarget},
     diagnostics,
     session_store::SavedSession,
 };
 use gpui::{prelude::*, *};
-use rusqlite::{Connection, OpenFlags, params};
+use rusqlite::{Connection, params};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -255,39 +255,7 @@ impl TabEventTracker {
 
 impl HistoryStore {
     pub(crate) fn open(path: &Path) -> rusqlite::Result<Self> {
-        #[cfg(unix)]
-        let path = {
-            use crate::session_store::{checked_profile_file_metadata, profile_file_options};
-            use std::{fs, os::unix::fs::PermissionsExt};
-            let parent = path
-                .parent()
-                .filter(|parent| !parent.as_os_str().is_empty())
-                .unwrap_or_else(|| Path::new("."));
-            let name = path
-                .file_name()
-                .ok_or(rusqlite::Error::InvalidPath(path.to_owned()))?;
-            // SQLite rejects symlinked path components, including macOS's /var alias.
-            let path = fs::canonicalize(parent)
-                .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?
-                .join(name);
-            profile_file_options()
-                .read(true)
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .open(&path)
-                .and_then(|file| {
-                    checked_profile_file_metadata(&file)?;
-                    file.set_permissions(std::fs::Permissions::from_mode(0o600))
-                })
-                .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
-            path
-        };
-        let connection = Connection::open_with_flags(
-            path,
-            OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )?;
-        Self::initialize(connection)
+        Self::initialize(crate::profile_database::open(path)?)
     }
 
     fn initialize(connection: Connection) -> rusqlite::Result<Self> {
@@ -625,7 +593,7 @@ impl Render for HistoryView {
                 let url = url.clone();
                 cx.defer(move |cx| {
                     let _ = browser_window.update(cx, |shell, window, cx| {
-                        if shell.navigate_history_visit(&space_id, &url, target, window) {
+                        if shell.navigate_in_space(&space_id, &url, target, window) {
                             window.activate_window();
                             cx.notify();
                         }
@@ -645,14 +613,14 @@ impl Render for HistoryView {
                     .hover(|style| style.bg(rgb(0x353a42)))
                     .on_click(move |event, _, cx| {
                         let target = if event.modifiers().platform {
-                            HistoryTarget::NewTab
+                            SpaceNavigationTarget::NewTab
                         } else {
-                            HistoryTarget::CurrentTab
+                            SpaceNavigationTarget::CurrentTab
                         };
                         open_visit(target, cx);
                     })
                     .on_mouse_up(MouseButton::Middle, move |_, _, cx| {
-                        open_new_tab(HistoryTarget::NewTab, cx);
+                        open_new_tab(SpaceNavigationTarget::NewTab, cx);
                     })
                     .child(
                         div()
