@@ -50,6 +50,8 @@ actions!(
         GoBack,
         GoForward,
         ReloadPage,
+        TogglePictureInPicture,
+        ReturnToVideoTab,
         PasteAndGo,
         OpenPageInNewTab,
         ToggleTabPin,
@@ -331,6 +333,14 @@ pub(crate) fn run() {
                 MenuItem::action(localization.text("toolbar-forward"), GoForward),
                 MenuItem::action(localization.text("toolbar-reload"), ReloadPage),
                 MenuItem::action(
+                    localization.text("menu-picture-in-picture"),
+                    TogglePictureInPicture,
+                ),
+                MenuItem::action(
+                    localization.text("menu-return-to-video-tab"),
+                    ReturnToVideoTab,
+                ),
+                MenuItem::action(
                     localization.text("menu-open-page-in-new-tab"),
                     OpenPageInNewTab,
                 ),
@@ -576,6 +586,31 @@ pub(crate) fn run() {
         cx.on_action(|_: &GoBack, cx| update_front_browser(cx, |shell, _| shell.go_back()));
         cx.on_action(|_: &GoForward, cx| update_front_browser(cx, |shell, _| shell.go_forward()));
         cx.on_action(|_: &ReloadPage, cx| update_front_browser(cx, |shell, _| shell.reload_page()));
+        cx.on_action(move |_: &TogglePictureInPicture, cx| {
+            cx.defer(move |cx| match front_window(cx) {
+                Some(FrontWindow::Managed(handle)) => {
+                    if let Some(browser) = handle.downcast::<BrowserShell>() {
+                        let _ = browser.update(cx, |shell, _, _| shell.toggle_picture_in_picture());
+                    }
+                }
+                Some(FrontWindow::Native(_)) => {
+                    let _ =
+                        browser_window.update(cx, |shell, _, _| shell.close_picture_in_picture());
+                }
+                None => {}
+            });
+        });
+        // The floating player can own AppKit focus while the source stays in this browser window.
+        cx.on_action(move |_: &ReturnToVideoTab, cx| {
+            cx.defer(move |cx| {
+                let _ = browser_window.update(cx, |shell, window, cx| {
+                    if shell.return_to_picture_in_picture_source(window) {
+                        window.activate_window();
+                    }
+                    cx.notify();
+                });
+            });
+        });
         cx.on_action(|_: &PasteAndGo, cx| paste_and_go(cx));
         cx.on_action(|_: &OpenPageInNewTab, cx| {
             update_front_browser(cx, BrowserShell::open_current_page_in_new_tab)

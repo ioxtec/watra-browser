@@ -523,6 +523,34 @@ impl BrowserShell {
         self.create_tab_at(window, None);
     }
 
+    pub(crate) fn toggle_picture_in_picture(&mut self) {
+        self.renderer.picture_in_picture(self.active_tab, false);
+    }
+
+    pub(crate) fn close_picture_in_picture(&mut self) {
+        if let Some(tab_id) = self.renderer.picture_in_picture_source() {
+            self.renderer.picture_in_picture(tab_id, true);
+        }
+    }
+
+    pub(crate) fn return_to_picture_in_picture_source(&mut self, window: &Window) -> bool {
+        let Some(tab_id) = self.renderer.picture_in_picture_source() else {
+            return false;
+        };
+        let Some((space_id, _)) = self.tab_identity(tab_id) else {
+            return false;
+        };
+        if space_id != self.space_id {
+            let space_id = space_id.to_owned();
+            self.switch_space(&space_id, window);
+        }
+        let belongs_to_current_space = self.tabs.iter().any(|tab| tab.id == tab_id);
+        if belongs_to_current_space {
+            self.activate_tab(tab_id, window);
+        }
+        belongs_to_current_space
+    }
+
     pub(crate) fn create_tab_at(&mut self, window: &Window, url: Option<&str>) {
         if url.is_none_or(is_web_url) {
             self.open_tab(window, url, None);

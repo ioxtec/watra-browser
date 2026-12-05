@@ -205,6 +205,8 @@ cef::wrap_request_context_handler! {
 pub(crate) struct CefRendererHost {
     tabs: Vec<BrowserTab>,
     active_tab: Option<u64>,
+    picture_in_picture: Option<cef::Registration>,
+    picture_in_picture_source: Rc<Cell<Option<u64>>>,
     focus_after_close: Option<u64>,
     address_editor: Option<AddressEditor>,
     native_find: Option<NativeFind>,
@@ -244,6 +246,8 @@ impl CefRendererHost {
         Self {
             tabs: Vec::new(),
             active_tab: None,
+            picture_in_picture: None,
+            picture_in_picture_source: Rc::default(),
             focus_after_close: None,
             address_editor: None,
             native_find: None,
@@ -500,6 +504,7 @@ impl RendererHost for CefRendererHost {
 
     fn activate_tab(&mut self, tab_id: u64, show_page: bool) {
         if self.active_tab != Some(tab_id) || !show_page {
+            self.picture_in_picture = None;
             self.close_find();
         }
         if self.focus_after_close != Some(tab_id) {
@@ -534,6 +539,22 @@ impl RendererHost for CefRendererHost {
         }
     }
 
+    fn picture_in_picture(&mut self, tab_id: u64, close_only: bool) {
+        self.picture_in_picture = None;
+        if let Some(tab) = self.tabs.iter().find(|tab| tab.id == tab_id) {
+            self.picture_in_picture = super::picture_in_picture::run(
+                &tab.browser,
+                tab_id,
+                self.picture_in_picture_source.clone(),
+                close_only,
+            );
+        }
+    }
+
+    fn picture_in_picture_source(&self) -> Option<u64> {
+        self.picture_in_picture_source.get()
+    }
+
     fn set_tab_audio_muted(&self, tab_id: u64, muted: bool) -> bool {
         let Some(host) = self
             .tabs
@@ -554,6 +575,9 @@ impl RendererHost for CefRendererHost {
         stable_id: &str,
         focus_replacement: Option<u64>,
     ) {
+        if self.picture_in_picture_source.get() == Some(tab_id) {
+            self.picture_in_picture_source.set(None);
+        }
         self.tab_events.borrow_mut().push((
             tab_id,
             TabEvent::Closed {
@@ -565,6 +589,7 @@ impl RendererHost for CefRendererHost {
             return;
         };
         if self.active_tab == Some(tab_id) {
+            self.picture_in_picture = None;
             self.close_find();
         }
         let tab = self.tabs.remove(index);
