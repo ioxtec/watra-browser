@@ -58,6 +58,7 @@ cef::wrap_find_handler! {
 
 pub struct NavigationCallbacks {
     pub finished: Rc<dyn Fn()>,
+    pub main_document_loaded: Rc<dyn Fn(&Browser)>,
     pub find_event: Rc<dyn Fn(FindEvent)>,
 }
 
@@ -332,6 +333,7 @@ cef::wrap_load_handler! {
                         (self.navigation.finished)();
                         // Popups share the request context and can inherit the opener's client.
                         if browser.is_popup() == 0 {
+                            (self.navigation.main_document_loaded)(browser);
                             (self.page_event)(PageEvent::Loaded { url, http_status: status });
                         }
                     }

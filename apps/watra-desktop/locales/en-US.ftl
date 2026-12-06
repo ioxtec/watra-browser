@@ -132,3 +132,6 @@ find-count = Number of matches
 find-next = Next match
 find-previous = Previous match
 find-close = Close search
+
+menu-terminal-view = Terminal View
+menu-terminal-text = Terminal View — Text Only

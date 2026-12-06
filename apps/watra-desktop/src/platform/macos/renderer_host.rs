@@ -2,6 +2,7 @@
 #![allow(unsafe_code)]
 
 use super::native_find::{FindLabels, FindSession, NativeFind};
+use super::terminal_view::TerminalView;
 use crate::{
     address_layout::{ChromeLayout, PAGE_INSET, PAGE_RADIUS, TOOLBAR_HEIGHT},
     address_suggestions::{AddressAction, AddressCandidate},
@@ -9,7 +10,7 @@ use crate::{
     browser_shell::{FaviconStore, new_tab},
     diagnostics,
     platform::macos::address_editor::{AddressEditor, AddressLabels},
-    renderer_host::{RendererHost, RendererLayout},
+    renderer_host::{RendererHost, RendererLayout, TerminalPresentation},
     session_store::SessionStore,
     space_appearance::SpaceTheme,
 };
@@ -48,6 +49,7 @@ struct BrowserTab {
     browser: Browser,
     frame: Option<objc2_foundation::NSRect>,
     lifetime: Rc<TabLifetime>,
+    terminal: Rc<TerminalView>,
 }
 
 impl BrowserTab {
@@ -218,6 +220,7 @@ pub(crate) struct CefRendererHost {
     address_editing: Rc<Cell<bool>>,
     address_labels: AddressLabels,
     background_link_label: String,
+    terminal_view_label: String,
     tab_events: TabEventQueue,
     profile_cache_root: Option<PathBuf>,
     space_contexts: HashMap<String, SpaceRequestContext>,
@@ -235,6 +238,7 @@ pub(crate) struct CefRendererDependencies {
     pub(crate) address_labels: AddressLabels,
     pub(crate) find_labels: FindLabels,
     pub(crate) background_link_label: String,
+    pub(crate) terminal_view_label: String,
     pub(crate) tab_events: TabEventQueue,
     pub(crate) profile_cache_root: Option<PathBuf>,
 }
@@ -257,6 +261,7 @@ impl CefRendererHost {
             address_editing: dependencies.address_editing,
             address_labels: dependencies.address_labels,
             background_link_label: dependencies.background_link_label,
+            terminal_view_label: dependencies.terminal_view_label,
             tab_events: dependencies.tab_events,
             profile_cache_root: dependencies.profile_cache_root,
             space_contexts: HashMap::new(),
@@ -359,6 +364,10 @@ impl CefRendererHost {
         let tab_events = self.tab_events.clone();
         let events_lifetime = lifetime.clone();
         let find_session = Rc::downgrade(&self.find_session);
+        let terminal = Rc::new(TerminalView::default());
+        let terminal_for_load = terminal.clone();
+        let terminal_label = self.terminal_view_label.clone();
+        let terminal_lifetime = lifetime.clone();
         let mut client = create_client(
             lifetime.clone(),
             Rc::new(move |bytes| {
@@ -388,6 +397,11 @@ impl CefRendererHost {
                 }
             }),
             NavigationCallbacks {
+                main_document_loaded: Rc::new(move |browser| {
+                    if terminal_lifetime.is_open() {
+                        terminal_for_load.document_loaded(browser, &terminal_label);
+                    }
+                }),
                 finished: Rc::new(move || navigation_finished.set(true)),
                 find_event: Rc::new(move |event| {
                     if let Some(session) = find_session.upgrade() {
@@ -425,6 +439,7 @@ impl CefRendererHost {
             browser: browser.clone(),
             frame: None,
             lifetime,
+            terminal,
         };
         if !activate {
             Self::set_tab_visible(&tab, false);
@@ -531,6 +546,15 @@ impl RendererHost for CefRendererHost {
             && let Some(address) = &self.address_editor
         {
             address.raise();
+        }
+    }
+
+    fn toggle_terminal_view(&self, tab_id: u64, mode: TerminalPresentation) {
+        if self.active_tab == Some(tab_id)
+            && let Some(tab) = self.tabs.iter().find(|tab| tab.id == tab_id)
+        {
+            tab.terminal
+                .toggle(&tab.browser, mode, &self.terminal_view_label);
         }
     }
 

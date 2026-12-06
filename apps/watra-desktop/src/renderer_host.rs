@@ -10,6 +10,12 @@ pub(crate) struct RendererLayout {
     pub(crate) sidebar_width: f32,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TerminalPresentation {
+    Ascii,
+    Text,
+}
+
 /// Native surface lifecycle boundary between shared UI and rendering backends.
 pub(crate) trait RendererHost {
     fn initialize(
@@ -31,6 +37,7 @@ pub(crate) trait RendererHost {
         initial_url: &str,
     ) -> Option<Box<dyn BrowserEngine>>;
     fn activate_tab(&mut self, tab_id: u64, show_page: bool);
+    fn toggle_terminal_view(&self, tab_id: u64, mode: TerminalPresentation);
     fn set_tab_audio_muted(&self, tab_id: u64, muted: bool) -> bool;
     fn close_tab(
         &mut self,

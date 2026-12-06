@@ -501,6 +501,14 @@ impl BrowserShell {
         }
     }
 
+    pub(crate) fn toggle_terminal_view(
+        &self,
+        presentation: crate::renderer_host::TerminalPresentation,
+    ) {
+        self.renderer
+            .toggle_terminal_view(self.active_tab, presentation);
+    }
+
     pub(crate) fn toggle_active_tab_audio(&mut self) -> bool {
         let Some(tab) = self.tabs.iter().find(|tab| tab.id == self.active_tab) else {
             return false;

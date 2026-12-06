@@ -12,6 +12,7 @@ use crate::{
         renderer_host::{CefRendererDependencies, CefRendererHost, close_embedded_browser},
         window_chrome::{front_native_window, native_window},
     },
+    renderer_host::TerminalPresentation,
     session_store::{SavedSession, SessionPersistence, SessionStore},
     settings,
 };
@@ -64,6 +65,8 @@ actions!(
         NextTab,
         PreviousTab,
         OpenHistory,
+        ToggleTerminalView,
+        ToggleTerminalText,
         OpenTabHistory,
         OpenSettings,
         NewSpace,
@@ -245,6 +248,8 @@ pub(crate) fn run() {
             KeyBinding::new("cmd-alt-n", NewSpace, None),
             KeyBinding::new("cmd-shift-t", ReopenTab, None),
             KeyBinding::new("cmd-y", OpenHistory, None),
+            KeyBinding::new("cmd-alt-t", ToggleTerminalView, None),
+            KeyBinding::new("cmd-alt-shift-t", ToggleTerminalText, None),
             KeyBinding::new("cmd-shift-y", OpenTabHistory, None),
             KeyBinding::new("cmd-shift-a", SearchTabs, None),
             KeyBinding::new("cmd-shift-c", CopyPageUrl, None),
@@ -286,6 +291,8 @@ pub(crate) fn run() {
                 ),
                 MenuItem::action(localization.text("sidebar-toggle"), ToggleSidebar),
                 MenuItem::action(localization.text("history-menu-open"), OpenHistory),
+                MenuItem::action(localization.text("menu-terminal-view"), ToggleTerminalView),
+                MenuItem::action(localization.text("menu-terminal-text"), ToggleTerminalText),
                 MenuItem::action(localization.text("history-menu-open-tab"), OpenTabHistory),
                 MenuItem::action(localization.text("menu-close"), CloseTab),
                 MenuItem::action(
@@ -435,6 +442,7 @@ pub(crate) fn run() {
                 close: localization.text("find-close"),
             },
             background_link_label: localization.text("menu-open-link-in-background"),
+            terminal_view_label: localization.text("menu-terminal-view"),
             tab_events: tab_events.clone(),
             profile_cache_root: session_store.as_ref().map(|_| profile.clone()),
         }));
@@ -566,6 +574,16 @@ pub(crate) fn run() {
         }));
         cx.on_action(move |_: &OpenSettings, cx| {
             cx.defer(move |cx| settings::open(browser_window, cx));
+        });
+        cx.on_action(|_: &ToggleTerminalView, cx| {
+            update_front_browser(cx, |shell, _| {
+                shell.toggle_terminal_view(TerminalPresentation::Ascii)
+            });
+        });
+        cx.on_action(|_: &ToggleTerminalText, cx| {
+            update_front_browser(cx, |shell, _| {
+                shell.toggle_terminal_view(TerminalPresentation::Text)
+            });
         });
         cx.on_action(move |_: &OpenHistory, cx| {
             open_history(cx, browser_window, history::Scope::Space);

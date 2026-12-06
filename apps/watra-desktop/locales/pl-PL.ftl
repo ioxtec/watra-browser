@@ -132,3 +132,6 @@ find-count = Liczba wyników
 find-next = Następny wynik
 find-previous = Poprzedni wynik
 find-close = Zamknij wyszukiwanie
+
+menu-terminal-view = Widok terminalowy
+menu-terminal-text = Widok terminalowy — sam tekst
