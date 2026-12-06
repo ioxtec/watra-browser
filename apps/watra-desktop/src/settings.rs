@@ -43,6 +43,7 @@ pub(crate) fn open(browser_window: WindowHandle<BrowserShell>, cx: &mut App) {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
     General,
+    Appearance,
     Tabs,
     Spaces,
     Privacy,
@@ -51,8 +52,9 @@ enum Section {
 }
 
 impl Section {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::General,
+        Self::Appearance,
         Self::Tabs,
         Self::Spaces,
         Self::Privacy,
@@ -63,6 +65,7 @@ impl Section {
     fn key(self) -> &'static str {
         match self {
             Self::General => "settings-general",
+            Self::Appearance => "settings-appearance",
             Self::Tabs => "settings-tabs",
             Self::Spaces => "settings-spaces",
             Self::Privacy => "settings-privacy",
@@ -74,6 +77,7 @@ impl Section {
     fn glyph(self) -> &'static str {
         match self {
             Self::General => "⚙",
+            Self::Appearance => "◐",
             Self::Tabs => "▤",
             Self::Spaces => "◈",
             Self::Privacy => "◇",
@@ -86,6 +90,8 @@ impl Section {
 #[derive(Default)]
 struct BrowserSettingsState {
     sidebar_open: bool,
+    translucent_chrome: bool,
+    chrome_appearance_save_failed: bool,
     new_tabs_first: bool,
     tab_suspension: bool,
     tab_suspension_available: bool,
@@ -134,6 +140,8 @@ impl SettingsView {
                 let active = spaces.iter().find(|(_, _, _, selected)| *selected);
                 BrowserSettingsState {
                     sidebar_open: shell.sidebar_open(),
+                    translucent_chrome: shell.translucent_chrome(),
+                    chrome_appearance_save_failed: shell.chrome_appearance_save_failed(),
                     new_tabs_first: shell.new_tabs_first(),
                     tab_suspension: shell.tab_suspension_enabled(),
                     tab_suspension_available: shell.tab_suspension_available(),
@@ -310,6 +318,27 @@ impl SettingsView {
                 ))
                 .child(self.card("settings-engine", "settings-engine-detail"))
                 .child(self.value_row("settings-current-engine", "CEF".into()))
+                .into_any_element(),
+            Section::Appearance => div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(self.tab_toggle(
+                    "settings-translucent-chrome-toggle",
+                    "settings-translucent-chrome",
+                    "settings-translucent-chrome-detail",
+                    state.translucent_chrome,
+                    BrowserShell::toggle_translucent_chrome,
+                    cx,
+                ))
+                .when(state.chrome_appearance_save_failed, |section| {
+                    section.child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(0xf0b584))
+                            .child(self.text("chrome-appearance-save-failed")),
+                    )
+                })
                 .into_any_element(),
             Section::Tabs => div()
                 .flex()

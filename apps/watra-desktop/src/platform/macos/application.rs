@@ -583,7 +583,10 @@ pub(crate) fn run() {
                         .update(cx, |shell, window, cx| {
                             let renderer_ready = shell.retry_pending_renderer(window);
                             let downloads_changed = shell.poll_downloads(window);
-                            if renderer_ready || downloads_changed {
+                            if renderer_ready
+                                || downloads_changed
+                                || shell.chrome_backdrop_needs_refresh()
+                            {
                                 cx.notify();
                             }
                         })

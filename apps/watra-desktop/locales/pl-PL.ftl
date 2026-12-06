@@ -239,3 +239,8 @@ tab-archive-full = Archiwum tej Przestrzeni jest pełne. Przywróć kartę, aby 
 tab-archive-save-failed = Nie udało się zapisać archiwum. Karta pozostała otwarta.
 menu-terminal-view = Widok terminalowy
 menu-terminal-text = Widok terminalowy — sam tekst
+
+settings-appearance = Wygląd
+settings-translucent-chrome = Półprzezroczysty interfejs
+settings-translucent-chrome-detail = Pokazuje rozmyte tło pod panelem bocznym i paskiem narzędzi. Gdy w macOS włączono redukcję przezroczystości, używa jednolitych kolorów.
+chrome-appearance-save-failed = Nie udało się zapisać ustawienia wyglądu. Spróbuj ponownie.

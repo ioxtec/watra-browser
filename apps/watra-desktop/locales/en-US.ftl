@@ -239,3 +239,8 @@ tab-archive-full = This Space’s archive is full. Restore a tab to make room.
 tab-archive-save-failed = Could not save the archive. The tab is still open.
 menu-terminal-view = Terminal View
 menu-terminal-text = Terminal View — Text Only
+
+settings-appearance = Appearance
+settings-translucent-chrome = Translucent browser controls
+settings-translucent-chrome-detail = Show a blurred backdrop through the sidebar and toolbar. Uses solid colors when macOS Reduce Transparency is on.
+chrome-appearance-save-failed = Watra couldn’t save the appearance change. Try again.

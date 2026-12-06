@@ -191,6 +191,8 @@ pub(crate) struct BrowserShell {
     tab_strip: tab_strip::TabStrip,
     focus_mode: bool,
     automatic_picture_in_picture: bool,
+    translucent_chrome: bool,
+    chrome_backdrop: crate::window_chrome::ChromeBackdrop,
     sidebar_transition: Transition,
     sidebar_progress: f32,
     reduce_motion: bool,
@@ -308,6 +310,8 @@ impl BrowserShell {
             tab_strip: tab_strip::TabStrip::default(),
             focus_mode: false,
             automatic_picture_in_picture: saved.automatic_picture_in_picture,
+            translucent_chrome: saved.translucent_chrome,
+            chrome_backdrop: Default::default(),
             sidebar_transition: Transition::new(f32::from(saved.sidebar_open)),
             sidebar_progress: f32::from(saved.sidebar_open),
             reduce_motion: false,
@@ -1737,6 +1741,7 @@ impl BrowserShell {
             tab_suspension: self.tab_suspension,
             top_tabs: self.top_tabs,
             automatic_picture_in_picture: self.automatic_picture_in_picture,
+            translucent_chrome: self.translucent_chrome,
             active_space_id: self.space_id.clone(),
             spaces,
             next_tab_id: self.next_tab_id,
@@ -1757,6 +1762,30 @@ impl BrowserShell {
 
     pub(crate) fn cancel_download(&self, space: &str, id: crate::downloads::DownloadId) {
         self.renderer.cancel_download(space, id);
+    }
+
+    pub(crate) fn translucent_chrome(&self) -> bool {
+        self.translucent_chrome
+    }
+
+    pub(crate) fn toggle_translucent_chrome(&mut self) {
+        self.session_save_error = None;
+        self.translucent_chrome = !self.translucent_chrome;
+        if let Some(store) = &self.session_store
+            && let Err(error) = store.write_now(|store| store.checkpoint(self.saved_session()))
+        {
+            self.translucent_chrome = !self.translucent_chrome;
+            self.session_save_error = Some("chrome-appearance-save-failed");
+            crate::diagnostics::event(&format!("chrome.appearance.save_failed={error}"));
+        }
+    }
+
+    pub(crate) fn chrome_appearance_save_failed(&self) -> bool {
+        self.session_save_error == Some("chrome-appearance-save-failed")
+    }
+
+    pub(crate) fn chrome_backdrop_needs_refresh(&self) -> bool {
+        self.chrome_backdrop.needs_refresh(self.translucent_chrome)
     }
 
     pub(crate) fn poll_downloads(&mut self, window: &Window) -> bool {
@@ -1795,13 +1824,15 @@ impl Render for BrowserShell {
             sidebar_width,
             self.show_toolbar_space_switcher(),
         );
+        let translucent = self.chrome_backdrop.update(window, self.translucent_chrome);
+        let opacity = if translucent { 0.88 } else { 1. };
         div()
             .id("browser-shell")
             .relative()
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(self.appearance.theme.background()))
+            .bg(chrome::tint(self.appearance.theme.background(), opacity))
             .text_size(px(15.))
             .text_color(rgb(chrome::TEXT))
             .when(self.peek.is_some(), |shell| {

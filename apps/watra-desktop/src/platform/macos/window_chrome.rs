@@ -1,7 +1,7 @@
 // Window dragging and resize cursors use public AppKit FFI APIs.
 #![allow(unsafe_code)]
 
-use gpui::{App, Window};
+use gpui::{App, Window, WindowBackgroundAppearance};
 use std::cell::Cell;
 thread_local! { static NATIVE_TRACKING: Cell<bool> = const { Cell::new(false) }; }
 pub(crate) fn native_tracking_active() -> bool {
@@ -18,8 +18,60 @@ pub(super) fn with_native_tracking<T>(track: impl FnOnce() -> T) -> T {
 }
 
 use objc2::{MainThreadMarker, rc::Retained};
-use objc2_app_kit::{NSApplication, NSView, NSWindow};
+use objc2_app_kit::{
+    NSApplication, NSAutoresizingMaskOptions, NSView, NSVisualEffectBlendingMode,
+    NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow,
+    NSWindowOrderingMode, NSWorkspace,
+};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+#[derive(Default)]
+pub(crate) struct ChromeBackdrop {
+    effect: Option<Retained<NSVisualEffectView>>,
+}
+
+impl ChromeBackdrop {
+    fn should_show(translucent: bool) -> bool {
+        translucent
+            && !NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceTransparency()
+    }
+
+    pub(crate) fn needs_refresh(&self, translucent: bool) -> bool {
+        Self::should_show(translucent) != self.effect.is_some()
+    }
+
+    pub(crate) fn update(&mut self, window: &Window, translucent: bool) -> bool {
+        let enabled = Self::should_show(translucent);
+        if enabled == self.effect.is_some() {
+            return enabled;
+        }
+
+        if enabled {
+            let Some(content) = native_window(window).and_then(|window| window.contentView())
+            else {
+                return false;
+            };
+            let mtm = MainThreadMarker::new().expect("Window chrome requires the main thread");
+            let effect = NSVisualEffectView::initWithFrame(mtm.alloc(), content.bounds());
+            effect.setMaterial(NSVisualEffectMaterial::UnderWindowBackground);
+            effect.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
+            effect.setState(NSVisualEffectState::FollowsWindowActiveState);
+            effect.setAutoresizingMask(
+                NSAutoresizingMaskOptions::ViewWidthSizable
+                    | NSAutoresizingMaskOptions::ViewHeightSizable,
+            );
+            // Keep the material behind GPUI's view and all native browser controls.
+            content.addSubview_positioned_relativeTo(&effect, NSWindowOrderingMode::Below, None);
+            window.set_background_appearance(WindowBackgroundAppearance::Transparent);
+            self.effect = Some(effect);
+        } else if let Some(effect) = self.effect.take() {
+            window.set_background_appearance(WindowBackgroundAppearance::Opaque);
+            effect.removeFromSuperview();
+        }
+
+        enabled
+    }
+}
 
 pub(super) fn native_window(window: &Window) -> Option<Retained<NSWindow>> {
     let handle = HasWindowHandle::window_handle(window).ok()?;
