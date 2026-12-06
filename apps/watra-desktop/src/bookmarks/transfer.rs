@@ -1,3 +1,5 @@
+pub(super) mod import;
+
 use super::{Bookmark, folders::Folder};
 use crate::address_input::web_url_without_user_info;
 use std::{

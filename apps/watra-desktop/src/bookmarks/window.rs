@@ -190,6 +190,69 @@ impl BookmarksView {
         .detach();
     }
 
+    fn import_file(&self, window: &Window, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(self.localization.text("bookmarks-import").into()),
+        });
+        cx.spawn_in(window, async move |view, cx| {
+            let entries = match receiver.await {
+                Ok(Ok(Some(paths))) => {
+                    let Some(path) = paths.into_iter().next() else {
+                        return;
+                    };
+                    cx.background_spawn(
+                        async move { super::transfer::import::read_bookmarks(&path) },
+                    )
+                    .await
+                }
+                Ok(Ok(None)) => return,
+                Ok(Err(_)) | Err(_) => {
+                    Err(std::io::Error::other("Could not select an import file"))
+                }
+            };
+            let _ = view.update_in(cx, |view, _, cx| {
+                view.status = Some(match entries {
+                    Ok(entries) => view.import_entries(entries, cx),
+                    Err(_) => "bookmarks-import-failed",
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn import_entries(
+        &mut self,
+        entries: Vec<super::transfer::import::ImportedBookmark>,
+        cx: &mut Context<Self>,
+    ) -> &'static str {
+        if !self
+            .browser
+            .read_with(cx, |shell, _| shell.has_space(&self.space_id))
+            .unwrap_or(false)
+        {
+            return "bookmarks-unavailable";
+        }
+        let Some(store) = self.store.as_deref() else {
+            return "bookmarks-unavailable";
+        };
+        match store.import_bookmarks(&self.space_id, entries) {
+            Ok(0) => "bookmarks-import-empty",
+            Ok(_) => {
+                self.reload();
+                self.refresh_bar(cx);
+                "bookmarks-imported"
+            }
+            Err(error) => {
+                diagnostics::event(&format!("bookmarks.import.write_failed={error}"));
+                "bookmarks-write-failed"
+            }
+        }
+    }
+
     fn reload(&mut self) {
         let Some(store) = self.store.as_deref() else {
             self.read_failed = true;
@@ -487,6 +550,15 @@ impl Render for BookmarksView {
                     self.localization.text("bookmarks-export"),
                 )
                 .on_click(cx.listener(|view, _, window, cx| view.export_html(window, cx))),
+            );
+        }
+        if !self.read_failed {
+            header = header.child(
+                button(
+                    "import-bookmarks",
+                    self.localization.text("bookmarks-import"),
+                )
+                .on_click(cx.listener(|view, _, window, cx| view.import_file(window, cx))),
             );
         }
         layout = layout.child(header);
