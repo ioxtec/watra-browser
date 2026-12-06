@@ -7,6 +7,15 @@ thread_local! { static NATIVE_TRACKING: Cell<bool> = const { Cell::new(false) };
 pub(crate) fn native_tracking_active() -> bool {
     NATIVE_TRACKING.with(Cell::get)
 }
+
+pub(super) fn track_native<T>(track: impl FnOnce() -> T) -> T {
+    NATIVE_TRACKING.with(|state| {
+        let previous = state.replace(true);
+        let result = track();
+        state.set(previous);
+        result
+    })
+}
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{NSApplication, NSView, NSWindow};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -39,9 +48,7 @@ pub(crate) fn begin_drag(window: &Window, cx: &mut App) {
     };
     // AppKit runs a nested tracking loop; enter it after GPUI has released its context.
     cx.spawn(async move |_| {
-        NATIVE_TRACKING.with(|state| state.set(true));
-        native_window.performWindowDragWithEvent(&event);
-        NATIVE_TRACKING.with(|state| state.set(false));
+        track_native(|| native_window.performWindowDragWithEvent(&event));
     })
     .detach();
 }

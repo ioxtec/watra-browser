@@ -549,12 +549,17 @@ impl RendererHost for CefRendererHost {
         }
     }
 
-    fn toggle_terminal_view(&self, tab_id: u64, mode: TerminalPresentation) {
+    fn terminal_view(&self, tab_id: u64) -> Option<TerminalPresentation> {
+        let tab = self.tabs.iter().find(|tab| tab.id == tab_id)?;
+        tab.terminal.mode(&tab.browser)
+    }
+
+    fn set_terminal_view(&self, tab_id: u64, mode: TerminalPresentation) {
         if self.active_tab == Some(tab_id)
             && let Some(tab) = self.tabs.iter().find(|tab| tab.id == tab_id)
         {
             tab.terminal
-                .toggle(&tab.browser, mode, &self.terminal_view_label);
+                .set_mode(&tab.browser, mode, &self.terminal_view_label);
         }
     }
 

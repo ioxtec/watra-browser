@@ -15,20 +15,25 @@ const WORLD: &str = "watra-terminal-view";
 
 #[derive(Default)]
 pub(super) struct TerminalView {
-    mode: Cell<Option<TerminalPresentation>>,
+    mode: Cell<TerminalPresentation>,
     touched: Cell<bool>,
     command: RefCell<Option<cef::Registration>>,
 }
 
 impl TerminalView {
-    pub(super) fn toggle(&self, browser: &Browser, requested: TerminalPresentation, label: &str) {
+    pub(super) fn mode(&self, browser: &Browser) -> Option<TerminalPresentation> {
+        web_url(browser).map(|_| self.mode.get())
+    }
+
+    pub(super) fn set_mode(&self, browser: &Browser, mode: TerminalPresentation, label: &str) {
         let Some(url) = web_url(browser) else {
             return;
         };
-        let mode = (self.mode.get() != Some(requested)).then_some(requested);
-        self.touched.set(true);
-        self.mode.set(mode);
-        self.render(browser, url, label);
+        if self.mode.get() != mode {
+            self.touched.set(true);
+            self.mode.set(mode);
+            self.render(browser, url, label);
+        }
     }
 
     pub(super) fn document_loaded(&self, browser: &Browser, label: &str) {
@@ -62,14 +67,14 @@ enum Step {
 
 struct Command {
     url: String,
-    mode: Option<TerminalPresentation>,
+    mode: TerminalPresentation,
     label: String,
     pending: Cell<Option<(i32, Step)>>,
 }
 
 fn start(
     browser: &Browser,
-    mode: Option<TerminalPresentation>,
+    mode: TerminalPresentation,
     url: String,
     label: &str,
 ) -> Option<cef::Registration> {
@@ -131,10 +136,11 @@ impl Command {
             }
             Step::World => {
                 let context = i32::try_from(result["executionContextId"].as_i64()?).ok()?;
-                let mode = self.mode.map(|mode| match mode {
-                    TerminalPresentation::Ascii => "ascii",
-                    TerminalPresentation::Text => "text",
-                });
+                let mode = match self.mode {
+                    TerminalPresentation::Page => None,
+                    TerminalPresentation::Ascii => Some("ascii"),
+                    TerminalPresentation::Text => Some("text"),
+                };
                 let arguments = serde_json::json!([self.url, mode, self.label]);
                 let expression = format!("({SCRIPT})(...{arguments})");
                 let mut params = cef::dictionary_value_create()?;

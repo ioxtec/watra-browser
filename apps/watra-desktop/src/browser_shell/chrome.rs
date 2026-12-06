@@ -35,6 +35,7 @@ pub(super) enum Icon {
     Reload,
     Sidebar,
     Menu,
+    Terminal,
     Search,
     Site,
     Insecure,
@@ -94,6 +95,13 @@ pub(super) fn icon(icon: Icon, color: impl Into<Hsla>) -> impl IntoElement {
                         path.move_to(p(x - 0.5, 8.));
                         path.line_to(p(x + 0.5, 8.));
                     }
+                }
+                Icon::Terminal => {
+                    path.move_to(p(2., 4.));
+                    path.line_to(p(6., 8.));
+                    path.line_to(p(2., 12.));
+                    path.move_to(p(8., 12.));
+                    path.line_to(p(14., 12.));
                 }
                 Icon::Search => {
                     circle(&mut path, p, 7., 7., 4.3);

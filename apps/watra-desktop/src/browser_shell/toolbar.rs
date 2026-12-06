@@ -4,6 +4,8 @@ use super::{
 };
 use crate::{
     address_layout::{self, ChromeLayout},
+    platform::macos::terminal_menu,
+    renderer_host::TerminalPresentation,
     settings,
 };
 use gpui::{prelude::*, *};
@@ -98,6 +100,57 @@ pub(super) fn render(
                 )),
         )
         .child(address_bar::render(shell, layout.bar, cx))
+        .child(
+            control(
+                "terminal-menu",
+                Icon::Terminal,
+                shell.localization.text("menu-terminal-view"),
+                true,
+            )
+            .absolute()
+            .left(px(layout.terminal_left))
+            .top(px(address_layout::BAR_TOP))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |shell, _, window, cx| {
+                    cx.stop_propagation();
+                    let Some(browser_window) = window.window_handle().downcast::<BrowserShell>()
+                    else {
+                        return;
+                    };
+                    let tab_id = shell.active_tab;
+                    let current = shell.renderer.terminal_view(tab_id);
+                    let choices = [
+                        (
+                            TerminalPresentation::Ascii,
+                            shell.localization.text("menu-terminal-view"),
+                        ),
+                        (
+                            TerminalPresentation::Text,
+                            shell.localization.text("toolbar-terminal-text"),
+                        ),
+                        (
+                            TerminalPresentation::Page,
+                            shell.localization.text("toolbar-terminal-exit"),
+                        ),
+                    ];
+                    terminal_menu::show(
+                        window,
+                        cx,
+                        layout.terminal_left,
+                        current,
+                        choices,
+                        move |mode, cx| {
+                            let _ = browser_window.update(cx, |shell, _, _| {
+                                if shell.active_tab == tab_id {
+                                    shell.renderer.set_terminal_view(tab_id, mode);
+                                }
+                            });
+                        },
+                    );
+                }),
+            ),
+        )
         .child(
             control(
                 "settings-menu",

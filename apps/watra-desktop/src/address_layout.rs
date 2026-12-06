@@ -29,6 +29,7 @@ impl HorizontalBounds {
 #[derive(Clone, Copy)]
 pub(crate) struct ChromeLayout {
     pub(crate) navigation_left: f32,
+    pub(crate) terminal_left: f32,
     pub(crate) menu_left: f32,
     pub(crate) bar: HorizontalBounds,
     pub(crate) page: HorizontalBounds,
@@ -44,7 +45,8 @@ impl ChromeLayout {
         let navigation_left = (page.left + PAGE_INSET).max(NAV_MIN_LEFT);
         let menu_left = viewport_width - PAGE_INSET - PAGE_INSET - CONTROL_SIZE;
         let min_left = navigation_left + 3. * CONTROL_STEP + 10.;
-        let max_right = menu_left - 12.;
+        let terminal_left = menu_left - CONTROL_STEP;
+        let max_right = terminal_left - 12.;
         let width = (page.width * 0.54)
             .clamp(240., 520.)
             .min((max_right - min_left).max(1.));
@@ -55,6 +57,7 @@ impl ChromeLayout {
         };
         Self {
             navigation_left,
+            terminal_left,
             menu_left,
             bar,
             page,
@@ -99,7 +102,8 @@ mod tests {
             for sidebar in [0., 42., 240., 360.] {
                 let layout = ChromeLayout::new(viewport, sidebar);
                 assert!(layout.bar.left > layout.navigation_left + 3. * CONTROL_STEP);
-                assert!(layout.bar.right() < layout.menu_left);
+                assert!(layout.bar.right() < layout.terminal_left);
+                assert!(layout.terminal_left + CONTROL_SIZE < layout.menu_left);
                 assert_eq!(layout.page.left, sidebar + PAGE_INSET);
                 assert_eq!(layout.page.right(), viewport - PAGE_INSET);
             }

@@ -10,8 +10,10 @@ pub(crate) struct RendererLayout {
     pub(crate) sidebar_width: f32,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum TerminalPresentation {
+    #[default]
+    Page,
     Ascii,
     Text,
 }
@@ -37,7 +39,8 @@ pub(crate) trait RendererHost {
         initial_url: &str,
     ) -> Option<Box<dyn BrowserEngine>>;
     fn activate_tab(&mut self, tab_id: u64, show_page: bool);
-    fn toggle_terminal_view(&self, tab_id: u64, mode: TerminalPresentation);
+    fn terminal_view(&self, tab_id: u64) -> Option<TerminalPresentation>;
+    fn set_terminal_view(&self, tab_id: u64, mode: TerminalPresentation);
     fn set_tab_audio_muted(&self, tab_id: u64, muted: bool) -> bool;
     fn close_tab(
         &mut self,
