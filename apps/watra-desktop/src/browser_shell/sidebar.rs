@@ -181,7 +181,12 @@ pub(super) fn render(
                                 .map(|page| {
                                     if let Some(split) = shell.split_view {
                                         let (left, _) = split.panes(
-                                            ChromeLayout::new(viewport_width, sidebar_width).page,
+                                            ChromeLayout::new(
+                                                viewport_width,
+                                                sidebar_width,
+                                                shell.show_toolbar_space_switcher(),
+                                            )
+                                            .page,
                                         );
                                         page.child(
                                             page_surface(shell, split.left, cx).w(px(left.width)),
@@ -237,7 +242,7 @@ fn page_surface(shell: &BrowserShell, tab_id: u64, cx: &mut Context<BrowserShell
 }
 
 fn split_divider(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl IntoElement {
-    let accent = chrome::tint(shell.appearance.theme.accent(), 0.5);
+    let accent = chrome::tint(shell.appearance.accent(), 0.5);
     let label = shell.localization.text("split-view-resize");
     div()
         .id("split-divider")

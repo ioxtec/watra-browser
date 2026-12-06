@@ -20,6 +20,7 @@ pub(crate) struct RendererLayout {
     pub(crate) sidebar_width: f32,
     pub(crate) page_top: f32,
     pub(crate) split_view: Option<SplitView>,
+    pub(crate) show_space_switcher: bool,
 }
 
 pub(crate) struct InitialPage<'a> {

@@ -552,6 +552,10 @@ impl BrowserShell {
         crate::address_layout::page_top(self.show_top_tabs(), self.show_bookmark_bar())
     }
 
+    fn show_toolbar_space_switcher(&self) -> bool {
+        !self.focus_mode && !self.sidebar_open && self.space_order.len() > 1
+    }
+
     fn renderer_layout(&self, window: &Window) -> RendererLayout {
         RendererLayout {
             viewport_width: f32::from(window.viewport_size().width),
@@ -559,6 +563,7 @@ impl BrowserShell {
             page_top: self.page_top(),
             sidebar_width: self.visible_sidebar_width(f32::from(window.viewport_size().width)),
             split_view: self.split_view,
+            show_space_switcher: self.show_toolbar_space_switcher(),
         }
     }
 
@@ -1785,7 +1790,11 @@ impl Render for BrowserShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport_width = f32::from(window.viewport_size().width);
         let sidebar_width = self.visible_sidebar_width(viewport_width);
-        let layout = crate::address_layout::ChromeLayout::new(viewport_width, sidebar_width);
+        let layout = crate::address_layout::ChromeLayout::new(
+            viewport_width,
+            sidebar_width,
+            self.show_toolbar_space_switcher(),
+        );
         div()
             .id("browser-shell")
             .relative()

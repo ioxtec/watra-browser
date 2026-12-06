@@ -48,7 +48,7 @@ The desktop app saves spaces, each space's open tabs and active tab, its icon an
 
 On macOS Watra restores a tab's saved main-document scroll position when the same web address loads after restart or renderer recovery. Watra can wait briefly for the page to finish laying out its content. Form contents and Back and Forward entries are still limited to the running session.
 
-On macOS, use **Command-Option-N** to create a space and **Command-Option-Left/Right** to switch between spaces.
+On macOS, use **Command-Option-N** to create a space and **Command-Option-Left/Right** to switch between spaces. When the sidebar is hidden, the arrows beside the current space icon switch spaces from the toolbar.
 
 Open a space's sidebar menu and choose **Rename…** to give it a name. The name is saved together with the space's appearance and tabs.
 

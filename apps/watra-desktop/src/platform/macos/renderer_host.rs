@@ -564,7 +564,7 @@ impl CefRendererHost {
         layout: RendererLayout,
         tab_id: Option<u64>,
     ) -> (crate::address_layout::HorizontalBounds, f32, f32) {
-        let page = ChromeLayout::new(width, layout.sidebar_width).page;
+        let page = ChromeLayout::new(width, layout.sidebar_width, layout.show_space_switcher).page;
         if let Some(tab_id) = tab_id {
             let pane = layout
                 .split_view

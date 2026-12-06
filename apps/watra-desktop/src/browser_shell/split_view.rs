@@ -113,8 +113,12 @@ impl BrowserShell {
         let Some(origin) = self.split_drag_origin else {
             return false;
         };
-        let page =
-            ChromeLayout::new(viewport_width, self.visible_sidebar_width(viewport_width)).page;
+        let page = ChromeLayout::new(
+            viewport_width,
+            self.visible_sidebar_width(viewport_width),
+            self.show_toolbar_space_switcher(),
+        )
+        .page;
         let Some(split) = &mut self.split_view else {
             self.split_drag_origin = None;
             return false;

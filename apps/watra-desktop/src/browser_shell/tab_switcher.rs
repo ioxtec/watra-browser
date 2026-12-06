@@ -106,7 +106,7 @@ pub(super) fn render(
             let selected = switcher.selection == index;
             let id = tab.id;
             let icon = shell.favicons.borrow().get(&id).cloned();
-            let accent = rgb(shell.appearance.theme.accent());
+            let accent = rgb(shell.appearance.accent());
             Some(
                 div()
                     .id(ElementId::Name(format!("recent-tab-{id}").into()))
@@ -119,7 +119,7 @@ pub(super) fn render(
                     .items_center()
                     .hover(|style| style.bg(rgba(chrome::HOVER)))
                     .when(selected, |row| {
-                        row.bg(chrome::tint(shell.appearance.theme.accent(), 0.26))
+                        row.bg(chrome::tint(shell.appearance.accent(), 0.26))
                     })
                     .cursor_pointer()
                     .on_mouse_down(
