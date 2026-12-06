@@ -23,7 +23,7 @@ pub(super) fn render(
             .flex()
             .flex_col()
             .child(
-                row("archive-toggle")
+                row("archive-toggle", shell.roomy_tabs)
                     .child(if shell.archive_open { "▾" } else { "▸" })
                     .child(format!("{heading} ({})", shell.archived_tabs.len()))
                     .on_click(cx.listener(move |shell, _, _, cx| {
@@ -42,7 +42,8 @@ pub(super) fn render(
                         shell.localization.text("tab-archive-restore"),
                         tab.url
                     );
-                    row(SharedString::from(format!("archive-restore-{tab_id}")))
+                    let id = SharedString::from(format!("archive-restore-{tab_id}"));
+                    row(id, shell.roomy_tabs)
                         .pl_4()
                         .tooltip(move |_, cx| cx.new(|_| Tooltip(tooltip.clone())).into())
                         .child(
@@ -64,16 +65,17 @@ pub(super) fn render(
     )
 }
 
-fn row(id: impl Into<ElementId>) -> Stateful<Div> {
+fn row(id: impl Into<ElementId>, roomy: bool) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
         .items_center()
         .gap_2()
-        .min_h(px(29.))
+        .min_h(px(if roomy { 36. } else { 29. }))
         .px_2()
         .rounded_md()
         .text_sm()
+        .when(roomy, |row| row.text_size(px(16.)))
         .text_color(rgb(chrome::MUTED))
         .cursor_pointer()
         .hover(|style| style.bg(rgba(chrome::HOVER)).text_color(rgb(chrome::TEXT)))

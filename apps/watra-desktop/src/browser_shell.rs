@@ -192,6 +192,7 @@ pub(crate) struct BrowserShell {
     focus_mode: bool,
     automatic_picture_in_picture: bool,
     translucent_chrome: bool,
+    roomy_tabs: bool,
     chrome_backdrop: crate::window_chrome::ChromeBackdrop,
     sidebar_transition: Transition,
     sidebar_progress: f32,
@@ -311,6 +312,7 @@ impl BrowserShell {
             focus_mode: false,
             automatic_picture_in_picture: saved.automatic_picture_in_picture,
             translucent_chrome: saved.translucent_chrome,
+            roomy_tabs: saved.roomy_tabs,
             chrome_backdrop: Default::default(),
             sidebar_transition: Transition::new(f32::from(saved.sidebar_open)),
             sidebar_progress: f32::from(saved.sidebar_open),
@@ -1742,6 +1744,7 @@ impl BrowserShell {
             top_tabs: self.top_tabs,
             automatic_picture_in_picture: self.automatic_picture_in_picture,
             translucent_chrome: self.translucent_chrome,
+            roomy_tabs: self.roomy_tabs,
             active_space_id: self.space_id.clone(),
             spaces,
             next_tab_id: self.next_tab_id,
@@ -1769,12 +1772,25 @@ impl BrowserShell {
     }
 
     pub(crate) fn toggle_translucent_chrome(&mut self) {
+        self.set_chrome_appearance(!self.translucent_chrome, self.roomy_tabs);
+    }
+
+    pub(crate) fn roomy_tabs(&self) -> bool {
+        self.roomy_tabs
+    }
+
+    pub(crate) fn toggle_roomy_tabs(&mut self) {
+        self.set_chrome_appearance(self.translucent_chrome, !self.roomy_tabs);
+    }
+
+    fn set_chrome_appearance(&mut self, translucent_chrome: bool, roomy_tabs: bool) {
+        let previous = (self.translucent_chrome, self.roomy_tabs);
+        (self.translucent_chrome, self.roomy_tabs) = (translucent_chrome, roomy_tabs);
         self.session_save_error = None;
-        self.translucent_chrome = !self.translucent_chrome;
         if let Some(store) = &self.session_store
             && let Err(error) = store.write_now(|store| store.checkpoint(self.saved_session()))
         {
-            self.translucent_chrome = !self.translucent_chrome;
+            (self.translucent_chrome, self.roomy_tabs) = previous;
             self.session_save_error = Some("chrome-appearance-save-failed");
             crate::diagnostics::event(&format!("chrome.appearance.save_failed={error}"));
         }

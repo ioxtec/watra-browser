@@ -9,7 +9,7 @@ use std::cell::Cell;
 #[derive(Default)]
 pub(super) struct TabStrip {
     scroll: ScrollHandle,
-    revealed_tab: Cell<Option<(u64, usize)>>,
+    revealed_tab: Cell<Option<(u64, usize, Pixels)>>,
 }
 
 impl BrowserShell {
@@ -44,11 +44,16 @@ pub(super) fn render(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
         .map(|tab| TabListItem::Tab(tab, None));
     let items = groups::visible_items(&shell.tabs, &shell.tab_groups, shell.active_tab);
     let tabs: Vec<_> = pinned.chain(items).collect();
+    let (tab_width, group_width) = if shell.roomy_tabs {
+        (px(184.), px(156.))
+    } else {
+        (px(156.), px(136.))
+    };
     if let Some(index) = tabs
         .iter()
         .position(|item| item.represents(shell.active_tab))
     {
-        let current = Some((shell.active_tab, index));
+        let current = Some((shell.active_tab, index, tab_width));
         if shell.tab_strip.revealed_tab.replace(current) != current {
             shell.tab_strip.scroll.scroll_to_item(index);
         }
@@ -76,17 +81,17 @@ pub(super) fn render(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
                 .children(tabs.into_iter().map(|item| {
                     match item {
                         TabListItem::Group(group, active) => {
-                            groups::header(shell, group, active, Some(px(136.)), cx)
+                            groups::header(shell, group, active, Some(group_width), cx)
                                 .into_any_element()
                         }
                         TabListItem::Tab(tab, Some(theme)) => div()
                             .flex_shrink_0()
                             .border_b_1()
                             .border_color(chrome::tint(theme.accent(), 0.6))
-                            .child(sidebar::tab_row(shell, tab, Some(px(156.)), cx))
+                            .child(sidebar::tab_row(shell, tab, Some(tab_width), cx))
                             .into_any_element(),
                         TabListItem::Tab(tab, None) => {
-                            sidebar::tab_row(shell, tab, Some(px(156.)), cx).into_any_element()
+                            sidebar::tab_row(shell, tab, Some(tab_width), cx).into_any_element()
                         }
                     }
                 })),

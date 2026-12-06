@@ -244,3 +244,5 @@ settings-appearance = Wygląd
 settings-translucent-chrome = Półprzezroczysty interfejs
 settings-translucent-chrome-detail = Pokazuje rozmyte tło pod panelem bocznym i paskiem narzędzi. Gdy w macOS włączono redukcję przezroczystości, używa jednolitych kolorów.
 chrome-appearance-save-failed = Nie udało się zapisać ustawienia wyglądu. Spróbuj ponownie.
+settings-roomy-tabs = Większe etykiety kart
+settings-roomy-tabs-detail = Powiększa etykiety kart i grup, zwiększa odstępy w panelu bocznym i poszerza karty na pasku poziomym.

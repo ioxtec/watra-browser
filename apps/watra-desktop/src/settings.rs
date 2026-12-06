@@ -91,6 +91,7 @@ impl Section {
 struct BrowserSettingsState {
     sidebar_open: bool,
     translucent_chrome: bool,
+    roomy_tabs: bool,
     chrome_appearance_save_failed: bool,
     new_tabs_first: bool,
     tab_suspension: bool,
@@ -141,6 +142,7 @@ impl SettingsView {
                 BrowserSettingsState {
                     sidebar_open: shell.sidebar_open(),
                     translucent_chrome: shell.translucent_chrome(),
+                    roomy_tabs: shell.roomy_tabs(),
                     chrome_appearance_save_failed: shell.chrome_appearance_save_failed(),
                     new_tabs_first: shell.new_tabs_first(),
                     tab_suspension: shell.tab_suspension_enabled(),
@@ -329,6 +331,14 @@ impl SettingsView {
                     "settings-translucent-chrome-detail",
                     state.translucent_chrome,
                     BrowserShell::toggle_translucent_chrome,
+                    cx,
+                ))
+                .child(self.tab_toggle(
+                    "settings-roomy-tabs-toggle",
+                    "settings-roomy-tabs",
+                    "settings-roomy-tabs-detail",
+                    state.roomy_tabs,
+                    BrowserShell::toggle_roomy_tabs,
                     cx,
                 ))
                 .when(state.chrome_appearance_save_failed, |section| {

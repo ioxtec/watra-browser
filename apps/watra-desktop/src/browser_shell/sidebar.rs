@@ -94,7 +94,7 @@ pub(super) fn render(
                                     .track_scroll(&shell.tab_list_scroll.handle)
                                     .flex()
                                     .flex_col()
-                                    .gap(px(3.))
+                                    .gap(px(if shell.roomy_tabs { 5. } else { 3. }))
                                     .when(!shell.top_tabs, |list| {
                                         list.children(pinned::render(shell, full_width - 20., cx))
                                             .children(groups::rows(shell, cx))
@@ -408,9 +408,10 @@ pub(super) fn new_tab(
     cx: &mut Context<BrowserShell>,
 ) -> Stateful<Div> {
     let label = shell.localization.text("new-tab");
+    let roomy = shell.roomy_tabs && !compact;
     div()
         .id("new-tab")
-        .h(px(34.))
+        .h(px(if roomy { 40. } else { 34. }))
         .mb(px(3.))
         .px(px(8.))
         .flex_shrink_0()
@@ -421,7 +422,7 @@ pub(super) fn new_tab(
         .cursor_pointer()
         .hover(|style| style.bg(rgba(chrome::HOVER)).text_color(rgb(chrome::TEXT)))
         .active(|style| style.bg(rgba(chrome::PRESSED)))
-        .text_size(px(12.5))
+        .text_size(px(if roomy { 15. } else { 12.5 }))
         .text_color(rgb(chrome::MUTED))
         .on_mouse_down(
             MouseButton::Left,
@@ -469,7 +470,11 @@ pub(super) fn tab_row(
     let row = div()
         .id(ElementId::Name(group.clone()))
         .group(group.clone())
-        .h(px(33.))
+        .h(px(if shell.roomy_tabs && width.is_none() {
+            40.
+        } else {
+            33.
+        }))
         .when_some(width, |row, width| row.w(width))
         .px(px(8.))
         .flex_shrink_0()
@@ -483,7 +488,7 @@ pub(super) fn tab_row(
             row.hover(|style| style.bg(rgba(chrome::HOVER)))
         })
         .text_color(rgb(if active { chrome::TEXT } else { chrome::MUTED }))
-        .text_size(px(12.5))
+        .text_size(px(if shell.roomy_tabs { 15. } else { 12.5 }))
         .on_click(cx.listener(move |shell, _, window, cx| {
             shell.tab_group_menu = None;
             shell.activate_tab(id, window);

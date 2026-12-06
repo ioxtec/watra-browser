@@ -244,3 +244,5 @@ settings-appearance = Appearance
 settings-translucent-chrome = Translucent browser controls
 settings-translucent-chrome-detail = Show a blurred backdrop through the sidebar and toolbar. Uses solid colors when macOS Reduce Transparency is on.
 chrome-appearance-save-failed = Watra couldn’t save the appearance change. Try again.
+settings-roomy-tabs = Larger tab labels
+settings-roomy-tabs-detail = Enlarge tab and group labels, add space between sidebar rows, and widen tabs in the horizontal strip.

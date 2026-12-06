@@ -141,7 +141,11 @@ pub(in crate::browser_shell) fn header(
     let row = div()
         .id(ElementId::Name(format!("tab-group-{id}").into()))
         .relative()
-        .h(px(30.))
+        .h(px(if shell.roomy_tabs && width.is_none() {
+            36.
+        } else {
+            30.
+        }))
         .when_some(width, |row, width| row.w(width))
         .flex_shrink_0()
         .px_2()
@@ -195,6 +199,7 @@ pub(in crate::browser_shell) fn header(
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .text_sm()
+                .when(shell.roomy_tabs, |label| label.text_size(px(16.)))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(accent)
                 .child(group.name.clone()),

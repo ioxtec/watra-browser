@@ -52,6 +52,8 @@ pub(crate) struct SavedSession {
     pub(crate) automatic_picture_in_picture: bool,
     #[serde(default)]
     pub(crate) translucent_chrome: bool,
+    #[serde(default)]
+    pub(crate) roomy_tabs: bool,
     pub(crate) active_space_id: String,
     pub(crate) spaces: Vec<SavedSpace>,
     pub(crate) next_tab_id: u64,
@@ -129,6 +131,7 @@ impl SavedSession {
             top_tabs: false,
             automatic_picture_in_picture: false,
             translucent_chrome: false,
+            roomy_tabs: false,
             active_space_id: space_id.clone(),
             spaces: vec![SavedSpace {
                 id: space_id,
@@ -706,6 +709,7 @@ mod tests {
             .unwrap()
             .remove("automatic_picture_in_picture");
         legacy.as_object_mut().unwrap().remove("translucent_chrome");
+        legacy.as_object_mut().unwrap().remove("roomy_tabs");
         let restored: SavedSession = serde_json::from_value(legacy).unwrap();
         assert!(restored.sidebar_open);
         assert_eq!(restored.sidebar_width, 240);
@@ -713,6 +717,7 @@ mod tests {
         assert!(!restored.top_tabs);
         assert!(!restored.automatic_picture_in_picture);
         assert!(!restored.translucent_chrome);
+        assert!(!restored.roomy_tabs);
 
         session.sidebar_open = false;
         session.sidebar_width = 325;
@@ -720,6 +725,7 @@ mod tests {
         session.top_tabs = true;
         session.automatic_picture_in_picture = true;
         session.translucent_chrome = true;
+        session.roomy_tabs = true;
         let restored: SavedSession =
             serde_json::from_str(&serde_json::to_string(&session).unwrap()).unwrap();
         assert!(!restored.sidebar_open);
@@ -728,6 +734,7 @@ mod tests {
         assert!(restored.top_tabs);
         assert!(restored.automatic_picture_in_picture);
         assert!(restored.translucent_chrome);
+        assert!(restored.roomy_tabs);
     }
 
     #[test]
