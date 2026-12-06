@@ -132,3 +132,11 @@ find-count = Number of matches
 find-next = Next match
 find-previous = Previous match
 find-close = Close search
+
+tab-archive-action = Archive Current Tab
+tab-archive-title = Archived Tabs
+tab-archive-restore = Restore Tab
+tab-archive-unpin = Unpin this tab before archiving it.
+tab-archive-page-required = Open a web page before archiving this tab.
+tab-archive-full = This Space’s archive is full. Restore a tab to make room.
+tab-archive-save-failed = Could not save the archive. The tab is still open.

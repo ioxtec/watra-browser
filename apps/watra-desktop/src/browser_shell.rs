@@ -17,6 +17,7 @@ mod toolbar;
 pub(crate) use page_link::LinkFormat;
 #[cfg(target_os = "macos")]
 pub(crate) use sidebar_tracking::spawn as start_pointer_tracking;
+use tab_closing::TabRestore;
 pub(crate) use tab_order::TabMoveDirection;
 
 use crate::{
@@ -67,6 +68,7 @@ struct BrowserSpace {
     active_tab: u64,
     tabs: Vec<BrowserTab>,
     recently_closed: Vec<SavedClosedTab>,
+    archived_tabs: Vec<SavedClosedTab>,
     tab_list_scroll: sidebar::TabListScroll,
 }
 
@@ -79,6 +81,7 @@ impl From<&SavedSpace> for BrowserSpace {
             active_tab: saved.active_tab_id,
             tabs: saved.tabs.iter().map(BrowserTab::from).collect(),
             recently_closed: saved.recently_closed.clone(),
+            archived_tabs: saved.archived_tabs.clone(),
             tab_list_scroll: sidebar::TabListScroll::default(),
         }
     }
@@ -158,7 +161,9 @@ pub(crate) struct BrowserShell {
     address_editor_url: String,
     pending_address_action: Rc<RefCell<Option<AddressAction>>>,
     pub(crate) tabs: Vec<BrowserTab>,
+    archive_open: bool,
     recently_closed: Vec<SavedClosedTab>,
+    archived_tabs: Vec<SavedClosedTab>,
     pub(crate) active_tab: u64,
     next_tab_id: u64,
     profile_id: String,
@@ -258,6 +263,8 @@ impl BrowserShell {
             address_editor_url,
             tabs,
             recently_closed: space.recently_closed.clone(),
+            archived_tabs: space.archived_tabs.clone(),
+            archive_open: false,
             active_tab: space.active_tab_id,
             next_tab_id: saved.next_tab_id,
             profile_id: saved.profile_id.clone(),
@@ -562,7 +569,7 @@ impl BrowserShell {
         }
     }
 
-    fn open_tab(&mut self, window: &Window, url: Option<&str>, closed_index: Option<usize>) {
+    fn open_tab(&mut self, window: &Window, url: Option<&str>, restore: Option<TabRestore>) {
         if self.tabs.len() >= MAX_TABS_PER_SPACE {
             crate::diagnostics::event("tab.create.limit_reached");
             return;
@@ -575,7 +582,16 @@ impl BrowserShell {
             crate::diagnostics::event("tab.create.id_exhausted");
             return;
         };
-        let closed = closed_index.map(|index| &self.recently_closed[index]);
+        let closed = match restore {
+            Some(TabRestore::RecentlyClosed(index)) => self.recently_closed.get(index),
+            Some(TabRestore::Archived(index)) => self.archived_tabs.get(index),
+            None => None,
+        };
+        if restore.is_some() && closed.is_none() {
+            return;
+        }
+        let restored_url = closed.map(|tab| tab.url.clone());
+        let url = restored_url.as_deref().or(url);
         let tab = self.new_tab_record(id, url, closed);
         let previous_title = self
             .navigation_state()
@@ -596,8 +612,14 @@ impl BrowserShell {
                 space.tabs[current_index].title.clone_from(title);
             }
             space.tabs.insert(insertion_index, tab.clone());
-            if let Some(index) = closed_index {
-                space.recently_closed.remove(index);
+            match restore {
+                Some(TabRestore::RecentlyClosed(index)) => {
+                    space.recently_closed.remove(index);
+                }
+                Some(TabRestore::Archived(index)) => {
+                    space.archived_tabs.remove(index);
+                }
+                None => {}
             }
             if let Err(error) = store.write_now(|store| store.save(session)) {
                 self.session_save_error = Some("tab-open-save-failed");
@@ -613,8 +635,15 @@ impl BrowserShell {
         }
         self.next_tab_id = next_tab_id;
         self.tabs.insert(insertion_index, BrowserTab::from(&tab));
-        if let Some(index) = closed_index {
-            self.recently_closed.remove(index);
+        match restore {
+            Some(TabRestore::RecentlyClosed(index)) => {
+                self.recently_closed.remove(index);
+            }
+            Some(TabRestore::Archived(index)) => {
+                self.archived_tabs.remove(index);
+                self.archive_open = !self.archived_tabs.is_empty();
+            }
+            None => {}
         }
         self.active_tab = id;
         let address_was_editing = self.address_editing.get();
@@ -781,6 +810,7 @@ impl BrowserShell {
             active_tab_id: id,
             tabs: vec![self.new_tab_record(id, None, None)],
             recently_closed: Vec::new(),
+            archived_tabs: Vec::new(),
         };
         // A persistent CEF directory must have a Space ID that is already on disk.
         if let Some(store) = &self.session_store
@@ -894,12 +924,14 @@ impl BrowserShell {
                     &mut self.recently_closed,
                     target.recently_closed,
                 ),
+                archived_tabs: std::mem::replace(&mut self.archived_tabs, target.archived_tabs),
                 tab_list_scroll: std::mem::replace(
                     &mut self.tab_list_scroll,
                     target.tab_list_scroll,
                 ),
             },
         );
+        self.archive_open = false;
         *self.navigation_core.borrow_mut() = self.tabs[tab_index].session.take();
         if self.space_appearance_save_failed() {
             self.session_save_error = None;
@@ -1316,7 +1348,8 @@ impl BrowserShell {
                           appearance: SpaceAppearance,
                           active_tab_id: u64,
                           tabs: &[BrowserTab],
-                          recently_closed: &[SavedClosedTab]| SavedSpace {
+                          recently_closed: &[SavedClosedTab],
+                          archived_tabs: &[SavedClosedTab]| SavedSpace {
             id: id.to_owned(),
             name: name.to_owned(),
             appearance,
@@ -1337,6 +1370,7 @@ impl BrowserShell {
                 })
                 .collect(),
             recently_closed: recently_closed.to_vec(),
+            archived_tabs: archived_tabs.to_vec(),
         };
         let spaces = self
             .space_order
@@ -1350,6 +1384,7 @@ impl BrowserShell {
                         self.active_tab,
                         &self.tabs,
                         &self.recently_closed,
+                        &self.archived_tabs,
                     ))
                 } else {
                     self.inactive_spaces
@@ -1363,6 +1398,7 @@ impl BrowserShell {
                                 space.active_tab,
                                 &space.tabs,
                                 &space.recently_closed,
+                                &space.archived_tabs,
                             )
                         })
                 }

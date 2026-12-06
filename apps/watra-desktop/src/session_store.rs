@@ -16,6 +16,7 @@ const FORMAT_VERSION: u32 = 1;
 const MAX_CACHED_SNAPSHOT_BYTES: usize = 1024 * 1024;
 pub(crate) const MAX_TABS_PER_SPACE: usize = 100;
 pub(crate) const MAX_RECENTLY_CLOSED_TABS: usize = 20;
+pub(crate) const MAX_ARCHIVED_TABS: usize = 100;
 pub(crate) const MIN_SIDEBAR_WIDTH: u16 = 180;
 pub(crate) const MAX_SIDEBAR_WIDTH: u16 = 360;
 
@@ -57,6 +58,8 @@ pub(crate) struct SavedSpace {
     pub(crate) tabs: Vec<SavedTab>,
     #[serde(default)]
     pub(crate) recently_closed: Vec<SavedClosedTab>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) archived_tabs: Vec<SavedClosedTab>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,6 +102,7 @@ impl SavedSession {
                     pinned_url: None,
                 }],
                 recently_closed: Vec::new(),
+                archived_tabs: Vec::new(),
             }],
             next_tab_id: 2,
         }
@@ -137,6 +141,7 @@ impl SavedSession {
                         && !space.tabs.is_empty()
                         && space.tabs.len() <= MAX_TABS_PER_SPACE
                         && space.recently_closed.len() <= MAX_RECENTLY_CLOSED_TABS
+                        && space.archived_tabs.len() <= MAX_ARCHIVED_TABS
                         && space
                             .tabs
                             .iter()
@@ -157,13 +162,18 @@ impl SavedSession {
                                     })
                                 })
                         })
-                        && space.recently_closed.iter().all(|tab| {
-                            Uuid::parse_str(&tab.id).is_ok()
-                                && stable_ids.insert(&tab.id)
-                                && tab.url.len() <= 8192
-                                && url::Url::parse(&tab.url)
-                                    .is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https"))
-                        })
+                        && space
+                            .recently_closed
+                            .iter()
+                            .chain(&space.archived_tabs)
+                            .all(|tab| {
+                                Uuid::parse_str(&tab.id).is_ok()
+                                    && stable_ids.insert(&tab.id)
+                                    && tab.url.len() <= 8192
+                                    && url::Url::parse(&tab.url).is_ok_and(|parsed| {
+                                        matches!(parsed.scheme(), "http" | "https")
+                                    })
+                            })
                 })
             };
         if valid {
@@ -700,6 +710,38 @@ mod tests {
     }
 
     #[test]
+    fn archived_tabs_round_trip_only_in_their_source_space() {
+        let mut session = SavedSession::fresh();
+        let legacy = serde_json::to_value(&session).unwrap();
+        assert!(legacy["spaces"][0].get("archived_tabs").is_none());
+        let restored: SavedSession = serde_json::from_value(legacy).unwrap();
+        assert!(restored.active_space().archived_tabs.is_empty());
+
+        let mut second = SavedSession::fresh().spaces.remove(0);
+        second.tabs[0].runtime_id = 2;
+        second.active_tab_id = 2;
+        let archived = SavedClosedTab {
+            id: Uuid::new_v4().to_string(),
+            title: "Work page".into(),
+            url: "https://work.example/".into(),
+        };
+        second.archived_tabs.push(archived.clone());
+        session.spaces.push(second);
+        session.next_tab_id = 3;
+
+        let mut restored: SavedSession =
+            serde_json::from_slice(&serde_json::to_vec(&session).unwrap()).unwrap();
+        restored.validate().unwrap();
+        assert!(restored.spaces[0].archived_tabs.is_empty());
+        assert_eq!(
+            restored.spaces[1].archived_tabs,
+            std::slice::from_ref(&archived)
+        );
+        restored.spaces[0].recently_closed.push(archived);
+        assert!(restored.validate().is_err());
+    }
+
+    #[test]
     fn accepts_multiple_spaces_with_distinct_tabs() {
         let mut session = SavedSession::fresh();
         let second = SavedSpace {
@@ -715,6 +757,7 @@ mod tests {
                 pinned_url: None,
             }],
             recently_closed: Vec::new(),
+            archived_tabs: Vec::new(),
         };
         session.spaces.push(second);
         session.next_tab_id = 3;

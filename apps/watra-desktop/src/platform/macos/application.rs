@@ -59,6 +59,7 @@ actions!(
         CloseTab,
         CloseOtherUnpinnedTabs,
         ReopenTab,
+        ArchiveTab,
         MoveTabUp,
         MoveTabDown,
         NextTab,
@@ -293,6 +294,7 @@ pub(crate) fn run() {
                     CloseOtherUnpinnedTabs,
                 ),
                 MenuItem::action(localization.text("menu-reopen-tab"), ReopenTab),
+                MenuItem::action(localization.text("tab-archive-action"), ArchiveTab),
                 MenuItem::action(localization.text("menu-move-tab-up"), MoveTabUp),
                 MenuItem::action(localization.text("menu-move-tab-down"), MoveTabDown),
                 MenuItem::action(localization.text("menu-quit"), Quit),
@@ -636,6 +638,9 @@ pub(crate) fn run() {
                 Some(FrontWindow::Native(front)) => front.performClose(None),
                 None => {}
             });
+        });
+        cx.on_action(|_: &ArchiveTab, cx| {
+            update_front_browser(cx, BrowserShell::archive_active_tab)
         });
         cx.on_action(|_: &ReopenTab, cx| {
             update_front_browser(cx, BrowserShell::reopen_last_closed_tab)

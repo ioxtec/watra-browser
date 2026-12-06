@@ -8,6 +8,7 @@ use gpui::{prelude::*, *};
 use std::time::Duration;
 
 mod active_tab;
+mod archive;
 mod pinned;
 
 pub(super) use active_tab::TabListScroll;
@@ -92,7 +93,8 @@ pub(super) fn render(
                                             .iter()
                                             .filter(|tab| tab.pinned_url.is_none())
                                             .map(|tab| tab_row(shell, tab, cx)),
-                                    ),
+                                    )
+                                    .children(archive::render(shell, cx)),
                             )
                             .children(
                                 storage_issue
