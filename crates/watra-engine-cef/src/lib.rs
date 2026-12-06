@@ -12,7 +12,8 @@ mod client;
 
 #[cfg(feature = "cef-runtime")]
 pub use client::{
-    BrowserTracker, FindEvent, FindResult, NavigationCallbacks, TabLifetime, create_client,
+    BrowserTracker, ClientInteractions, FindEvent, FindResult, NavigationCallbacks, TabLifetime,
+    create_client,
 };
 
 /// Rust binding version pinned to the matching CEF binary distribution.

@@ -6,6 +6,7 @@ mod address_suggestions;
 mod browser_session;
 mod browser_shell;
 mod diagnostics;
+mod downloads;
 mod history;
 mod localization;
 mod motion;

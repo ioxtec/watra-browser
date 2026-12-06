@@ -76,6 +76,7 @@ cef::wrap_client! {
         page_event: Rc<dyn Fn(PageEvent)>,
         navigation: Rc<NavigationCallbacks>,
         background_links: cef::ContextMenuHandler,
+        downloads: Option<cef::DownloadHandler>,
     }
     impl Client {
         fn life_span_handler(&self) -> Option<cef::LifeSpanHandler> {
@@ -87,6 +88,9 @@ cef::wrap_client! {
                 self.navigation.clone(),
                 self.favicon.clone(),
             ))
+        }
+        fn download_handler(&self) -> Option<cef::DownloadHandler> {
+            self.downloads.clone()
         }
         fn find_handler(&self) -> Option<FindHandler> {
             Some(FindResults::new(self.navigation.find_event.clone()))
@@ -106,6 +110,11 @@ cef::wrap_client! {
     }
 }
 
+pub struct ClientInteractions {
+    pub background_link_label: String,
+    pub downloads: Option<cef::DownloadHandler>,
+}
+
 /// Creates a CEF client with lifetime tracking and Watra's scrollbar styling.
 pub fn create_client(
     lifetime: Rc<TabLifetime>,
@@ -114,9 +123,10 @@ pub fn create_client(
     report: Rc<dyn Fn(String)>,
     page_event: Rc<dyn Fn(PageEvent)>,
     navigation: NavigationCallbacks,
-    background_link_label: String,
+    interactions: ClientInteractions,
 ) -> cef::Client {
-    let background_links = background_links::handler(background_link_label, page_event.clone());
+    let background_links =
+        background_links::handler(interactions.background_link_label, page_event.clone());
     BrowserClient::new(
         Rc::new(FaviconState {
             lifetime,
@@ -129,6 +139,7 @@ pub fn create_client(
         page_event,
         Rc::new(navigation),
         background_links,
+        interactions.downloads,
     )
 }
 

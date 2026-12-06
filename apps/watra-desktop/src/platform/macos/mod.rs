@@ -7,3 +7,5 @@ pub(crate) mod native_overlay;
 pub(crate) mod renderer_host;
 pub(crate) mod space_name_prompt;
 pub(crate) mod window_chrome;
+
+mod downloads;

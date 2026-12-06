@@ -132,3 +132,12 @@ find-count = Number of matches
 find-next = Next match
 find-previous = Previous match
 find-close = Close search
+
+downloads-title = Downloads
+downloads-empty = No downloads in this Space.
+downloads-choosing = Waiting for a destination
+downloads-transferring = Downloading
+downloads-complete = Completed
+downloads-canceled = Canceled
+downloads-failed = Failed
+downloads-cancel = Cancel

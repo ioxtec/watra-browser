@@ -1388,6 +1388,18 @@ impl BrowserShell {
         }
     }
 
+    pub(crate) fn download_rows(&self, space: &str) -> Vec<crate::downloads::DownloadRow> {
+        self.renderer.download_rows(space)
+    }
+
+    pub(crate) fn cancel_download(&self, space: &str, id: crate::downloads::DownloadId) {
+        self.renderer.cancel_download(space, id);
+    }
+
+    pub(crate) fn poll_downloads(&mut self, window: &Window) -> bool {
+        self.renderer.poll_downloads(window)
+    }
+
     pub(crate) fn checkpoint_cookies(&self) {
         self.renderer.checkpoint_cookies();
     }

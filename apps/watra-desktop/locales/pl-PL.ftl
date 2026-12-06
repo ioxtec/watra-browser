@@ -132,3 +132,12 @@ find-count = Liczba wyników
 find-next = Następny wynik
 find-previous = Poprzedni wynik
 find-close = Zamknij wyszukiwanie
+
+downloads-title = Pobrane pliki
+downloads-empty = Brak pobrań w tej Przestrzeni.
+downloads-choosing = Oczekiwanie na miejsce zapisu
+downloads-transferring = Pobieranie
+downloads-complete = Ukończono
+downloads-canceled = Anulowano
+downloads-failed = Niepowodzenie
+downloads-cancel = Anuluj

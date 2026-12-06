@@ -1,3 +1,4 @@
+use crate::downloads::{DownloadId, DownloadRow};
 use crate::{address_suggestions::AddressCandidate, space_appearance::SpaceTheme};
 use gpui::{App, Window};
 use raw_window_handle::RawWindowHandle;
@@ -39,6 +40,9 @@ pub(crate) trait RendererHost {
         stable_id: &str,
         focus_replacement: Option<u64>,
     );
+    fn download_rows(&self, space: &str) -> Vec<DownloadRow>;
+    fn cancel_download(&self, space: &str, id: DownloadId);
+    fn poll_downloads(&mut self, window: &Window) -> bool;
     fn release_space(&mut self, space_id: &str);
     fn update_new_tab_theme(&self, space_id: &str, theme: SpaceTheme);
     fn space_storage_unavailable(&self, space_id: &str) -> bool;

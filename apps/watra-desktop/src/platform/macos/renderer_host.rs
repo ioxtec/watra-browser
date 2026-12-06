@@ -1,6 +1,7 @@
 // CEF child views are hosted and resized through the AppKit FFI.
 #![allow(unsafe_code)]
 
+use super::downloads::Downloads;
 use super::native_find::{FindLabels, FindSession, NativeFind};
 use crate::{
     address_layout::{ChromeLayout, PAGE_INSET, PAGE_RADIUS, TOOLBAR_HEIGHT},
@@ -8,6 +9,7 @@ use crate::{
     browser_session::{TabEvent, TabEventQueue},
     browser_shell::{FaviconStore, new_tab},
     diagnostics,
+    downloads::{DownloadId, DownloadRow},
     platform::macos::address_editor::{AddressEditor, AddressLabels},
     renderer_host::{RendererHost, RendererLayout},
     session_store::SessionStore,
@@ -37,7 +39,8 @@ use std::{
 };
 use watra_engine_api::BrowserEngine;
 use watra_engine_cef::{
-    BrowserTracker, CefEngine, LiveCefBrowser, NavigationCallbacks, TabLifetime, create_client,
+    BrowserTracker, CefEngine, ClientInteractions, LiveCefBrowser, NavigationCallbacks,
+    TabLifetime, create_client,
 };
 
 const SPACE_CONTEXT_RETRY_INTERVAL: Duration = Duration::from_secs(2);
@@ -222,6 +225,9 @@ pub(crate) struct CefRendererHost {
     profile_cache_root: Option<PathBuf>,
     space_contexts: HashMap<String, SpaceRequestContext>,
     context_retry_after: HashMap<String, Instant>,
+    downloads: Rc<Downloads>,
+    download_revision: usize,
+    download_browsers: Vec<BrowserTab>,
 }
 
 /// Dependencies shared with the application lifecycle and native address editor.
@@ -261,6 +267,9 @@ impl CefRendererHost {
             profile_cache_root: dependencies.profile_cache_root,
             space_contexts: HashMap::new(),
             context_retry_after: HashMap::new(),
+            downloads: Rc::default(),
+            download_revision: 0,
+            download_browsers: Vec::new(),
         }
     }
 
@@ -395,7 +404,10 @@ impl CefRendererHost {
                     }
                 }),
             },
-            self.background_link_label.clone(),
+            ClientInteractions {
+                background_link_label: self.background_link_label.clone(),
+                downloads: Some(self.downloads.handler(tab_id, space_id)),
+            },
         );
         let previous_focus = if activate {
             None
@@ -446,6 +458,25 @@ impl CefRendererHost {
         eprintln!("CEF browser created for tab {tab_id}");
         diagnostics::event("cef.browser.created");
         Some(Box::new(CefEngine::new(LiveCefBrowser::new(browser))))
+    }
+
+    fn dispose_browser(&self, browser: &Browser) {
+        close_embedded_browser(browser);
+        self.runtime_browsers
+            .borrow_mut()
+            .retain(|other| other.identifier() != browser.identifier());
+    }
+
+    fn retire_download_browsers(&mut self) {
+        let mut index = 0;
+        while index < self.download_browsers.len() {
+            if self.downloads.holds_tab(self.download_browsers[index].id) {
+                index += 1;
+            } else {
+                let tab = self.download_browsers.swap_remove(index);
+                self.dispose_browser(&tab.browser);
+            }
+        }
     }
 
     fn set_tab_visible(tab: &BrowserTab, visible: bool) {
@@ -499,6 +530,7 @@ impl RendererHost for CefRendererHost {
     }
 
     fn activate_tab(&mut self, tab_id: u64, show_page: bool) {
+        self.downloads.set_active(show_page.then_some(tab_id));
         if self.active_tab != Some(tab_id) || !show_page {
             self.close_find();
         }
@@ -571,15 +603,43 @@ impl RendererHost for CefRendererHost {
         if self.active_tab == Some(tab_id) {
             self.focus_after_close = focus_replacement.filter(|_| tab.has_page_focus());
             self.active_tab = None;
+            self.downloads.set_active(None);
         }
+        self.downloads.abandon_choice(tab_id);
         tab.lifetime.close();
-        close_embedded_browser(&tab.browser);
-        self.runtime_browsers
-            .borrow_mut()
-            .retain(|browser| browser.identifier() != tab.browser.identifier());
+        if self.downloads.holds_tab(tab_id) {
+            Self::set_tab_visible(&tab, false);
+            if let Some(host) = tab.browser.host() {
+                host.set_audio_muted(1);
+            }
+            self.download_browsers.push(tab);
+        } else {
+            self.dispose_browser(&tab.browser);
+        }
+    }
+
+    fn download_rows(&self, space: &str) -> Vec<DownloadRow> {
+        self.downloads.rows(space)
+    }
+
+    fn cancel_download(&self, space: &str, id: DownloadId) {
+        self.downloads.cancel(space, id);
+    }
+
+    fn poll_downloads(&mut self, window: &Window) -> bool {
+        self.downloads.present(window);
+        let revision = self.downloads.revision();
+        if revision == self.download_revision {
+            return false;
+        }
+        self.download_revision = revision;
+        self.retire_download_browsers();
+        true
     }
 
     fn release_space(&mut self, space_id: &str) {
+        self.downloads.remove_space(space_id);
+        self.retire_download_browsers();
         self.space_contexts.remove(space_id);
         self.context_retry_after.remove(space_id);
     }
@@ -748,6 +808,8 @@ impl RendererHost for CefRendererHost {
         }
         // The lifecycle task keeps its own browser references until close callbacks finish.
         self.tabs.clear();
+        self.downloads.reset();
+        self.download_browsers.clear();
         self.space_contexts.clear();
         self.context_retry_after.clear();
         self.active_tab = None;
