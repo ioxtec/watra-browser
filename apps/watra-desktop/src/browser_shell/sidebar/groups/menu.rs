@@ -361,6 +361,7 @@ impl BrowserShell {
             window,
             &self.localization.text(title),
             old_name,
+            None,
             &self.localization.text("space-rename-save"),
             &self.localization.text("space-cancel"),
             move |name| {

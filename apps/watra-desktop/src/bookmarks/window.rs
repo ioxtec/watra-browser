@@ -341,6 +341,7 @@ impl BookmarksView {
             window,
             &self.localization.text(title),
             old_text,
+            None,
             &self.localization.text(confirm),
             &self.localization.text("space-cancel"),
             move |text| {

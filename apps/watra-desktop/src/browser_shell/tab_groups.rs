@@ -169,10 +169,17 @@ mod tests {
             url: "https://example.test/closed".into(),
             group_id: Some(id.clone()),
         });
+        source.archived_tabs.push(SavedClosedTab {
+            id: Uuid::new_v4().to_string(),
+            title: "Archived page".into(),
+            url: "https://example.test/archived".into(),
+            group_id: Some(id.clone()),
+        });
         assert!(GroupChange::Dissolve(id).apply(&mut source));
         assert!(source.tab_groups.is_empty());
         assert_eq!(source.tabs[0].id, session.active_space().tabs[0].id);
         assert_eq!(source.tabs[0].group_id, None);
         assert_eq!(source.recently_closed[0].group_id, None);
+        assert_eq!(source.archived_tabs[0].group_id, None);
     }
 }
