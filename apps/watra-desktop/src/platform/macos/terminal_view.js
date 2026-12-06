@@ -1,12 +1,16 @@
-(expectedUrl, mode, label) => {
+(expectedUrl, mode, label, showTerminalPage) => {
     if (location.href !== expectedUrl || window.top !== window) return null;
 
     const previous = globalThis.watraTerminalView;
-    if (previous?.host.isConnected && previous.dialog.open && previous.mode === mode) return mode;
-    const previousScroll = previous?.dialog.scrollTop ?? 0;
+    if (previous?.host.isConnected && previous.mode === mode && (!previous.dialog || previous.dialog.open)) return mode;
+    const previousScroll = previous?.dialog?.scrollTop ?? 0;
     previous?.dispose();
     if (!mode) return "off";
     if (!document.body || document.contentType !== "text/html") return null;
+    if (mode === "ascii") {
+        globalThis.watraTerminalView = showTerminalPage();
+        return mode;
+    }
 
     const host = document.createElement("div");
     const shadow = host.attachShadow({ mode: "closed" });
@@ -37,7 +41,6 @@
         a { color: #ffda9e; text-decoration: underline; text-underline-offset: .22em; }
         a:focus-visible { outline: 2px solid #ffd794; outline-offset: .2em; }
         pre { overflow: auto; padding: 1rem; background: #242019; }
-        pre.image { font-size: clamp(.52rem, 1.55vw, .875rem); line-height: 1.1; }
         figure { margin-inline: 0; }
         figcaption { color: #d7ad70; }
         blockquote { margin-inline: 0; padding-inline-start: 1rem; border-inline-start: 2px solid; }
@@ -52,7 +55,6 @@
     const output = document.createElement("main");
     dialog.append(output);
     shadow.append(dialog);
-    const images = [];
     const anchors = new Map();
     const savedLinks = [];
     const tags = new Set("H1 H2 H3 H4 H5 H6 P UL OL LI DL DT DD PRE CODE BLOCKQUOTE STRONG B EM I S U SUP SUB BR HR TABLE CAPTION THEAD TBODY TFOOT TR TH TD FIGURE FIGCAPTION A".split(" "));
@@ -77,21 +79,7 @@
 
         if (source.tagName === "IMG") {
             const alt = (source.getAttribute("alt") ?? "").trim().slice(0, 1000);
-            if (mode === "ascii" && images.length < 32) {
-                const figure = document.createElement("figure");
-                const art = document.createElement("pre");
-                art.className = "image";
-                art.hidden = true;
-                art.setAttribute("aria-hidden", "true");
-                figure.append(art);
-                if (alt) {
-                    const caption = document.createElement("figcaption");
-                    caption.textContent = alt;
-                    figure.append(caption);
-                }
-                parent.append(figure);
-                images.push({ source, art, figure, alt });
-            } else if (alt) {
+            if (alt) {
                 const caption = document.createElement("span");
                 caption.textContent = alt;
                 parent.append(caption);
@@ -145,70 +133,22 @@
         }
     }
 
-    if (!output.textContent.trim() && !images.length) return null;
-    const observer = new IntersectionObserver(entries => {
-        for (const entry of entries) {
-            if (!entry.isIntersecting) continue;
-            observer.unobserve(entry.target);
-            const image = images.find(image => image.figure === entry.target);
-            if (!image) continue;
-            const art = imageToAscii(image.source);
-            if (art) {
-                image.art.textContent = art;
-                image.art.hidden = false;
-            } else if (!image.alt) {
-                image.figure.remove();
-            }
-        }
-    }, { root: dialog, rootMargin: "200px" });
+    if (!output.textContent.trim()) return null;
 
     document.documentElement.append(host);
     try {
         dialog.showModal();
     } catch {
-        observer.disconnect();
         host.remove();
         return null;
     }
     dialog.scrollTop = previousScroll;
-    for (const image of images) observer.observe(image.figure);
 
     globalThis.watraTerminalView = { host, dialog, mode, dispose() {
-        observer.disconnect();
         if (dialog.open) dialog.close();
         host.remove();
         delete globalThis.watraTerminalView;
     } };
     return mode;
 
-    function imageToAscii(image) {
-        if (!image.complete || !image.naturalWidth || !image.naturalHeight) return null;
-        const ratio = image.naturalHeight / image.naturalWidth * 0.48;
-        const columns = Math.max(1, Math.min(64, Math.floor(28 / ratio)));
-        const rows = Math.max(1, Math.min(28, Math.round(columns * ratio)));
-        const canvas = document.createElement("canvas");
-        canvas.width = columns;
-        canvas.height = rows;
-        const context = canvas.getContext("2d");
-        if (!context) return null;
-        try {
-            context.drawImage(image, 0, 0, columns, rows);
-            const data = context.getImageData(0, 0, columns, rows).data;
-            const ramp = " .:-=+*#%@";
-            const result = [];
-            for (let y = 0; y < rows; y++) {
-                let line = "";
-                for (let x = 0; x < columns; x++) {
-                    const i = (y * columns + x) * 4;
-                    const luminance = (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) * data[i + 3] / 65025;
-                    line += ramp[Math.round(luminance * (ramp.length - 1))];
-                }
-                result.push(line);
-            }
-            return result.join("\n");
-        } catch {
-            // Tainted or unreadable image data falls back to its caption.
-            return null;
-        }
-    }
 }

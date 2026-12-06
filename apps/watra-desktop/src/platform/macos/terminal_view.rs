@@ -11,6 +11,7 @@ use std::{
 };
 
 const SCRIPT: &str = include_str!("terminal_view.js");
+const PAGE_SCRIPT: &str = include_str!("terminal_page_view.js");
 const WORLD: &str = "watra-terminal-view";
 
 #[derive(Default)]
@@ -142,7 +143,7 @@ impl Command {
                     TerminalPresentation::Text => Some("text"),
                 };
                 let arguments = serde_json::json!([self.url, mode, self.label]);
-                let expression = format!("({SCRIPT})(...{arguments})");
+                let expression = format!("({SCRIPT})(...{arguments}, ({PAGE_SCRIPT}))");
                 let mut params = cef::dictionary_value_create()?;
                 params.set_int(Some(&CefString::from("contextId")), context);
                 params.set_bool(Some(&CefString::from("returnByValue")), 1);
