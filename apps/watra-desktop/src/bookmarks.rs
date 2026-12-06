@@ -70,6 +70,16 @@ impl BookmarkStore {
     }
 
     fn add(&self, space: &str, address: &str, page_title: &str) -> rusqlite::Result<AddResult> {
+        self.add_to_folder(space, address, page_title, None)
+    }
+
+    fn add_to_folder(
+        &self,
+        space: &str,
+        address: &str,
+        page_title: &str,
+        folder: Option<&str>,
+    ) -> rusqlite::Result<AddResult> {
         let Some(url) = web_url_without_user_info(address) else {
             return Ok(AddResult::InvalidAddress);
         };
@@ -94,15 +104,16 @@ impl BookmarkStore {
             })
             .collect();
         let count = self.connection.execute(
-            "INSERT INTO bookmarks (id, profile_id, space_id, url, title)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO bookmarks (id, profile_id, space_id, url, title, folder_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT (profile_id, space_id, url) DO NOTHING",
             params![
                 Uuid::new_v4().to_string(),
                 self.profile_id,
                 space,
                 url.as_str(),
-                title
+                title,
+                folder
             ],
         )?;
         Ok(if count == 0 {
@@ -169,6 +180,7 @@ impl BookmarkStore {
 
 mod bar;
 mod folders;
+mod transfer;
 mod window;
 
 pub(crate) use bar::BookmarkBar;
