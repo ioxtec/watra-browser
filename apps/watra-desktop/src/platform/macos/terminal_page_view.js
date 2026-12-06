@@ -1,27 +1,43 @@
 () => {
+    const background = "#100b06";
+    const backgroundLight = .0458;
+    const sampleOpacity = .075;
+    const captureId = crypto.getRandomValues(new Uint32Array(1))[0].toString(16);
+    const captureAttribute = "data-watra-terminal-sample-" + captureId;
+    // Inherit high selector specificity while matching the root regardless of its ID.
+    const root = ":root:is(html,#watra-terminal#watra-terminal#watra-terminal)";
     const theme = new CSSStyleSheet();
     theme.replaceSync(`
-        :root {
-            background: #100b06 !important;
+        ${root} {
+            background: ${background} !important;
             color-scheme: dark !important;
         }
-        :root :where(*) {
+        ${root} :where(*),
+        ${root} :where(*)::before,
+        ${root} :where(*)::after {
+            background: none !important;
+            border-image: none !important;
+            box-shadow: none !important;
             color: #ffcd84 !important;
-            background-color: transparent !important;
-            background-image: none !important;
             font-family: ui-monospace, Menlo, Monaco, Consolas, monospace !important;
             text-shadow: 0 0 .28em #f79b4538 !important;
         }
-        :root :where(dialog, [role="dialog"], [role="alertdialog"], [aria-modal="true"]) {
-            background-color: #1c120a !important;
+        ${root} :where(header, nav, [role="banner"], [role="navigation"], dialog, [role="dialog"], [role="alertdialog"], [aria-modal="true"]) {
+            background-color: ${background} !important;
         }
-        :root :where(a, a *) { color: #ffdf9e !important; }
-        :root :where(a[href]) { text-decoration: underline !important; }
-        :root :where(button, input, select, textarea) {
-            background-color: #24170c !important;
+        ${root} :where(a, a *) { color: #ffdf9e !important; }
+        ${root} :where(a[href]) { text-decoration: underline !important; }
+        ${root} :where(button, input, select, textarea) {
+            background-color: ${background} !important;
             border-color: #7d5429 !important;
+            accent-color: #eaaa52 !important;
         }
-        :root :where(img, svg, canvas, video, iframe) { filter: grayscale(1) sepia(.9) !important; }
+        ${root} :where(img, svg, canvas, video, iframe, embed, object, input[type="image"]) {
+            filter: opacity(0) !important;
+        }
+        ${root} [${captureAttribute}] {
+            filter: grayscale(1) opacity(${sampleOpacity}) !important;
+        }
     `);
 
     const host = document.createElement("div");
@@ -54,7 +70,7 @@
             margin: 0;
             color: #ffbd67;
             text-shadow: 0 0 .3em #ff9a4a50;
-            background: #171007;
+            background: ${background};
             white-space: pre;
             font: 10px/1.12 ui-monospace, Menlo, Monaco, Consolas, monospace;
         }
@@ -159,7 +175,7 @@
         acceptCapture,
         dispose() {
             disposed = true;
-            capture = null;
+            finishCapture(capture);
             if (pending) cancelAnimationFrame(pending);
             resize.disconnect();
             intersection.disconnect();
@@ -181,6 +197,8 @@
             if (image instanceof HTMLIFrameElement && !isAdFrame(image)) continue;
             const rect = image.getBoundingClientRect();
             if (rect.width < 18 || rect.height < 14) continue;
+            // A graphic that extends past the page on both axes is typically a wallpaper.
+            if (rect.width > viewport.width * 1.15 && rect.height > viewport.height) continue;
             const clip = clippedBox(image, rect, viewport);
             if (!clip) continue;
             const mask = visibleCells(image, rect, clip);
@@ -314,8 +332,8 @@
         });
     }
 
-    function captureRequest() {
-        if (disposed || document.visibilityState !== "visible") return null;
+    async function captureRequest() {
+        if (disposed || document.visibilityState !== "visible" || capture) return null;
         const targets = [];
         for (const [image, entry] of entries) {
             if (entry.local || (!isAdFrame(image) && (!image.complete || !image.naturalWidth))) continue;
@@ -325,14 +343,31 @@
         }
         if (!targets.length) return null;
         const id = ++captureSequence;
-        capture = { id, targets, width: innerWidth, height: innerHeight, x: scrollX, y: scrollY };
-        return id;
+        const request = { id, targets, width: innerWidth, height: innerHeight, x: scrollX, y: scrollY };
+        capture = request;
+        for (const { image } of targets) image.setAttribute(captureAttribute, "");
+        return new Promise(resolve => {
+            request.timeout = setTimeout(() => {
+                finishCapture(request);
+                resolve(null);
+            }, 260);
+            // Wait for Chromium to paint the sampled images before reading the compositor.
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve(capture === request ? id : null)));
+        });
+    }
+
+    function finishCapture(request) {
+        if (!request || request !== capture) return;
+        clearTimeout(request.timeout);
+        for (const { image } of request.targets) image.removeAttribute(captureAttribute);
+        capture = null;
     }
 
     async function acceptCapture(token, data) {
         const request = capture;
-        if (disposed || request?.id !== token || document.visibilityState !== "visible") return;
-        capture = null;
+        if (request?.id !== token) return;
+        finishCapture(request);
+        if (disposed || document.visibilityState !== "visible") return;
         let bitmap;
         try {
             // Decode in the isolated world without creating an image URL or sending any request.
@@ -350,7 +385,9 @@
                 const size = grid(region);
                 const content = sample(size, (columns, rows) => {
                     context.drawImage(bitmap, region.left * sx, region.top * sy, region.width * sx, region.height * sy, 0, 0, columns, rows);
-                });
+                }, light => Math.max(0, Math.min(1,
+                    (light - backgroundLight * (1 - sampleOpacity)) / sampleOpacity
+                )));
                 if (content) entry.remote = { key: captureKey, content };
             }
             schedule();
@@ -387,7 +424,7 @@
         });
     }
 
-    function sample({ font, columns, rows }, render) {
+    function sample({ font, columns, rows }, render, normalize = light => light) {
         if (!context) return null;
         // Resetting the canvas also clears any origin taint from the previous image.
         canvas.width = columns;
@@ -403,7 +440,7 @@
                     const i = (row * columns + column) * 4;
                     const light = (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
                     const alpha = data[i + 3] / 255;
-                    line += alpha < .08 ? " " : ramp[Math.round(light ** .8 * alpha * (ramp.length - 1))];
+                    line += alpha < .08 ? " " : ramp[Math.round(normalize(light) ** .8 * alpha * (ramp.length - 1))];
                 }
                 result.push(line);
             }

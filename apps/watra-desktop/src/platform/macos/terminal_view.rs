@@ -139,7 +139,7 @@ impl Command {
             browser,
             Step::Collect,
             "globalThis.watraTerminalView?.captureRequest?.()",
-            false,
+            true,
         );
     }
 
@@ -245,7 +245,7 @@ impl Command {
                     Some(&CefString::from("format")),
                     Some(&CefString::from("jpeg")),
                 );
-                params.set_int(Some(&CefString::from("quality")), 60);
+                params.set_int(Some(&CefString::from("quality")), 95);
                 params.set_bool(Some(&CefString::from("captureBeyondViewport")), 0);
                 self.send(
                     browser,
