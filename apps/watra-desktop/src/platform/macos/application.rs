@@ -46,6 +46,7 @@ actions!(
         CopyPageUrl,
         CopyPageMarkdown,
         CopySpaceTabsMarkdown,
+        CopyTabGroups,
         CutText,
         CopyText,
         PasteText,
@@ -305,6 +306,7 @@ pub(crate) fn run() {
                     localization.text("menu-copy-space-tabs-markdown"),
                     CopySpaceTabsMarkdown,
                 ),
+                MenuItem::action(localization.text("menu-copy-tab-groups"), CopyTabGroups),
                 MenuItem::action(localization.text("toggle-tab-pin"), ToggleTabPin),
                 MenuItem::action(localization.text("menu-toggle-tab-mute"), ToggleTabMute),
                 MenuItem::action(
@@ -728,6 +730,9 @@ pub(crate) fn run() {
         });
         cx.on_action(|_: &CopySpaceTabsMarkdown, cx| {
             copy_browser_text(cx, BrowserShell::space_tab_links);
+        });
+        cx.on_action(|_: &CopyTabGroups, cx| {
+            copy_browser_text(cx, BrowserShell::tab_groups_markdown);
         });
         cx.on_action(|_: &ToggleTabPin, cx| {
             update_front_browser(cx, |shell, _| shell.toggle_active_tab_pin())

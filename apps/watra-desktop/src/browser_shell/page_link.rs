@@ -92,6 +92,39 @@ fn escape_markdown_label(text: &str) -> String {
     escaped
 }
 
+impl BrowserShell {
+    pub(crate) fn tab_groups_markdown(&self) -> Option<String> {
+        if self.tab_groups.is_empty() {
+            return None;
+        }
+        let mut links = std::collections::HashMap::<&str, Vec<String>>::new();
+        for tab in &self.tabs {
+            if let Some(group) = tab.group_id.as_deref()
+                && let Some(url) = self.page_url_for_tab(tab)
+                && let Some(link) = format_page_link(&url, &tab.title, LinkFormat::Markdown)
+            {
+                links.entry(group).or_default().push(link);
+            }
+        }
+        let mut output = String::new();
+        for group in &self.tab_groups {
+            if !output.is_empty() {
+                output.push('\n');
+            }
+            output.push_str("## ");
+            let title = group.name.split_whitespace().collect::<Vec<_>>().join(" ");
+            output.push_str(&escape_markdown_label(&title).replace('#', "\\#"));
+            output.push_str("\n\n");
+            for link in links.remove(group.id.as_str()).unwrap_or_default() {
+                output.push_str("- ");
+                output.push_str(&link);
+                output.push('\n');
+            }
+        }
+        Some(output)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

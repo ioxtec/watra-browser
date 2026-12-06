@@ -127,6 +127,7 @@ menu-edit-select-all = Zaznacz wszystko
 menu-copy-page-url = Kopiuj adres strony
 menu-copy-page-markdown = Kopiuj link do strony jako Markdown
 menu-copy-space-tabs-markdown = Kopiuj karty przestrzeni jako Markdown
+menu-copy-tab-groups = Kopiuj grupy kart jako Markdown
 history-menu-open = Historia…
 history-menu-open-tab = Historia karty…
 history-title = Historia

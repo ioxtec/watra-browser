@@ -127,6 +127,7 @@ menu-edit-select-all = Select All
 menu-copy-page-url = Copy Page URL
 menu-copy-page-markdown = Copy Page Link as Markdown
 menu-copy-space-tabs-markdown = Copy Space Tabs as Markdown
+menu-copy-tab-groups = Copy Tab Groups as Markdown
 history-menu-open = History…
 history-menu-open-tab = Tab History…
 history-title = History
