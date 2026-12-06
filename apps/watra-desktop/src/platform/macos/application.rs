@@ -43,6 +43,7 @@ actions!(
         SearchTabs,
         CopyPageUrl,
         CopyPageMarkdown,
+        CopyTabGroups,
         CutText,
         CopyText,
         PasteText,
@@ -278,6 +279,7 @@ pub(crate) fn run() {
                     localization.text("menu-copy-page-markdown"),
                     CopyPageMarkdown,
                 ),
+                MenuItem::action(localization.text("menu-copy-tab-groups"), CopyTabGroups),
                 MenuItem::action(localization.text("toggle-tab-pin"), ToggleTabPin),
                 MenuItem::action(localization.text("menu-toggle-tab-mute"), ToggleTabMute),
                 MenuItem::action(
@@ -599,6 +601,18 @@ pub(crate) fn run() {
         });
         cx.on_action(|_: &CopyPageUrl, cx| copy_page_link(cx, LinkFormat::Url));
         cx.on_action(|_: &CopyPageMarkdown, cx| copy_page_link(cx, LinkFormat::Markdown));
+        cx.on_action(|_: &CopyTabGroups, cx| {
+            cx.defer(|cx| {
+                let Some(browser) = front_browser_window(cx) else {
+                    return;
+                };
+                if let Ok(Some(markdown)) =
+                    browser.read_with(cx, |shell, _| shell.tab_groups_markdown())
+                {
+                    cx.write_to_clipboard(ClipboardItem::new_string(markdown));
+                }
+            });
+        });
         cx.on_action(|_: &ToggleTabPin, cx| {
             update_front_browser(cx, |shell, _| shell.toggle_active_tab_pin())
         });
