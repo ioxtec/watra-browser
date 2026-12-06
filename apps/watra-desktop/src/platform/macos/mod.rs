@@ -7,4 +7,5 @@ pub(crate) mod native_overlay;
 mod page_scroll;
 pub(crate) mod renderer_host;
 pub(crate) mod space_name_prompt;
+mod tab_activity;
 pub(crate) mod window_chrome;

@@ -18,6 +18,12 @@ pub(crate) struct InitialPage<'a> {
     pub(crate) scroll_position: Option<ScrollPosition>,
 }
 
+pub(crate) enum TabSuspension {
+    Checking,
+    Protected,
+    Idle(ScrollPosition),
+}
+
 /// Native surface lifecycle boundary between shared UI and rendering backends.
 pub(crate) trait RendererHost {
     fn initialize(
@@ -47,6 +53,9 @@ pub(crate) trait RendererHost {
         stable_id: &str,
         focus_replacement: Option<u64>,
     );
+    fn check_tab_activity(&mut self, tab_id: u64, space_id: &str, url: &str) -> TabSuspension;
+    fn cancel_tab_activity_check(&mut self);
+    fn suspend_tab(&mut self, tab_id: u64, url: &str);
     fn release_space(&mut self, space_id: &str);
     fn update_new_tab_theme(&self, space_id: &str, theme: SpaceTheme);
     fn space_storage_unavailable(&self, space_id: &str) -> bool;

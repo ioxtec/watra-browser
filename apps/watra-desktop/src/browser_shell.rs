@@ -12,6 +12,7 @@ mod sidebar_tracking;
 mod spaces;
 mod tab_closing;
 mod tab_order;
+mod tab_suspension;
 mod toolbar;
 
 pub(crate) use page_link::LinkFormat;
@@ -57,6 +58,7 @@ pub(crate) struct BrowserTab {
     pub(crate) pinned_url: Option<String>,
     session: Option<BrowserSession>,
     last_active: Option<Instant>,
+    next_suspension_check: Option<Instant>,
     renderer_stopped: bool,
     pub(crate) audio_muted: bool,
 }
@@ -96,6 +98,7 @@ impl From<&SavedTab> for BrowserTab {
             pinned_url: saved.pinned_url.clone(),
             session: None,
             last_active: None,
+            next_suspension_check: None,
             renderer_stopped: false,
             audio_muted: false,
         }
@@ -141,6 +144,7 @@ pub(crate) struct BrowserShell {
     sidebar_open: bool,
     sidebar_width: f32,
     new_tabs_first: bool,
+    tab_suspension: bool,
     sidebar_transition: Transition,
     sidebar_progress: f32,
     reduce_motion: bool,
@@ -240,6 +244,7 @@ impl BrowserShell {
                     .clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH),
             ),
             new_tabs_first: saved.new_tabs_first,
+            tab_suspension: saved.tab_suspension,
             sidebar_transition: Transition::new(f32::from(saved.sidebar_open)),
             sidebar_progress: f32::from(saved.sidebar_open),
             reduce_motion: false,
@@ -1397,6 +1402,7 @@ impl BrowserShell {
             sidebar_open: self.sidebar_open,
             sidebar_width: self.sidebar_width.round() as u16,
             new_tabs_first: self.new_tabs_first,
+            tab_suspension: self.tab_suspension,
             active_space_id: self.space_id.clone(),
             spaces,
             next_tab_id: self.next_tab_id,
@@ -1411,9 +1417,10 @@ impl BrowserShell {
         }
     }
 
-    pub(crate) fn sample_session_state(&self) {
+    pub(crate) fn sample_session_state(&mut self) -> bool {
         self.renderer.checkpoint_cookies();
         self.renderer.sample_active_scroll();
+        self.poll_tab_suspension(Instant::now())
     }
 
     pub(crate) fn sample_active_scroll(&self) {

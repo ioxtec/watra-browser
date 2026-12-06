@@ -87,6 +87,9 @@ impl Section {
 struct BrowserSettingsState {
     sidebar_open: bool,
     new_tabs_first: bool,
+    tab_suspension: bool,
+    tab_suspension_available: bool,
+    tab_suspension_save_failed: bool,
     tab_order_save_failed: bool,
     tab_count: usize,
     space_count: usize,
@@ -127,6 +130,9 @@ impl SettingsView {
                 BrowserSettingsState {
                     sidebar_open: shell.sidebar_open(),
                     new_tabs_first: shell.new_tabs_first(),
+                    tab_suspension: shell.tab_suspension_enabled(),
+                    tab_suspension_available: shell.tab_suspension_available(),
+                    tab_suspension_save_failed: shell.tab_suspension_save_failed(),
                     tab_order_save_failed: shell.tab_order_save_failed(),
                     tab_count: shell.tabs.len(),
                     space_count: spaces.len(),
@@ -320,6 +326,24 @@ impl SettingsView {
                             .text_sm()
                             .text_color(rgb(0xffb7a9))
                             .child(self.text("tab-order-save-failed")),
+                    )
+                })
+                .when(state.tab_suspension_available, |section| {
+                    section.child(self.tab_toggle(
+                        "settings-tab-suspension-toggle",
+                        "settings-tab-suspension",
+                        "settings-tab-suspension-detail",
+                        state.tab_suspension,
+                        |shell| shell.set_tab_suspension(!shell.tab_suspension_enabled()),
+                        cx,
+                    ))
+                })
+                .when(state.tab_suspension_save_failed, |section| {
+                    section.child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(0xffb7a9))
+                            .child(self.text("tab-suspension-save-failed")),
                     )
                 })
                 .child(self.card("settings-session", "settings-session-detail"))

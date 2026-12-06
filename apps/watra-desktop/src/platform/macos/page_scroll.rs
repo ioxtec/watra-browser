@@ -187,7 +187,7 @@ fn is_web_url(url: &str) -> bool {
     url::Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
 }
 
-fn parse_metrics(bytes: &[u8]) -> Option<ScrollPosition> {
+pub(super) fn parse_metrics(bytes: &[u8]) -> Option<ScrollPosition> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Viewport {

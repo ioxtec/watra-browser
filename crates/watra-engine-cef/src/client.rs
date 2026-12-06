@@ -62,6 +62,7 @@ pub struct NavigationCallbacks {
     pub finished: Rc<dyn Fn()>,
     pub find_event: Rc<dyn Fn(FindEvent)>,
     pub main_frame_loaded: Rc<MainFrameLoaded>,
+    pub media_access_changed: Rc<dyn Fn(bool)>,
 }
 
 struct FaviconState {
@@ -95,7 +96,7 @@ cef::wrap_client! {
             Some(FindResults::new(self.navigation.find_event.clone()))
         }
         fn display_handler(&self) -> Option<DisplayHandler> {
-            Some(PageDisplay::new(self.favicon.clone(), self.page_event.clone()))
+            Some(PageDisplay::new(self.favicon.clone(), self.page_event.clone(), self.navigation.clone()))
         }
         fn context_menu_handler(&self) -> Option<cef::ContextMenuHandler> {
             Some(self.background_links.clone())
@@ -191,8 +192,15 @@ cef::wrap_display_handler! {
     struct PageDisplay {
         favicon: Rc<FaviconState>,
         page_event: Rc<dyn Fn(PageEvent)>,
+        navigation: Rc<NavigationCallbacks>,
     }
     impl DisplayHandler {
+        fn on_media_access_change(&self, browser: Option<&mut Browser>, video: i32, audio: i32) {
+            if browser.is_some_and(|browser| browser.is_popup() == 0) && self.favicon.lifetime.is_open() {
+                (self.navigation.media_access_changed)(video != 0 || audio != 0);
+            }
+        }
+
         fn on_address_change(&self, browser: Option<&mut Browser>, frame: Option<&mut cef::Frame>, url: Option<&CefString>) {
             if browser.is_some_and(|browser| browser.is_popup() == 0)
                 && frame.is_some_and(|frame| frame.is_main() != 0)

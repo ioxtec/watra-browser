@@ -162,13 +162,18 @@ impl TabEventTracker {
                     space_id,
                     stable_id,
                 } => Some((*id, (space_id.clone(), stable_id.clone()))),
-                TabEvent::Page(_) => None,
+                TabEvent::Page(_) | TabEvent::Suspended { .. } => None,
             })
             .collect();
         for (tab_id, event) in events {
             match event {
                 TabEvent::Closed { .. } => {
                     self.restored.initial_urls.remove(&tab_id);
+                    self.titles.remove(&tab_id);
+                    self.last_visit.remove(&tab_id);
+                }
+                TabEvent::Suspended { url } => {
+                    self.restored.initial_urls.insert(tab_id, url);
                     self.titles.remove(&tab_id);
                     self.last_visit.remove(&tab_id);
                 }

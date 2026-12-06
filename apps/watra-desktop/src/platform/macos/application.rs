@@ -536,9 +536,9 @@ pub(crate) fn run() {
                         next_navigation = now + SESSION_SAVE_INTERVAL;
                     }
                     let revision = store.revision();
-                    let Ok(session) = browser_window.update(cx, |shell, _, _| {
-                        if periodic {
-                            shell.sample_session_state();
+                    let Ok(session) = browser_window.update(cx, |shell, _, cx| {
+                        if periodic && shell.sample_session_state() {
+                            cx.notify();
                         }
                         shell.saved_session()
                     }) else {

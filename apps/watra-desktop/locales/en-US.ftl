@@ -132,3 +132,7 @@ find-count = Number of matches
 find-next = Next match
 find-previous = Previous match
 find-close = Close search
+
+settings-tab-suspension = Memory Saver
+settings-tab-suspension-detail = Put idle background tabs to sleep after 15 minutes. Watra keeps tabs with detected activity open and restores the address and scroll position when you return.
+tab-suspension-save-failed = Watra could not save the Memory Saver setting.

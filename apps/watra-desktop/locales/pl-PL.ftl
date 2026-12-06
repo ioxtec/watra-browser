@@ -132,3 +132,7 @@ find-count = Liczba wyników
 find-next = Następny wynik
 find-previous = Poprzedni wynik
 find-close = Zamknij wyszukiwanie
+
+settings-tab-suspension = Oszczędzanie pamięci
+settings-tab-suspension-detail = Usypiaj nieaktywne karty po 15 minutach. Watra pozostawia otwarte karty z wykrytą aktywnością i po powrocie przywraca adres oraz pozycję przewijania.
+tab-suspension-save-failed = Watra nie mogła zapisać ustawienia oszczędzania pamięci.

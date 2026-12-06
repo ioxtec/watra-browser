@@ -42,6 +42,8 @@ pub(crate) struct SavedSession {
     pub(crate) sidebar_width: u16,
     #[serde(default)]
     pub(crate) new_tabs_first: bool,
+    #[serde(default)]
+    pub(crate) tab_suspension: bool,
     pub(crate) active_space_id: String,
     pub(crate) spaces: Vec<SavedSpace>,
     pub(crate) next_tab_id: u64,
@@ -93,6 +95,7 @@ impl SavedSession {
             sidebar_open: true,
             sidebar_width: default_sidebar_width(),
             new_tabs_first: false,
+            tab_suspension: false,
             active_space_id: space_id.clone(),
             spaces: vec![SavedSpace {
                 id: space_id,
@@ -643,6 +646,25 @@ mod tests {
         assert!(!restored.sidebar_open);
         assert_eq!(restored.sidebar_width, 325);
         assert!(restored.new_tabs_first);
+    }
+
+    #[test]
+    fn tab_suspension_defaults_off_and_persists_opt_in() {
+        let mut session = SavedSession::fresh();
+        assert!(!session.tab_suspension);
+
+        let mut old = serde_json::to_value(&session).unwrap();
+        old.as_object_mut().unwrap().remove("tab_suspension");
+        assert!(
+            !serde_json::from_value::<SavedSession>(old)
+                .unwrap()
+                .tab_suspension
+        );
+
+        session.tab_suspension = true;
+        let restored: SavedSession =
+            serde_json::from_str(&serde_json::to_string(&session).unwrap()).unwrap();
+        assert!(restored.tab_suspension);
     }
 
     #[test]
