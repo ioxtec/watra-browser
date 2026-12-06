@@ -20,7 +20,7 @@ pub(super) fn render(
         .filter(|tab| tab.pinned_url.is_some())
         .peekable();
     tabs.peek()?;
-    let accent = Hsla::from(rgb(shell.appearance.theme.accent()));
+    let accent = Hsla::from(rgb(shell.appearance.accent()));
     let mut grid = div()
         .id("pinned-tabs")
         .flex()

@@ -3,7 +3,7 @@ use super::{
     chrome::{self, Icon, Tooltip},
 };
 use crate::{
-    platform::macos::space_name_prompt,
+    platform::macos::text_prompt,
     session_store::valid_space_name,
     space_appearance::{SpaceIcon, SpaceTheme},
 };
@@ -56,9 +56,9 @@ pub(super) fn dock(
                         .rounded_md()
                         .cursor_pointer()
                         .text_size(px(18.))
-                        .text_color(rgb(appearance.theme.accent()))
+                        .text_color(rgb(appearance.accent_text()))
                         .when(active, |button| {
-                            button.bg(chrome::tint(appearance.theme.accent(), 0.14))
+                            button.bg(chrome::tint(appearance.accent(), 0.14))
                         })
                         .when(!active, |button| {
                             button.hover(|style| style.bg(rgba(chrome::HOVER)))
@@ -305,7 +305,7 @@ fn name_row(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl IntoEl
                 .id("rename-space")
                 .flex_shrink_0()
                 .cursor_pointer()
-                .text_color(rgb(shell.appearance.theme.accent()))
+                .text_color(rgb(shell.appearance.accent_text()))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |shell, _, window, cx| {
@@ -325,10 +325,11 @@ impl BrowserShell {
         let space_id = id.to_owned();
         let async_window = window.to_async(cx);
         let executor = cx.foreground_executor().clone();
-        space_name_prompt::show(
+        text_prompt::show(
             window,
             &self.localization.text("space-rename-title"),
             &self.space_name,
+            None,
             &self.localization.text("space-rename-save"),
             &self.localization.text("space-cancel"),
             move |name| {

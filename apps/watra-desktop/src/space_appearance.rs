@@ -98,18 +98,112 @@ impl SpaceTheme {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct AccentColor(u32);
+
+impl AccentColor {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        let hex = text.strip_prefix('#').unwrap_or(text);
+        if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        u32::from_str_radix(hex, 16).ok().map(Self)
+    }
+
+    fn rgb(self) -> u32 {
+        self.0 & 0xFF_FFFF
+    }
+}
+
+fn luminance(color: u32) -> f64 {
+    let channel = |shift: u32| {
+        let value = f64::from((color >> shift) & 255) / 255.0;
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+}
+
 /// Appearance is stored with each space and defaults safely for old snapshots.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SpaceAppearance {
     pub(crate) icon: SpaceIcon,
     pub(crate) theme: SpaceTheme,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) custom_accent: Option<AccentColor>,
 }
 
 impl SpaceAppearance {
+    pub(crate) fn accent(self) -> u32 {
+        self.custom_accent
+            .map_or(self.theme.accent(), AccentColor::rgb)
+    }
+
+    pub(crate) fn accent_text(self) -> u32 {
+        let color = self.accent();
+        if self.custom_accent.is_none() {
+            return color;
+        }
+        let background = luminance(self.theme.background());
+        let foreground = luminance(color);
+        let contrast = (foreground.max(background) + 0.05) / (foreground.min(background) + 0.05);
+        if contrast >= 4.5 {
+            color
+        } else {
+            self.theme.accent()
+        }
+    }
+
+    pub(crate) fn accent_hex(self) -> String {
+        format!("#{:06X}", self.accent())
+    }
+
     pub(crate) fn for_new_space(index: usize) -> Self {
         Self {
             icon: SpaceIcon::ALL[index % SpaceIcon::ALL.len()],
             theme: SpaceTheme::ALL[index % SpaceTheme::ALL.len()],
+            custom_accent: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_appearance_keeps_its_preset_and_custom_accent_round_trips() {
+        let legacy: SpaceAppearance =
+            serde_json::from_str(r#"{"icon":"home","theme":"ocean"}"#).unwrap();
+        assert_eq!(legacy.accent(), SpaceTheme::Ocean.accent());
+        assert_eq!(legacy.custom_accent, None);
+
+        let custom = SpaceAppearance {
+            custom_accent: AccentColor::parse("  #a8D8ff "),
+            ..legacy
+        };
+        let restored: SpaceAppearance =
+            serde_json::from_value(serde_json::to_value(custom).unwrap()).unwrap();
+        assert_eq!(restored.accent_hex(), "#A8D8FF");
+        assert_eq!(restored.theme.background(), legacy.theme.background());
+        assert_eq!(restored.accent_text(), 0xA8_D8_FF);
+    }
+
+    #[test]
+    fn invalid_hex_is_rejected_and_dark_accents_preserve_foreground_legibility() {
+        for value in ["", "#123", "#12345678", "gg1122", "0x123456"] {
+            assert_eq!(AccentColor::parse(value), None);
+        }
+        let appearance = SpaceAppearance {
+            custom_accent: AccentColor::parse("000000"),
+            ..SpaceAppearance::default()
+        };
+        assert_eq!(appearance.accent_hex(), "#000000");
+        assert_eq!(appearance.accent_text(), SpaceTheme::Slate.accent());
     }
 }

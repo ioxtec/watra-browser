@@ -9,7 +9,7 @@ pub(crate) mod native_tab_switcher;
 mod page_scroll;
 mod picture_in_picture;
 pub(crate) mod renderer_host;
-pub(crate) mod space_name_prompt;
 mod tab_activity;
 pub(crate) mod tab_hover_panel;
+pub(crate) mod text_prompt;
 pub(crate) mod window_chrome;

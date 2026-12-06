@@ -3,7 +3,7 @@ use crate::{
     browser_shell::{BrowserShell, SpaceNavigationTarget},
     diagnostics,
     localization::Localization,
-    platform::macos::space_name_prompt,
+    platform::macos::text_prompt,
     session_store::valid_space_name,
 };
 use gpui::{prelude::*, *};
@@ -337,7 +337,7 @@ impl BookmarksView {
         let async_window = window.to_async(cx);
         let executor = cx.foreground_executor().clone();
         let callback_input = input.clone();
-        space_name_prompt::show(
+        text_prompt::show(
             window,
             &self.localization.text(title),
             old_text,

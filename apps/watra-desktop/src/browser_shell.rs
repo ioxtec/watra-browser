@@ -38,8 +38,8 @@ use crate::{
         MAX_SIDEBAR_WIDTH, MAX_TABS_PER_SPACE, MIN_SIDEBAR_WIDTH, SavedClosedTab, SavedSession,
         SavedSpace, SavedTab, SavedTabGroup, ScrollPosition, SessionPersistence,
     },
-    space_appearance::{SpaceAppearance, SpaceIcon, SpaceTheme},
     split_view::SplitView,
+    space_appearance::{AccentColor, SpaceAppearance, SpaceIcon, SpaceTheme},
 };
 use gpui::{prelude::*, *};
 use raw_window_handle::HasWindowHandle;
@@ -950,6 +950,34 @@ impl BrowserShell {
         ) {
             self.renderer.update_new_tab_theme(space_id, theme);
         }
+    }
+
+    pub(crate) fn set_space_accent(&mut self, space_id: &str, value: Option<&str>) {
+        if space_id != self.space_id {
+            return;
+        }
+        let custom_accent = match value {
+            Some(value) => {
+                let Some(color) = AccentColor::parse(value) else {
+                    self.session_save_error = Some("space-accent-invalid");
+                    return;
+                };
+                Some(color)
+            }
+            None => None,
+        };
+        self.session_save_error = None;
+        self.set_space_appearance(
+            space_id,
+            SpaceAppearance {
+                custom_accent,
+                ..self.appearance
+            },
+        );
+    }
+
+    pub(crate) fn space_accent_invalid(&self) -> bool {
+        self.session_save_error == Some("space-accent-invalid")
     }
 
     pub(crate) fn space_appearance_save_failed(&self) -> bool {

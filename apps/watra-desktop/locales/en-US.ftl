@@ -214,3 +214,7 @@ recent-tabs-controls = Ctrl–Tab to cycle  ·  Release Ctrl to switch  ·  Esc 
 settings-tab-suspension = Memory Saver
 settings-tab-suspension-detail = Put idle background tabs to sleep after 15 minutes. Watra keeps tabs with detected activity open and restores the address and scroll position when you return.
 tab-suspension-save-failed = Watra could not save the Memory Saver setting.
+space-custom-accent = Custom accent
+space-custom-accent-detail = Enter a six-digit hex color, such as #A8D8FF.
+space-reset-accent = Use theme accent
+space-accent-invalid = Enter a six-digit hex color.

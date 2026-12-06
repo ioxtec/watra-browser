@@ -17,7 +17,7 @@ pub(super) fn render(
     let (icon, icon_color) = if blank {
         (Icon::Search, chrome::DIM)
     } else if insecure {
-        (Icon::Insecure, shell.appearance.theme.accent())
+        (Icon::Insecure, shell.appearance.accent_text())
     } else {
         (Icon::Site, chrome::DIM)
     };

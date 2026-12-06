@@ -1,7 +1,7 @@
 use super::{BrowserShell, chrome};
 use crate::{
     browser_shell::tab_groups::GroupChange,
-    platform::macos::{context_menu, space_name_prompt},
+    platform::macos::{context_menu, text_prompt},
     session_store::MAX_TABS_PER_SPACE,
     space_appearance::SpaceTheme,
 };
@@ -357,7 +357,7 @@ impl BrowserShell {
         let space_id = self.space_id.clone();
         let async_window = window.to_async(cx);
         let executor = cx.foreground_executor().clone();
-        space_name_prompt::show(
+        text_prompt::show(
             window,
             &self.localization.text(title),
             old_name,

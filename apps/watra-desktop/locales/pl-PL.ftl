@@ -214,3 +214,7 @@ recent-tabs-controls = Ctrl–Tab zmienia wybór  ·  Puść Ctrl, by przełącz
 settings-tab-suspension = Oszczędzanie pamięci
 settings-tab-suspension-detail = Usypiaj nieaktywne karty po 15 minutach. Watra pozostawia otwarte karty z wykrytą aktywnością i po powrocie przywraca adres oraz pozycję przewijania.
 tab-suspension-save-failed = Watra nie mogła zapisać ustawienia oszczędzania pamięci.
+space-custom-accent = Własny akcent
+space-custom-accent-detail = Wpisz sześciocyfrowy kolor, np. #A8D8FF.
+space-reset-accent = Użyj akcentu motywu
+space-accent-invalid = Wpisz sześciocyfrowy kolor w formacie szesnastkowym.
