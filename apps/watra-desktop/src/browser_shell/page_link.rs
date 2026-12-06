@@ -24,6 +24,35 @@ impl BrowserShell {
             .unwrap_or_default();
         format_page_link(url, &title, format)
     }
+
+    pub(crate) fn space_tab_links(&self) -> Option<String> {
+        let pinned = self.tabs.iter().filter(|tab| tab.pinned_url.is_some());
+        let regular = self.tabs.iter().filter(|tab| tab.pinned_url.is_none());
+        let tabs = pinned.chain(regular).filter_map(|tab| {
+            let url = self.page_url_for_tab(tab)?;
+            Some((url, tab.title.as_str()))
+        });
+        format_space_links(self.active_space_name(), tabs)
+    }
+}
+
+fn format_space_links<'a>(
+    name: &str,
+    tabs: impl IntoIterator<Item = (String, &'a str)>,
+) -> Option<String> {
+    let mut links = tabs
+        .into_iter()
+        .filter_map(|(url, title)| format_page_link(&url, title, LinkFormat::Markdown));
+    let first = links.next()?;
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let heading = escape_markdown_label(&name).replace('#', "\\#");
+    let mut text = format!("# {heading}\n\n- {first}\n");
+    for link in links {
+        text.push_str("- ");
+        text.push_str(&link);
+        text.push('\n');
+    }
+    Some(text)
 }
 
 fn format_page_link(address: &str, title: &str, format: LinkFormat) -> Option<String> {
@@ -37,16 +66,7 @@ fn format_page_link(address: &str, title: &str, format: LinkFormat) -> Option<St
             } else {
                 &title
             };
-            let mut label = String::new();
-            for character in title.chars() {
-                if matches!(
-                    character,
-                    '\\' | '[' | ']' | '*' | '_' | '`' | '<' | '>' | '&'
-                ) {
-                    label.push('\\');
-                }
-                label.push(character);
-            }
+            let label = escape_markdown_label(title);
             let destination = url
                 .as_str()
                 .replace('&', "&amp;")
@@ -56,6 +76,20 @@ fn format_page_link(address: &str, title: &str, format: LinkFormat) -> Option<St
             Some(format!("[{label}](<{destination}>)"))
         }
     }
+}
+
+fn escape_markdown_label(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        if matches!(
+            character,
+            '\\' | '[' | ']' | '*' | '_' | '`' | '<' | '>' | '&'
+        ) {
+            escaped.push('\\');
+        }
+        escaped.push(character);
+    }
+    escaped
 }
 
 #[cfg(test)]
@@ -93,5 +127,28 @@ mod tests {
             format_page_link("https://example.com/", "  ", LinkFormat::Markdown).as_deref(),
             Some("[example.com](<https://example.com/>)")
         );
+    }
+
+    #[test]
+    fn copying_space_tabs_keeps_link_order_and_escapes_the_space_name() {
+        let tabs = [
+            ("https://user@docs.example/a?view=1#heading".into(), "First"),
+            ("about:blank".into(), "Blank"),
+            ("https://docs.example/b".into(), "Second [tab]"),
+        ];
+        let output = format_space_links("R&D [notes]\n#", tabs).unwrap();
+        assert_eq!(
+            output,
+            concat!(
+                "# R\\&D \\[notes\\] \\#\n\n",
+                "- [First](<https://docs.example/a?view=1#heading>)\n",
+                "- [Second \\[tab\\]](<https://docs.example/b>)\n"
+            )
+        );
+    }
+
+    #[test]
+    fn copying_an_empty_space_produces_no_clipboard_text() {
+        assert!(format_space_links("Default", [("about:blank".into(), "Blank")]).is_none());
     }
 }
