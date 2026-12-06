@@ -34,7 +34,7 @@ use crate::{
     history::{HistoryStore, Visit},
     localization::Localization,
     motion::Transition,
-    renderer_host::{InitialPage, RendererHost, RendererLayout},
+    renderer_host::{InitialPage, RendererHost, RendererLayout, TerminalPresentation},
     session_store::{
         MAX_SIDEBAR_WIDTH, MAX_TABS_PER_SPACE, MIN_SIDEBAR_WIDTH, SavedClosedTab, SavedSession,
         SavedSpace, SavedTab, SavedTabGroup, ScrollPosition, SessionPersistence,
@@ -651,6 +651,15 @@ impl BrowserShell {
         if let Ok(request) = watra_engine_api::NavigationRequest::new(url) {
             self.run_navigation_command(|core| core.navigate(request));
         }
+    }
+
+    pub(crate) fn toggle_terminal_view(&self, presentation: TerminalPresentation) {
+        let mode = if self.renderer.terminal_view(self.active_tab) == Some(presentation) {
+            TerminalPresentation::Page
+        } else {
+            presentation
+        };
+        self.renderer.set_terminal_view(self.active_tab, mode);
     }
 
     pub(crate) fn toggle_active_tab_audio(&mut self) -> bool {

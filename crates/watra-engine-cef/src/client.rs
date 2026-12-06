@@ -63,6 +63,7 @@ type MainFrameLoaded = dyn Fn(&cef::Frame, &str, i32);
 
 pub struct NavigationCallbacks {
     pub finished: Rc<dyn Fn()>,
+    pub main_document_loaded: Rc<dyn Fn(&Browser)>,
     pub find_event: Rc<dyn Fn(FindEvent)>,
     pub main_frame_loaded: Rc<MainFrameLoaded>,
     pub media_access_changed: Rc<dyn Fn(bool)>,
@@ -360,6 +361,7 @@ cef::wrap_load_handler! {
                     (self.navigation.finished)();
                     // Popups share the request context and can inherit the opener's client.
                     if browser.is_popup() == 0 {
+                        (self.navigation.main_document_loaded)(browser);
                         (self.page_event)(PageEvent::Loaded { url, http_status: status });
                     }
                 }

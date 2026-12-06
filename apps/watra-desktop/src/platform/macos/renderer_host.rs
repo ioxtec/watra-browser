@@ -6,6 +6,7 @@ use super::native_find::{FindLabels, FindSession, NativeFind};
 use super::page_scroll::PageScroll;
 use super::picture_in_picture::{self, Activity, Mode};
 use super::tab_activity::{ActivityCheck, ActivityResult};
+use super::terminal_view::TerminalView;
 use crate::{
     address_layout::{ChromeLayout, PAGE_INSET, PAGE_RADIUS},
     address_suggestions::{AddressAction, AddressCandidate},
@@ -15,7 +16,7 @@ use crate::{
     downloads::{DownloadId, DownloadRow},
     platform::macos::address_editor::{AddressEditor, AddressLabels},
     renderer_host::TabSuspension,
-    renderer_host::{InitialPage, PeekEvent, RendererHost, RendererLayout},
+    renderer_host::{InitialPage, PeekEvent, RendererHost, RendererLayout, TerminalPresentation},
     session_store::{ScrollPosition, SessionStore},
     space_appearance::SpaceTheme,
 };
@@ -61,6 +62,7 @@ struct BrowserTab {
     document_generation: Rc<Cell<u64>>,
     capturing_media: Rc<Cell<bool>>,
     picture_in_picture: Option<cef::Registration>,
+    terminal: Rc<TerminalView>,
 }
 
 impl BrowserTab {
@@ -241,6 +243,7 @@ pub(crate) struct CefRendererHost {
     address_editing: Rc<Cell<bool>>,
     address_labels: AddressLabels,
     link_menu_labels: LinkMenuLabels,
+    terminal_view_label: String,
     tab_events: TabEventQueue,
     profile_cache_root: Option<PathBuf>,
     space_contexts: HashMap<String, SpaceRequestContext>,
@@ -262,6 +265,7 @@ pub(crate) struct CefRendererDependencies {
     pub(crate) address_labels: AddressLabels,
     pub(crate) find_labels: FindLabels,
     pub(crate) link_menu_labels: LinkMenuLabels,
+    pub(crate) terminal_view_label: String,
     pub(crate) tab_events: TabEventQueue,
     pub(crate) profile_cache_root: Option<PathBuf>,
 }
@@ -288,6 +292,7 @@ impl CefRendererHost {
             address_editing: dependencies.address_editing,
             address_labels: dependencies.address_labels,
             link_menu_labels: dependencies.link_menu_labels,
+            terminal_view_label: dependencies.terminal_view_label,
             tab_events: dependencies.tab_events,
             profile_cache_root: dependencies.profile_cache_root,
             space_contexts: HashMap::new(),
@@ -436,6 +441,10 @@ impl CefRendererHost {
                 peek_events.borrow_mut().push(event);
             }
         });
+        let terminal = Rc::new(TerminalView::default());
+        let terminal_for_load = terminal.clone();
+        let terminal_label = self.terminal_view_label.clone();
+        let terminal_lifetime = lifetime.clone();
         let mut client = create_client(
             lifetime.clone(),
             Rc::new(move |bytes| {
@@ -466,6 +475,11 @@ impl CefRendererHost {
             page_event.clone(),
             NavigationCallbacks {
                 media_access_changed: Rc::new(move |active| capture_for_events.set(active)),
+                main_document_loaded: Rc::new(move |browser| {
+                    if terminal_lifetime.is_open() {
+                        terminal_for_load.document_loaded(browser, &terminal_label);
+                    }
+                }),
                 finished: Rc::new(move || navigation_finished.set(true)),
                 find_event: Rc::new(move |event| {
                     if let Some(session) = find_session.upgrade() {
@@ -517,6 +531,7 @@ impl CefRendererHost {
             document_generation,
             capturing_media,
             picture_in_picture: None,
+            terminal,
         };
         if !activate {
             Self::set_tab_visible(&tab, false);
@@ -931,6 +946,20 @@ impl RendererHost for CefRendererHost {
         self.picture_in_picture_activity.recent_source.get()
     }
 
+    fn terminal_view(&self, tab_id: u64) -> Option<TerminalPresentation> {
+        let tab = self.tabs.iter().find(|tab| tab.id == tab_id)?;
+        tab.terminal.mode(&tab.browser)
+    }
+
+    fn set_terminal_view(&self, tab_id: u64, mode: TerminalPresentation) {
+        if self.active_tab == Some(tab_id)
+            && let Some(tab) = self.tabs.iter().find(|tab| tab.id == tab_id)
+        {
+            tab.terminal
+                .set_mode(&tab.browser, mode, &self.terminal_view_label);
+        }
+    }
+
     fn set_tab_audio_muted(&self, tab_id: u64, muted: bool) -> bool {
         let Some(host) = self
             .tabs
@@ -975,6 +1004,10 @@ impl RendererHost for CefRendererHost {
                     && self.second_pane != Some(tab_id)
                     && self.picture_in_picture_source() != Some(tab_id)
                     && tab.view().is_some_and(|view| view.isHidden())
+                    && !tab
+                        .terminal
+                        .mode(&tab.browser)
+                        .is_some_and(|mode| mode != TerminalPresentation::Page)
                     && !self.downloads.holds_tab(tab_id)
                     && !tab.capturing_media.get()
                     && tab.browser.is_loading() == 0

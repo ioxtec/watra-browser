@@ -15,3 +15,4 @@ pub(crate) mod text_prompt;
 pub(crate) mod window_chrome;
 
 mod downloads;
+mod terminal_view;

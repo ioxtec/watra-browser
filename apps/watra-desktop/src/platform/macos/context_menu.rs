@@ -16,6 +16,9 @@ pub(crate) enum Entry<T> {
         checked: bool,
         action: T,
     },
+    Disabled {
+        title: String,
+    },
     Submenu {
         title: String,
         entries: Vec<Entry<T>>,
@@ -116,6 +119,10 @@ fn build_menu<T>(
                 if checked {
                     item.setState(NSControlStateValueOn);
                 }
+            }
+            Entry::Disabled { title } => {
+                item.setTitle(&NSString::from_str(&title));
+                item.setEnabled(false);
             }
             Entry::Submenu { title, entries } => {
                 item.setTitle(&NSString::from_str(&title));

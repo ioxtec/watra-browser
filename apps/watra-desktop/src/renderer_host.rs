@@ -33,6 +33,14 @@ pub(crate) enum TabSuspension {
     Idle(ScrollPosition),
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum TerminalPresentation {
+    #[default]
+    Page,
+    Ascii,
+    Text,
+}
+
 /// Native surface lifecycle boundary between shared UI and rendering backends.
 pub(crate) trait RendererHost {
     fn initialize(
@@ -70,6 +78,8 @@ pub(crate) trait RendererHost {
     fn picture_in_picture(&mut self, tab_id: u64, close_only: bool);
     fn set_automatic_picture_in_picture(&mut self, active: bool);
     fn picture_in_picture_source(&self) -> Option<u64>;
+    fn terminal_view(&self, tab_id: u64) -> Option<TerminalPresentation>;
+    fn set_terminal_view(&self, tab_id: u64, mode: TerminalPresentation);
     fn set_tab_audio_muted(&self, tab_id: u64, muted: bool) -> bool;
     fn close_tab(
         &mut self,

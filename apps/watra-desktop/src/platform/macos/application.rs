@@ -13,6 +13,7 @@ use crate::{
         renderer_host::{CefRendererDependencies, CefRendererHost, close_embedded_browser},
         window_chrome::{front_native_window, native_window},
     },
+    renderer_host::TerminalPresentation,
     session_store::{SavedSession, SessionPersistence, SessionStore},
     settings,
 };
@@ -73,6 +74,8 @@ actions!(
         PreviousTab,
         OpenHistory,
         OpenDownloads,
+        ToggleTerminalView,
+        ToggleTerminalText,
         OpenTabHistory,
         OpenBookmarks,
         BookmarkCurrentPage,
@@ -272,6 +275,8 @@ pub(crate) fn run() {
             KeyBinding::new("cmd-shift-b", OpenBookmarks, None),
             KeyBinding::new("cmd-alt-b", ToggleBookmarkBar, None),
             KeyBinding::new("cmd-shift-j", OpenDownloads, None),
+            KeyBinding::new("cmd-alt-t", ToggleTerminalView, None),
+            KeyBinding::new("cmd-alt-shift-t", ToggleTerminalText, None),
             KeyBinding::new("cmd-shift-y", OpenTabHistory, None),
             KeyBinding::new("cmd-shift-a", SearchTabs, None),
             KeyBinding::new("cmd-shift-c", CopyPageUrl, None),
@@ -320,6 +325,8 @@ pub(crate) fn run() {
                 MenuItem::action(localization.text("toggle-focus-mode"), ToggleFocusMode),
                 MenuItem::action(localization.text("history-menu-open"), OpenHistory),
                 MenuItem::action(localization.text("downloads-title"), OpenDownloads),
+                MenuItem::action(localization.text("menu-terminal-view"), ToggleTerminalView),
+                MenuItem::action(localization.text("menu-terminal-text"), ToggleTerminalText),
                 MenuItem::action(localization.text("history-menu-open-tab"), OpenTabHistory),
                 MenuItem::action(localization.text("menu-close"), CloseTab),
                 MenuItem::action(
@@ -506,6 +513,7 @@ pub(crate) fn run() {
                 background: localization.text("menu-open-link-in-background"),
                 peek: localization.text("menu-peek-at-link"),
             },
+            terminal_view_label: localization.text("menu-terminal-view"),
             tab_events: tab_events.clone(),
             profile_cache_root: session_store.as_ref().map(|_| profile.clone()),
         }));
@@ -667,6 +675,16 @@ pub(crate) fn run() {
                 if front_browser_window(cx) == Some(browser_window) {
                     crate::downloads::open(browser_window, cx);
                 }
+            });
+        });
+        cx.on_action(|_: &ToggleTerminalView, cx| {
+            update_front_browser(cx, |shell, _| {
+                shell.toggle_terminal_view(TerminalPresentation::Ascii)
+            });
+        });
+        cx.on_action(|_: &ToggleTerminalText, cx| {
+            update_front_browser(cx, |shell, _| {
+                shell.toggle_terminal_view(TerminalPresentation::Text)
             });
         });
         cx.on_action(move |_: &OpenHistory, cx| {
