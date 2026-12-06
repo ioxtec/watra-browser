@@ -1,9 +1,5 @@
 () => {
     const background = "#100b06";
-    const backgroundLight = .0458;
-    const sampleOpacity = .075;
-    const captureId = crypto.getRandomValues(new Uint32Array(1))[0].toString(16);
-    const captureAttribute = "data-watra-terminal-sample-" + captureId;
     // Inherit high selector specificity while matching the root regardless of its ID.
     const root = ":root:is(html,#watra-terminal#watra-terminal#watra-terminal)";
     const theme = new CSSStyleSheet();
@@ -34,9 +30,6 @@
         }
         ${root} :where(img, svg, canvas, video, iframe, embed, object, input[type="image"]) {
             filter: opacity(0) !important;
-        }
-        ${root} [${captureAttribute}] {
-            filter: grayscale(1) opacity(${sampleOpacity}) !important;
         }
     `);
 
@@ -89,8 +82,11 @@
     const canvas = document.createElement("canvas");
     const context = canvas.getContext("2d", { willReadFrequently: true });
     let pending = 0;
-    let capture = null;
-    let captureSequence = 0;
+    const nearby = new Set();
+    const images = new Map();
+    const failed = new Set();
+    const inFlight = new Map();
+    const canvasBlocked = new WeakMap();
     let disposed = false;
 
     function schedule() {
@@ -112,38 +108,39 @@
         schedule();
     });
 
-    function isAdFrame(node) {
-        return node instanceof HTMLIFrameElement && (
-            node.id.startsWith("google_ads_iframe_") ||
-            /\b(?:advertisement|reklama)\b/i.test(node.title + " " + (node.getAttribute("aria-label") ?? ""))
-        );
-    }
+    const prefetch = new IntersectionObserver(records => {
+        for (const { target, isIntersecting } of records) {
+            if (isIntersecting && watched.has(target)) nearby.add(target);
+            else nearby.delete(target);
+        }
+    }, { rootMargin: "850px 0px" });
 
     function visit(node, callback) {
         if (node.nodeType !== Node.ELEMENT_NODE) return;
-        if (node.matches("img, iframe")) callback(node);
-        for (const candidate of node.querySelectorAll("img, iframe")) callback(candidate);
+        if (node instanceof HTMLImageElement) callback(node);
+        for (const candidate of node.querySelectorAll("img")) callback(candidate);
     }
 
     function watch(image) {
-        if (image instanceof HTMLIFrameElement && !isAdFrame(image)) return;
         if (!image.isConnected || watched.has(image) || watched.size >= MAX_OBSERVED_IMAGES) return;
         watched.add(image);
         intersection.observe(image);
+        prefetch.observe(image);
     }
 
     function forget(image) {
         if (image.isConnected || !watched.delete(image)) return;
         intersection.unobserve(image);
+        prefetch.unobserve(image);
         resize.unobserve(image);
         visible.delete(image);
+        nearby.delete(image);
     }
 
     const mutations = new MutationObserver(records => {
         for (const record of records) {
             for (const node of record.removedNodes) visit(node, forget);
             for (const node of record.addedNodes) visit(node, watch);
-            if (record.type === "attributes" && isAdFrame(record.target)) watch(record.target);
         }
         schedule();
     });
@@ -157,25 +154,19 @@
 
     const events = new AbortController();
     const options = { capture: true, passive: true, signal: events.signal };
-    for (const event of ["scroll", "resize", "error", "pointerover", "pointerout", "transitionend", "animationend"]) {
+    for (const event of ["scroll", "resize", "load", "error", "pointerover", "pointerout", "transitionend", "animationend"]) {
         window.addEventListener(event, schedule, options);
     }
-    window.addEventListener("load", event => {
-        if (isAdFrame(event.target)) {
-            const entry = entries.get(event.target);
-            if (entry) entry.frameRevision = (entry.frameRevision ?? 0) + 1;
-        }
-        schedule();
-    }, options);
-
     return {
         host,
         mode: "ascii",
-        captureRequest,
-        acceptCapture,
+        pendingImages,
+        acceptImage,
         dispose() {
             disposed = true;
-            finishCapture(capture);
+            for (const bitmap of images.values()) bitmap.close();
+            images.clear();
+            prefetch.disconnect();
             if (pending) cancelAnimationFrame(pending);
             resize.disconnect();
             intersection.disconnect();
@@ -194,7 +185,6 @@
         for (const image of visible) {
             if (active.size >= MAX_VISIBLE_IMAGES) break;
             if (!image.isConnected || !image.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
-            if (image instanceof HTMLIFrameElement && !isAdFrame(image)) continue;
             const rect = image.getBoundingClientRect();
             if (rect.width < 18 || rect.height < 14) continue;
             // A graphic that extends past the page on both axes is typically a wallpaper.
@@ -244,7 +234,6 @@
         const columns = Math.min(12, Math.ceil(width / 28));
         const rows = Math.min(9, Math.ceil(height / 24));
         const cells = [];
-        let coverage = "";
         for (let row = 0; row < rows; row++) {
             const y = top + row * height / rows;
             const yEnd = top + (row + 1) * height / rows;
@@ -254,21 +243,11 @@
                 const front = document.elementFromPoint(rect.left + (x + xEnd) / 2, rect.top + (y + yEnd) / 2);
                 // Keep overlaid headlines, menus and other foreground content above the art.
                 const clear = front?.contains(image);
-                coverage += clear ? "1" : "0";
                 if (clear) cells.push([x, y, xEnd, yEnd]);
             }
         }
         if (!cells.length) return null;
-        return { cells, coverage, full: cells.length === rows * columns };
-    }
-
-    function cropBox(rect, [top, right, bottom, left]) {
-        return {
-            left: rect.left + left,
-            top: rect.top + top,
-            width: rect.width - left - right,
-            height: rect.height - top - bottom,
-        };
+        return { cells, full: cells.length === rows * columns };
     }
 
     function grid(rect) {
@@ -290,113 +269,91 @@
             entry = { art };
             entries.set(image, entry);
         }
+        const url = image.currentSrc;
+        const bitmap = images.get(url);
         const signature = [
-            image.currentSrc ?? image.src, image.complete, image.naturalWidth, image.naturalHeight,
-            objectFit, objectPosition, rect.width, rect.height, entry.frameRevision,
+            url, image.complete, image.naturalWidth, image.naturalHeight,
+            objectFit, objectPosition, rect.width, rect.height, !!bitmap,
         ].join("|");
         if (signature !== entry.signature) {
             entry.signature = signature;
-            entry.local = readImage(image, geometry);
-            entry.remote = null;
+            entry.content = readImage(image, bitmap, geometry);
         }
-        const region = cropBox(rect, clip);
-        const captureKey = [signature, geometry.mask.coverage, ...clip.map(Math.round)].join("|");
-        entry.geometry = { ...geometry, region, captureKey };
-        const content = entry.local ?? (entry.remote?.key === captureKey ? entry.remote.content : null);
-        const { art } = entry;
+        const { art, content } = entry;
         art.hidden = !content;
         if (!content) return;
-        const box = entry.local ? rect : region;
-        const offsetX = box.left - rect.left;
-        const offsetY = box.top - rect.top;
-        let path;
-        if (geometry.mask.full) {
-            path = entry.local ? "inset(" + clip.map(value => value + "px").join(" ") + ")" : "inset(0)";
-        } else {
-            const corners = geometry.mask.cells.map(([x, y, xEnd, yEnd]) => {
-                return "M" + (x - offsetX) + " " + (y - offsetY)
-                    + "H" + (xEnd - offsetX) + "V" + (yEnd - offsetY) + "H" + (x - offsetX) + "Z";
-            });
-            path = 'path("' + corners.join("") + '")';
-        }
+        const path = geometry.mask.full
+            ? "inset(" + clip.map(value => value + "px").join(" ") + ")"
+            : 'path("' + geometry.mask.cells.map(([x, y, xEnd, yEnd]) =>
+                "M" + x + " " + y + "H" + xEnd + "V" + yEnd + "H" + x + "Z"
+            ).join("") + '")';
         if (art.textContent !== content.text) art.textContent = content.text;
-        art.dataset.terminalImage = entry.local ? "local" : "compositor";
+        art.dataset.terminalImage = bitmap ? "resource" : "local";
         Object.assign(art.style, {
-            left: (box.left - viewport.left) + "px",
-            top: (box.top - viewport.top) + "px",
-            width: box.width + "px",
-            height: box.height + "px",
+            left: (rect.left - viewport.left) + "px",
+            top: (rect.top - viewport.top) + "px",
+            width: rect.width + "px",
+            height: rect.height + "px",
             clipPath: path,
             borderRadius,
             fontSize: content.font + "px",
         });
     }
 
-    async function captureRequest() {
-        if (disposed || document.visibilityState !== "visible" || capture) return null;
-        const targets = [];
-        for (const [image, entry] of entries) {
-            if (entry.local || (!isAdFrame(image) && (!image.complete || !image.naturalWidth))) continue;
-            const { rect, region, captureKey } = entry.geometry;
-            if (entry.remote?.key === captureKey || region.width < 16 || region.height < 12) continue;
-            targets.push({ image, entry, rect, region, captureKey });
+    function pendingImages() {
+        if (disposed || document.visibilityState !== "visible") return [];
+        const pending = [];
+        for (const candidates of [visible, nearby]) {
+            for (const image of candidates) {
+                if (pending.length === 8) return pending;
+                const src = image.currentSrc;
+                if (!image.isConnected || !image.complete || !image.naturalWidth
+                    || !/^https?:\/\//i.test(src) || src.length > 4096
+                    || images.has(src) || failed.has(src) || inFlight.has(src)) continue;
+                const url = new URL(src);
+                if (url.username || url.password) continue;
+                if (canvasBlocked.get(image) !== src
+                    && (url.origin === location.origin || image.crossOrigin !== null)) continue;
+                if (candidates === nearby && images.size + pending.length >= 40) return pending;
+                inFlight.set(src, [image.naturalWidth, image.naturalHeight]);
+                pending.push(src);
+            }
         }
-        if (!targets.length) return null;
-        const id = ++captureSequence;
-        const request = { id, targets, width: innerWidth, height: innerHeight, x: scrollX, y: scrollY };
-        capture = request;
-        for (const { image } of targets) image.setAttribute(captureAttribute, "");
-        return new Promise(resolve => {
-            request.timeout = setTimeout(() => {
-                finishCapture(request);
-                resolve(null);
-            }, 260);
-            // Wait for Chromium to paint the sampled images before reading the compositor.
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve(capture === request ? id : null)));
-        });
+        return pending;
     }
 
-    function finishCapture(request) {
-        if (!request || request !== capture) return;
-        clearTimeout(request.timeout);
-        for (const { image } of request.targets) image.removeAttribute(captureAttribute);
-        capture = null;
-    }
-
-    async function acceptCapture(token, data) {
-        const request = capture;
-        if (request?.id !== token) return;
-        finishCapture(request);
-        if (disposed || document.visibilityState !== "visible") return;
-        let bitmap;
+    async function acceptImage(src, data) {
+        const dimensions = inFlight.get(src);
+        if (disposed || !dimensions) return;
+        inFlight.delete(src);
         try {
-            // Decode in the isolated world without creating an image URL or sending any request.
+            if (!data) throw new Error("Image resource unavailable");
+            // Decode in the isolated world without inserting an image or requesting its URL.
             const bytes = Uint8Array.fromBase64(data);
-            bitmap = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
-            if (disposed || document.visibilityState !== "visible"
-                || request.width !== innerWidth || request.height !== innerHeight
-                || request.x !== scrollX || request.y !== scrollY) return;
-            const sx = bitmap.width / request.width;
-            const sy = bitmap.height / request.height;
-            for (const { image, entry, rect, region, captureKey } of request.targets) {
-                if (entries.get(image) !== entry || entry.geometry.captureKey !== captureKey) continue;
-                const current = image.getBoundingClientRect();
-                if (Math.abs(current.left - rect.left) > 1 || Math.abs(current.top - rect.top) > 1) continue;
-                const size = grid(region);
-                const content = sample(size, (columns, rows) => {
-                    context.drawImage(bitmap, region.left * sx, region.top * sy, region.width * sx, region.height * sy, 0, 0, columns, rows);
-                }, light => Math.max(0, Math.min(1,
-                    (light - backgroundLight * (1 - sampleOpacity)) / sampleOpacity
-                )));
-                if (content) entry.remote = { key: captureKey, content };
+            const [width, height] = dimensions;
+            const scale = Math.min(1, 256 / Math.max(width, height));
+            const bitmap = await createImageBitmap(new Blob([bytes]), {
+                resizeWidth: Math.max(1, Math.round(width * scale)),
+                resizeHeight: Math.max(1, Math.round(height * scale)),
+            });
+            if (disposed) {
+                bitmap.close();
+                return;
+            }
+            images.set(src, bitmap);
+            if (images.size > 48) {
+                const oldest = images.keys().next().value;
+                images.get(oldest).close();
+                images.delete(oldest);
             }
             schedule();
-        } finally {
-            bitmap?.close();
+        } catch {
+            failed.add(src);
+            if (failed.size > 512) failed.delete(failed.values().next().value);
         }
     }
 
-    function readImage(image, geometry) {
+    function readImage(image, bitmap, geometry) {
         if (!image.complete || !image.naturalWidth || !image.naturalHeight) return null;
         const { rect, objectFit, objectPosition } = geometry;
         const scaleX = rect.width / image.naturalWidth;
@@ -418,13 +375,15 @@
         const x = position(horizontal, rect.width - width);
         const y = position(vertical, rect.height - height);
 
-        return sample(grid(rect), (columns, rows) => {
-            context.drawImage(image, x * columns / rect.width, y * rows / rect.height,
+        const content = sample(grid(rect), (columns, rows) => {
+            context.drawImage(bitmap ?? image, x * columns / rect.width, y * rows / rect.height,
                 width * columns / rect.width, height * rows / rect.height);
         });
+        if (!content && !bitmap) canvasBlocked.set(image, image.currentSrc);
+        return content;
     }
 
-    function sample({ font, columns, rows }, render, normalize = light => light) {
+    function sample({ font, columns, rows }, render) {
         if (!context) return null;
         // Resetting the canvas also clears any origin taint from the previous image.
         canvas.width = columns;
@@ -440,13 +399,13 @@
                     const i = (row * columns + column) * 4;
                     const light = (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
                     const alpha = data[i + 3] / 255;
-                    line += alpha < .08 ? " " : ramp[Math.round(normalize(light) ** .8 * alpha * (ramp.length - 1))];
+                    line += alpha < .08 ? " " : ramp[Math.round(light ** .8 * alpha * (ramp.length - 1))];
                 }
                 result.push(line);
             }
             return { text: result.join("\n"), font };
         } catch {
-            // An origin-tainted canvas is handled by compositor sampling.
+            // An origin-tainted canvas needs the cached image bytes.
             return null;
         }
     }

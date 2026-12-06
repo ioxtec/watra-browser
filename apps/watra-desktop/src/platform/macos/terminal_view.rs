@@ -7,6 +7,7 @@ use cef::{
 use serde_json::Value;
 use std::{
     cell::{Cell, RefCell},
+    collections::VecDeque,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -80,7 +81,8 @@ enum Step {
     World,
     Render,
     Collect,
-    Capture,
+    EnablePage,
+    Resource,
     Apply,
 }
 
@@ -95,7 +97,10 @@ struct Command {
     label: String,
     pending: Cell<Option<(i32, Step)>>,
     context: Cell<Option<i32>>,
-    capture_token: Cell<Option<u32>>,
+    frame_id: RefCell<String>,
+    queued_images: RefCell<VecDeque<String>>,
+    current_image: RefCell<Option<String>>,
+    page_enabled: Cell<bool>,
     next_sample: Cell<Instant>,
 }
 
@@ -112,7 +117,10 @@ fn start(
         label: label.to_owned(),
         pending: Cell::new(None),
         context: Cell::new(None),
-        capture_token: Cell::new(None),
+        frame_id: RefCell::default(),
+        queued_images: RefCell::default(),
+        current_image: RefCell::default(),
+        page_enabled: Cell::new(false),
         next_sample: Cell::new(Instant::now()),
     });
     let mut observer = ViewObserver::new(command.clone());
@@ -134,22 +142,56 @@ impl Command {
         {
             return;
         }
-        self.next_sample.set(now + Duration::from_millis(330));
+        self.next_sample.set(now + Duration::from_millis(120));
         self.evaluate(
             browser,
             Step::Collect,
-            "globalThis.watraTerminalView?.captureRequest?.()",
-            true,
+            "globalThis.watraTerminalView?.pendingImages?.()",
+            false,
         );
     }
 
     fn matches_url(&self, browser: &Browser, step: Step) -> bool {
         web_url(browser).is_some_and(|url| match step {
-            Step::Collect | Step::Capture | Step::Apply => {
-                url.split('#').next() == self.url.split('#').next()
+            Step::Collect | Step::EnablePage | Step::Resource | Step::Apply => {
+                url::Url::parse(&url)
+                    .ok()
+                    .zip(url::Url::parse(&self.url).ok())
+                    .is_some_and(|(current, original)| current.origin() == original.origin())
             }
             _ => url == self.url,
         })
+    }
+
+    fn next_image(&self, browser: &Browser) -> Option<()> {
+        let url = self.queued_images.borrow_mut().pop_front()?;
+        self.current_image.replace(Some(url.clone()));
+        if self.page_enabled.get() {
+            let mut params = cef::dictionary_value_create()?;
+            params.set_string(
+                Some(&CefString::from("frameId")),
+                Some(&CefString::from(self.frame_id.borrow().as_str())),
+            );
+            params.set_string(
+                Some(&CefString::from("url")),
+                Some(&CefString::from(url.as_str())),
+            );
+            self.send(
+                browser,
+                Step::Resource,
+                "Page.getResourceContent",
+                Some(&mut params),
+            )
+        } else {
+            self.apply_image(browser, None)
+        }
+    }
+
+    fn apply_image(&self, browser: &Browser, bytes: Option<&str>) -> Option<()> {
+        let url = self.current_image.take()?;
+        let args = serde_json::json!([url, bytes]);
+        let expression = format!("globalThis.watraTerminalView?.acceptImage?.(...{args})");
+        self.evaluate(browser, Step::Apply, &expression, true)
     }
 
     fn evaluate(
@@ -199,10 +241,12 @@ impl Command {
                 if frame["url"].as_str()?.split('#').next() != self.url.split('#').next() {
                     return None;
                 }
+                let frame_id = frame["id"].as_str()?;
+                self.frame_id.replace(frame_id.to_owned());
                 let mut params = cef::dictionary_value_create()?;
                 params.set_string(
                     Some(&CefString::from("frameId")),
-                    Some(&CefString::from(frame["id"].as_str()?)),
+                    Some(&CefString::from(frame_id)),
                 );
                 params.set_string(
                     Some(&CefString::from("worldName")),
@@ -238,32 +282,42 @@ impl Command {
                 Some(())
             }
             Step::Collect => {
-                let token = u32::try_from(result["result"]["value"].as_u64()?).ok()?;
-                self.capture_token.set(Some(token));
-                let mut params = cef::dictionary_value_create()?;
-                params.set_string(
-                    Some(&CefString::from("format")),
-                    Some(&CefString::from("jpeg")),
-                );
-                params.set_int(Some(&CefString::from("quality")), 95);
-                params.set_bool(Some(&CefString::from("captureBeyondViewport")), 0);
-                self.send(
-                    browser,
-                    Step::Capture,
-                    "Page.captureScreenshot",
-                    Some(&mut params),
-                )
+                let queue: VecDeque<_> = result["result"]["value"]
+                    .as_array()?
+                    .iter()
+                    .take(8)
+                    .filter_map(Value::as_str)
+                    .filter(|url| {
+                        url.len() <= 4096
+                            && url::Url::parse(url).is_ok_and(|url| {
+                                matches!(url.scheme(), "http" | "https")
+                                    && url.username().is_empty()
+                                    && url.password().is_none()
+                            })
+                    })
+                    .map(str::to_owned)
+                    .collect();
+                if queue.is_empty() {
+                    return Some(());
+                }
+                self.queued_images.replace(queue);
+                if self.page_enabled.get() {
+                    self.next_image(browser)
+                } else {
+                    self.send(browser, Step::EnablePage, "Page.enable", None)
+                }
             }
-            Step::Capture => {
-                let token = self.capture_token.take()?;
-                let data = result["data"].as_str()?;
-                // Only the isolated terminal renderer sees the transient viewport bitmap.
-                let data = serde_json::to_string(data).ok()?;
-                let expression =
-                    format!("globalThis.watraTerminalView?.acceptCapture?.({token}, {data})");
-                self.evaluate(browser, Step::Apply, &expression, true)
+            Step::EnablePage => {
+                self.page_enabled.set(true);
+                self.next_image(browser)
             }
-            Step::Apply => Some(()),
+            Step::Resource => {
+                let bytes = (result["base64Encoded"].as_bool() == Some(true))
+                    .then(|| result["content"].as_str())
+                    .flatten();
+                self.apply_image(browser, bytes)
+            }
+            Step::Apply => self.next_image(browser),
         }
     }
 }
@@ -277,16 +331,20 @@ cef::wrap_dev_tools_message_observer! {
                 return;
             }
             self.command.pending.take();
-            if success != 0
-                && let Some(browser) = browser
-                && self.command.matches_url(browser, step)
-                && let Some(result) = result.filter(|bytes| {
-                    let limit = if matches!(step, Step::Capture) { 4 } else { 1 };
-                    bytes.len() < limit * 1024 * 1024
-                })
-                && let Ok(result) = serde_json::from_slice::<Value>(result)
+            let Some(browser) = browser.filter(|browser| self.command.matches_url(browser, step)) else {
+                return;
+            };
+            let limit = if matches!(step, Step::Resource) { 4 } else { 1 };
+            if let Some(result) = result.filter(|bytes| success != 0 && bytes.len() < limit * 1024 * 1024)
+                .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
             {
                 self.command.advance(browser, step, &result);
+            } else {
+                match step {
+                    Step::EnablePage | Step::Apply => { self.command.next_image(browser); }
+                    Step::Resource => { self.command.apply_image(browser, None); }
+                    _ => {}
+                }
             }
         }
 
