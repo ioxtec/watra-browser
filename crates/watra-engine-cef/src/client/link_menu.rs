@@ -8,9 +8,19 @@ use std::rc::Rc;
 use watra_engine_api::PageEvent;
 
 const OPEN_LINK_IN_BACKGROUND: i32 = cef::sys::cef_menu_id_t::MENU_ID_USER_FIRST as i32;
+const PEEK_AT_LINK: i32 = OPEN_LINK_IN_BACKGROUND + 1;
 
-pub(super) fn handler(label: String, page_event: Rc<dyn Fn(PageEvent)>) -> ContextMenuHandler {
-    BackgroundLinks::new(label, page_event)
+#[derive(Clone)]
+pub struct LinkMenuLabels {
+    pub background: String,
+    pub peek: String,
+}
+
+pub(super) fn handler(
+    labels: LinkMenuLabels,
+    page_event: Rc<dyn Fn(PageEvent)>,
+) -> ContextMenuHandler {
+    LinkMenu::new(labels, page_event)
 }
 
 fn web_link(
@@ -27,8 +37,8 @@ fn web_link(
 }
 
 cef::wrap_context_menu_handler! {
-    struct BackgroundLinks {
-        label: String,
+    struct LinkMenu {
+        labels: LinkMenuLabels,
         page_event: Rc<dyn Fn(PageEvent)>,
     }
     impl ContextMenuHandler {
@@ -43,7 +53,8 @@ cef::wrap_context_menu_handler! {
                 if model.count() > 0 {
                     model.add_separator();
                 }
-                model.add_item(OPEN_LINK_IN_BACKGROUND, Some(&CefString::from(self.label.as_str())));
+                model.add_item(OPEN_LINK_IN_BACKGROUND, Some(&CefString::from(self.labels.background.as_str())));
+                model.add_item(PEEK_AT_LINK, Some(&CefString::from(self.labels.peek.as_str())));
             }
         }
 
@@ -55,11 +66,13 @@ cef::wrap_context_menu_handler! {
             command_id: i32,
             _event_flags: EventFlags,
         ) -> i32 {
-            if command_id != OPEN_LINK_IN_BACKGROUND {
-                return 0;
-            }
+            let event: fn(String) -> PageEvent = match command_id {
+                OPEN_LINK_IN_BACKGROUND => |url| PageEvent::OpenLinkInBackground { url },
+                PEEK_AT_LINK => |url| PageEvent::PeekAtLink { url },
+                _ => return 0,
+            };
             if let Some(url) = web_link(browser, params) {
-                (self.page_event)(PageEvent::OpenLinkInBackground { url });
+                (self.page_event)(event(url));
             }
             1
         }

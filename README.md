@@ -29,6 +29,10 @@ Use **Command-F** to find text on the current page. Use **Command-G** and **Comm
 
 Use **Command-Option-Up/Down** to reorder the active tab within its pinned or unpinned group. In **Settings → Tabs**, turn on **New tabs at top** to place new and reopened tabs before the other unpinned tabs in the current space.
 
+In **Settings → Tabs**, turn on **Show tabs at the top** for a horizontal tab strip. Watra remembers this layout across restarts. The sidebar remains available for managing spaces.
+
+Use **Command-Shift-F** to enter or leave Focus Mode. The address and exit buttons remain available above the page, and leaving Focus Mode restores your tab layout and sidebar.
+
 When the active tab scrolls out of sight, click its icon beside **New Tab** to bring it back into view. Each space keeps its sidebar scroll position while Watra is open.
 
 Right-click a web link and choose **Open Link in Background Tab** to open it in the source space.
@@ -38,7 +42,9 @@ Use **Command-Shift-C** to copy the current page URL or **Command-Option-Shift-C
 
 Use **Command-[** or **Command-]** to move through a tab's live navigation history and **Command-R** to reload. **Navigation → Paste and Go or Search** opens a clipboard address or searches for clipboard text in the active space.
 
-The desktop app saves spaces, each space's open tabs and active tab, its icon and color theme, and the selected space to a private application data directory. The centered icon dock at the bottom of the sidebar switches spaces; hover over an icon to see its name, right-click it to edit its appearance or close the space, and use `+` at the right to add one. On restart the app loads the selected page first and creates other CEF browsers when their tabs or spaces are selected. Session snapshots are stored under `~/Library/Application Support/Watra` on macOS, `%LOCALAPPDATA%\Watra` on Windows, and the XDG data directory on Linux. Page scroll position, form contents, and back/forward entries are not yet restored.
+The desktop app saves spaces, each space's open tabs and active tab, its icon and color theme, and the selected space to a private application data directory. The centered icon dock at the bottom of the sidebar switches spaces; hover over an icon to see its name, right-click it to edit its appearance or close the space, and use `+` at the right to add one. On restart the app loads the selected page first and creates other CEF browsers when their tabs or spaces are selected. Session snapshots are stored under `~/Library/Application Support/Watra` on macOS, `%LOCALAPPDATA%\Watra` on Windows, and the XDG data directory on Linux.
+
+On macOS Watra restores a tab's saved main-document scroll position when the same web address loads after restart or renderer recovery. Watra can wait briefly for the page to finish laying out its content. Form contents and Back and Forward entries are still limited to the running session.
 
 On macOS, use **Command-Option-N** to create a space and **Command-Option-Left/Right** to switch between spaces.
 
@@ -49,6 +55,8 @@ Each space has its own persistent CEF request context and cache directory. Cooki
 If a page's renderer stops, its tab offers **Reload page** to retry using the same space's web session.
 
 If Watra cannot open the saved profile and starts a temporary session, it shows a notice in the sidebar. Each temporary space keeps its site data in memory until Watra exits.
+
+If an automatic session save fails, Watra shows a notice while it retries.
 
 Completed web page loads are recorded in a profile-local SQLite history database. Use **Command-Y** for the current space's history or **Command-Shift-Y** for visits recorded by the current tab, including visits from previous runs. Both actions are available from the Watra menu. Selecting a visit navigates in that window's space, even if another space has since become active. **Command-click** or middle-click a visit to open it in a new tab in that space. Restoring a tab does not create a new visit. History stays on this device.
 
@@ -95,6 +103,7 @@ The test starts Watra against a localhost fixture and forcibly stops only the in
 - Use `--navigation` to check recovery after redirects, same-document address changes, and a failed destination that later comes back online.
 - Use `--history-titles` to check that reloading an address keeps each visit's title in the original space and tab.
 - Use `--renderer-crash` to stop a fixture renderer and check tab recovery and cookie isolation after restart.
+- Use `--tab-scroll` to check that tabs at the same address restore their own scroll positions across two spaces.
 
 ## CEF
 

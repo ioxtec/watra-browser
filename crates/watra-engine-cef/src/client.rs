@@ -1,6 +1,7 @@
-mod background_links;
 mod lifetime;
+mod link_menu;
 mod page_keyboard;
+mod peek_gesture;
 
 use cef::rc::Rc as _;
 use cef::{
@@ -21,6 +22,8 @@ use std::{
 use watra_engine_api::PageEvent;
 
 pub use lifetime::{BrowserTracker, TabLifetime};
+pub use link_menu::LinkMenuLabels;
+pub use peek_gesture::install_peek_gesture;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct FindResult {
@@ -56,9 +59,13 @@ cef::wrap_find_handler! {
     }
 }
 
+type MainFrameLoaded = dyn Fn(&cef::Frame, &str, i32);
+
 pub struct NavigationCallbacks {
     pub finished: Rc<dyn Fn()>,
     pub find_event: Rc<dyn Fn(FindEvent)>,
+    pub main_frame_loaded: Rc<MainFrameLoaded>,
+    pub media_access_changed: Rc<dyn Fn(bool)>,
 }
 
 struct FaviconState {
@@ -75,7 +82,7 @@ cef::wrap_client! {
         favicon: Rc<FaviconState>,
         page_event: Rc<dyn Fn(PageEvent)>,
         navigation: Rc<NavigationCallbacks>,
-        background_links: cef::ContextMenuHandler,
+        link_menu: Option<cef::ContextMenuHandler>,
     }
     impl Client {
         fn life_span_handler(&self) -> Option<cef::LifeSpanHandler> {
@@ -92,16 +99,16 @@ cef::wrap_client! {
             Some(FindResults::new(self.navigation.find_event.clone()))
         }
         fn display_handler(&self) -> Option<DisplayHandler> {
-            Some(PageDisplay::new(self.favicon.clone(), self.page_event.clone()))
+            Some(PageDisplay::new(self.favicon.clone(), self.page_event.clone(), self.navigation.clone()))
         }
         fn context_menu_handler(&self) -> Option<cef::ContextMenuHandler> {
-            Some(self.background_links.clone())
+            self.link_menu.clone()
         }
         fn request_handler(&self) -> Option<RequestHandler> {
             Some(RendererAvailability::new(self.page_event.clone()))
         }
         fn keyboard_handler(&self) -> Option<cef::KeyboardHandler> {
-            Some(page_keyboard::handler(self.page_event.clone()))
+            Some(page_keyboard::handler(self.page_event.clone(), self.link_menu.is_none()))
         }
     }
 }
@@ -114,9 +121,9 @@ pub fn create_client(
     report: Rc<dyn Fn(String)>,
     page_event: Rc<dyn Fn(PageEvent)>,
     navigation: NavigationCallbacks,
-    background_link_label: String,
+    link_menu_labels: Option<LinkMenuLabels>,
 ) -> cef::Client {
-    let background_links = background_links::handler(background_link_label, page_event.clone());
+    let link_menu = link_menu_labels.map(|labels| link_menu::handler(labels, page_event.clone()));
     BrowserClient::new(
         Rc::new(FaviconState {
             lifetime,
@@ -128,7 +135,7 @@ pub fn create_client(
         }),
         page_event,
         Rc::new(navigation),
-        background_links,
+        link_menu,
     )
 }
 
@@ -188,8 +195,15 @@ cef::wrap_display_handler! {
     struct PageDisplay {
         favicon: Rc<FaviconState>,
         page_event: Rc<dyn Fn(PageEvent)>,
+        navigation: Rc<NavigationCallbacks>,
     }
     impl DisplayHandler {
+        fn on_media_access_change(&self, browser: Option<&mut Browser>, video: i32, audio: i32) {
+            if browser.is_some_and(|browser| browser.is_popup() == 0) && self.favicon.lifetime.is_open() {
+                (self.navigation.media_access_changed)(video != 0 || audio != 0);
+            }
+        }
+
         fn on_address_change(&self, browser: Option<&mut Browser>, frame: Option<&mut cef::Frame>, url: Option<&CefString>) {
             if browser.is_some_and(|browser| browser.is_popup() == 0)
                 && frame.is_some_and(|frame| frame.is_main() != 0)
@@ -326,14 +340,15 @@ cef::wrap_load_handler! {
         }
         fn on_load_end(&self, browser: Option<&mut Browser>, frame: Option<&mut cef::Frame>, status: i32) {
             if let (Some(browser), Some(frame)) = (browser, frame) && frame.is_main() != 0 {
-                if status >= 100 {
-                    let url = CefString::from(&frame.url()).to_string();
-                    if url::Url::parse(&url).is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https")) {
-                        (self.navigation.finished)();
-                        // Popups share the request context and can inherit the opener's client.
-                        if browser.is_popup() == 0 {
-                            (self.page_event)(PageEvent::Loaded { url, http_status: status });
-                        }
+                let url = CefString::from(&frame.url()).to_string();
+                if browser.is_popup() == 0 {
+                    (self.navigation.main_frame_loaded)(frame, &url, status);
+                }
+                if status >= 100 && url::Url::parse(&url).is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https")) {
+                    (self.navigation.finished)();
+                    // Popups share the request context and can inherit the opener's client.
+                    if browser.is_popup() == 0 {
+                        (self.page_event)(PageEvent::Loaded { url, http_status: status });
                     }
                 }
                 // Only style scrollbar chrome; page layout and scrolling remain native.

@@ -1,5 +1,18 @@
 /// Shared window geometry for GPUI, the AppKit editor and the native CEF view.
 pub(crate) const TOOLBAR_HEIGHT: f32 = 54.;
+pub(crate) const TAB_STRIP_HEIGHT: f32 = 39.;
+pub(crate) const BOOKMARK_BAR_HEIGHT: f32 = 32.;
+
+pub(crate) fn page_top(top_tabs: bool, bookmark_bar: bool) -> f32 {
+    TOOLBAR_HEIGHT
+        + if top_tabs { TAB_STRIP_HEIGHT } else { 0. }
+        + if bookmark_bar {
+            BOOKMARK_BAR_HEIGHT
+        } else {
+            0.
+        }
+}
+
 pub(crate) const BAR_TOP: f32 = 12.;
 pub(crate) const BAR_HEIGHT: f32 = 30.;
 pub(crate) const ADDRESS_ICON_INSET: f32 = 13.;
@@ -92,6 +105,14 @@ pub(crate) struct EditorBounds {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_top_stacks_the_visible_tab_and_bookmark_bars() {
+        assert_eq!(page_top(false, false), 54.);
+        assert_eq!(page_top(true, false), 93.);
+        assert_eq!(page_top(false, true), 86.);
+        assert_eq!(page_top(true, true), 125.);
+    }
 
     #[test]
     fn toolbar_controls_do_not_overlap_at_supported_window_and_sidebar_sizes() {

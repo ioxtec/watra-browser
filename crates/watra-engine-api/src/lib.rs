@@ -60,7 +60,7 @@ pub enum PageEvent {
     RendererAvailabilityChanged {
         available: bool,
     },
-    /// Escape reached the embedded page without another handler consuming it.
+    /// Escape requested a browser dismiss action.
     CancelPressed,
     AddressChanged {
         url: String,
@@ -74,6 +74,10 @@ pub enum PageEvent {
         title: String,
     },
     OpenLinkInBackground {
+        url: String,
+    },
+    /// A browser UI action requested a temporary preview of a web link.
+    PeekAtLink {
         url: String,
     },
 }

@@ -87,6 +87,13 @@ impl Section {
 struct BrowserSettingsState {
     sidebar_open: bool,
     new_tabs_first: bool,
+    tab_suspension: bool,
+    tab_suspension_available: bool,
+    tab_suspension_save_failed: bool,
+    top_tabs: bool,
+    tab_layout_save_failed: bool,
+    automatic_picture_in_picture: bool,
+    picture_in_picture_setting_save_failed: bool,
     tab_order_save_failed: bool,
     tab_count: usize,
     space_count: usize,
@@ -127,6 +134,14 @@ impl SettingsView {
                 BrowserSettingsState {
                     sidebar_open: shell.sidebar_open(),
                     new_tabs_first: shell.new_tabs_first(),
+                    tab_suspension: shell.tab_suspension_enabled(),
+                    tab_suspension_available: shell.tab_suspension_available(),
+                    tab_suspension_save_failed: shell.tab_suspension_save_failed(),
+                    top_tabs: shell.top_tabs(),
+                    tab_layout_save_failed: shell.tab_layout_save_failed(),
+                    automatic_picture_in_picture: shell.automatic_picture_in_picture(),
+                    picture_in_picture_setting_save_failed: shell
+                        .picture_in_picture_setting_save_failed(),
                     tab_order_save_failed: shell.tab_order_save_failed(),
                     tab_count: shell.tabs.len(),
                     space_count: spaces.len(),
@@ -314,12 +329,65 @@ impl SettingsView {
                     |shell| shell.set_new_tabs_first(!shell.new_tabs_first()),
                     cx,
                 ))
+                .child(self.tab_toggle(
+                    "settings-top-tabs-toggle",
+                    "settings-top-tabs",
+                    "settings-top-tabs-detail",
+                    state.top_tabs,
+                    BrowserShell::toggle_top_tabs,
+                    cx,
+                ))
+                .child(self.tab_toggle(
+                    "settings-automatic-picture-in-picture-toggle",
+                    "settings-automatic-picture-in-picture",
+                    "settings-automatic-picture-in-picture-detail",
+                    state.automatic_picture_in_picture,
+                    |shell| {
+                        shell
+                            .set_automatic_picture_in_picture(!shell.automatic_picture_in_picture())
+                    },
+                    cx,
+                ))
+                .when(state.picture_in_picture_setting_save_failed, |section| {
+                    section.child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(0xffb7a9))
+                            .child(self.text("picture-in-picture-setting-save-failed")),
+                    )
+                })
+                .when(state.tab_layout_save_failed, |section| {
+                    section.child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(0xffb7a9))
+                            .child(self.text("tab-layout-save-failed")),
+                    )
+                })
                 .when(state.tab_order_save_failed, |section| {
                     section.child(
                         div()
                             .text_sm()
                             .text_color(rgb(0xffb7a9))
                             .child(self.text("tab-order-save-failed")),
+                    )
+                })
+                .when(state.tab_suspension_available, |section| {
+                    section.child(self.tab_toggle(
+                        "settings-tab-suspension-toggle",
+                        "settings-tab-suspension",
+                        "settings-tab-suspension-detail",
+                        state.tab_suspension,
+                        |shell| shell.set_tab_suspension(!shell.tab_suspension_enabled()),
+                        cx,
+                    ))
+                })
+                .when(state.tab_suspension_save_failed, |section| {
+                    section.child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(0xffb7a9))
+                            .child(self.text("tab-suspension-save-failed")),
                     )
                 })
                 .child(self.card("settings-session", "settings-session-detail"))
@@ -340,6 +408,7 @@ impl SettingsView {
                 .gap_1()
                 .child(self.value_row("settings-shortcut-settings", "⌘ ,".into()))
                 .child(self.value_row("settings-shortcut-address", "⌘ L".into()))
+                .child(self.value_row("toggle-focus-mode", "⌘ ⇧ F".into()))
                 .child(self.value_row("settings-shortcut-address-tab-match", "⌃ ↵".into()))
                 .child(self.value_row("toolbar-back", "⌘ [".into()))
                 .child(self.value_row("toolbar-forward", "⌘ ]".into()))

@@ -28,26 +28,14 @@ pub(super) fn render(
         .h(px(address_layout::TOOLBAR_HEIGHT))
         .flex_shrink_0()
         .relative()
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|shell, event: &MouseDownEvent, window, cx| {
-                // Leave AppKit's traffic lights and the window-resize edge alone.
-                if event.position.x < px(82.) || event.position.y < px(6.) {
-                    return;
-                }
-                if event.click_count == 2 {
-                    window.zoom_window();
-                } else {
-                    shell.begin_window_drag(window, cx);
-                }
-            }),
-        )
+        .on_mouse_down(MouseButton::Left, cx.listener(drag_toolbar))
         .child(
-            control(
+            checkpoint_control(
                 "toggle-sidebar",
                 Icon::Sidebar,
-                shell.localization.text(toggle),
-                true,
+                toggle,
+                shell,
+                !shell.sidebar_open && shell.session_checkpoint_failed,
             )
             .absolute()
             .left(px(address_layout::TOGGLE_LEFT))
@@ -121,6 +109,23 @@ pub(super) fn render(
         )
 }
 
+fn drag_toolbar(
+    shell: &mut BrowserShell,
+    event: &MouseDownEvent,
+    window: &mut Window,
+    cx: &mut Context<BrowserShell>,
+) {
+    // Leave AppKit's traffic lights and the window-resize edge alone.
+    if event.position.x < px(82.) || event.position.y < px(6.) {
+        return;
+    }
+    if event.click_count == 2 {
+        window.zoom_window();
+    } else {
+        shell.begin_window_drag(window, cx);
+    }
+}
+
 fn control(id: &'static str, icon: Icon, label: String, enabled: bool) -> Stateful<Div> {
     div()
         .id(id)
@@ -141,6 +146,79 @@ fn control(id: &'static str, icon: Icon, label: String, enabled: bool) -> Statef
             icon,
             chrome::tint(chrome::MUTED, if enabled { 1. } else { 0.35 }),
         ))
+}
+
+fn checkpoint_control(
+    id: &'static str,
+    icon: Icon,
+    label: &str,
+    shell: &BrowserShell,
+    show_warning: bool,
+) -> Stateful<Div> {
+    let mut label = shell.localization.text(label);
+    if show_warning {
+        label.push('\n');
+        label.push_str(&shell.localization.text("session-checkpoint-failed"));
+    }
+    control(id, icon, label, true).when(show_warning, |button| {
+        button.child(
+            div()
+                .absolute()
+                .top(px(4.))
+                .right(px(4.))
+                .size(px(7.))
+                .rounded_full()
+                .bg(rgb(0xf0b95a)),
+        )
+    })
+}
+
+pub(super) fn render_focus(
+    shell: &BrowserShell,
+    cx: &mut Context<BrowserShell>,
+) -> impl IntoElement {
+    div()
+        .h(px(address_layout::TOOLBAR_HEIGHT))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_end()
+        .gap_1()
+        .px(px(16.))
+        .on_mouse_down(MouseButton::Left, cx.listener(drag_toolbar))
+        .child(
+            control(
+                "focus-address",
+                Icon::Search,
+                shell.localization.text("address-menu-open"),
+                true,
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|shell, _, _, cx| {
+                    cx.stop_propagation();
+                    shell.focus_address();
+                    cx.notify();
+                }),
+            ),
+        )
+        .child(
+            checkpoint_control(
+                "exit-focus-mode",
+                Icon::Focus,
+                "exit-focus-mode",
+                shell,
+                shell.session_checkpoint_failed,
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|shell, _, window, cx| {
+                    cx.stop_propagation();
+                    shell.toggle_focus_mode(window);
+                    cx.notify();
+                }),
+            ),
+        )
 }
 
 fn navigation(

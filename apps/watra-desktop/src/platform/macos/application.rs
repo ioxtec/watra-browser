@@ -1,5 +1,6 @@
 use crate::{
     address_input::navigation_target,
+    bookmarks::{self, BookmarkStore},
     browser_session::TabEventQueue,
     browser_shell::{
         self, AddressInteraction, BrowserProfile, BrowserShell, LinkFormat, TabMoveDirection,
@@ -31,6 +32,7 @@ use uuid::Uuid;
 use watra_engine_cef::BrowserTracker;
 
 const SESSION_SAVE_INTERVAL: Duration = Duration::from_millis(500);
+const SHUTDOWN_SCROLL_TIMEOUT: Duration = Duration::from_millis(150);
 
 actions!(
     watra,
@@ -50,10 +52,13 @@ actions!(
         GoBack,
         GoForward,
         ReloadPage,
+        TogglePictureInPicture,
+        ReturnToVideoTab,
         PasteAndGo,
         OpenPageInNewTab,
         ToggleTabPin,
         ToggleTabMute,
+        ToggleSplitView,
         ReturnToPinnedAddress,
         NewTab,
         CloseTab,
@@ -65,11 +70,15 @@ actions!(
         PreviousTab,
         OpenHistory,
         OpenTabHistory,
+        OpenBookmarks,
+        BookmarkCurrentPage,
+        ToggleBookmarkBar,
         OpenSettings,
         NewSpace,
         NextSpace,
         PreviousSpace,
-        ToggleSidebar
+        ToggleSidebar,
+        ToggleFocusMode
     ]
 );
 
@@ -140,6 +149,7 @@ fn update_front_browser(cx: &mut App, command: impl FnOnce(&mut BrowserShell, &W
             return;
         };
         let _ = browser.update(cx, |shell, window, cx| {
+            shell.activate_focused_split_pane(window);
             command(shell, window);
             cx.notify();
         });
@@ -171,6 +181,14 @@ fn open_history(cx: &mut App, browser: WindowHandle<BrowserShell>, scope: histor
     cx.defer(move |cx| {
         if matches!(front_window(cx), Some(FrontWindow::Managed(_))) {
             history::open(browser, scope, cx);
+        }
+    });
+}
+
+fn open_bookmarks(cx: &mut App, store: Option<Rc<BookmarkStore>>, add_current: bool) {
+    cx.defer(move |cx| {
+        if let Some(browser) = front_browser_window(cx) {
+            bookmarks::open(browser, store, add_current, cx);
         }
     });
 }
@@ -240,11 +258,15 @@ pub(crate) fn run() {
             KeyBinding::new("cmd-shift-g", FindPrevious, None),
             KeyBinding::new("cmd-l", FocusAddress, None),
             KeyBinding::new("cmd-s", ToggleSidebar, None),
+            KeyBinding::new("cmd-shift-f", ToggleFocusMode, None),
             KeyBinding::new("cmd-w", CloseTab, None),
             KeyBinding::new("cmd-t", NewTab, None),
             KeyBinding::new("cmd-alt-n", NewSpace, None),
             KeyBinding::new("cmd-shift-t", ReopenTab, None),
             KeyBinding::new("cmd-y", OpenHistory, None),
+            KeyBinding::new("cmd-d", BookmarkCurrentPage, None),
+            KeyBinding::new("cmd-shift-b", OpenBookmarks, None),
+            KeyBinding::new("cmd-alt-b", ToggleBookmarkBar, None),
             KeyBinding::new("cmd-shift-y", OpenTabHistory, None),
             KeyBinding::new("cmd-shift-a", SearchTabs, None),
             KeyBinding::new("cmd-shift-c", CopyPageUrl, None),
@@ -285,6 +307,7 @@ pub(crate) fn run() {
                     ReturnToPinnedAddress,
                 ),
                 MenuItem::action(localization.text("sidebar-toggle"), ToggleSidebar),
+                MenuItem::action(localization.text("toggle-focus-mode"), ToggleFocusMode),
                 MenuItem::action(localization.text("history-menu-open"), OpenHistory),
                 MenuItem::action(localization.text("history-menu-open-tab"), OpenTabHistory),
                 MenuItem::action(localization.text("menu-close"), CloseTab),
@@ -331,14 +354,32 @@ pub(crate) fn run() {
                 MenuItem::action(localization.text("toolbar-forward"), GoForward),
                 MenuItem::action(localization.text("toolbar-reload"), ReloadPage),
                 MenuItem::action(
+                    localization.text("menu-picture-in-picture"),
+                    TogglePictureInPicture,
+                ),
+                MenuItem::action(
+                    localization.text("menu-return-to-video-tab"),
+                    ReturnToVideoTab,
+                ),
+                MenuItem::action(
                     localization.text("menu-open-page-in-new-tab"),
                     OpenPageInNewTab,
                 ),
                 MenuItem::separator(),
                 MenuItem::action(localization.text("menu-paste-and-go"), PasteAndGo),
+                MenuItem::separator(),
+                MenuItem::action(localization.text("menu-toggle-split-view"), ToggleSplitView),
             ],
         };
-        cx.set_menus(vec![watra_menu, edit_menu, navigation_menu]);
+        let bookmarks_menu = Menu {
+            name: localization.text("bookmarks-title").into(),
+            items: vec![
+                MenuItem::action(localization.text("bookmarks-add-page"), BookmarkCurrentPage),
+                MenuItem::action(localization.text("bookmarks-menu-open"), OpenBookmarks),
+                MenuItem::action(localization.text("bookmarks-bar-toggle"), ToggleBookmarkBar),
+            ],
+        };
+        cx.set_menus(vec![watra_menu, edit_menu, navigation_menu, bookmarks_menu]);
         let args = cef::args::Args::new();
         // GPUI owns the event loop; CEF is pumped on the same main thread.
         let (session_store, saved_session, profile, ephemeral_profile) = match stored_session {
@@ -356,18 +397,33 @@ pub(crate) fn run() {
                 (None, SavedSession::fresh(), profile.clone(), Some(profile))
             }
         };
-        let history_store = session_store.as_ref().and_then(|store| {
-            let directory = match store.profile_directory(&saved_session.profile_id) {
-                Ok(directory) => directory,
+        let profile_directory = session_store.as_ref().and_then(|store| {
+            match store.profile_directory(&saved_session.profile_id) {
+                Ok(directory) => Some(directory),
                 Err(error) => {
-                    diagnostics::event(&format!("history.directory.failed={error}"));
-                    return None;
+                    diagnostics::event(&format!("session.database_directory.failed={error}"));
+                    None
                 }
-            };
-            match HistoryStore::open(&directory.join("history.sqlite3")) {
-                Ok(history) => Some(Rc::new(history)),
+            }
+        });
+        let history_store =
+            profile_directory.as_ref().and_then(|directory| {
+                match HistoryStore::open(&directory.join("history.sqlite3")) {
+                    Ok(history) => Some(Rc::new(history)),
+                    Err(error) => {
+                        diagnostics::event(&format!("history.open.failed={error}"));
+                        None
+                    }
+                }
+            });
+        let bookmark_store = profile_directory.as_ref().and_then(|directory| {
+            match BookmarkStore::open(
+                &directory.join("bookmarks.sqlite3"),
+                &saved_session.profile_id,
+            ) {
+                Ok(bookmarks) => Some(Rc::new(bookmarks)),
                 Err(error) => {
-                    diagnostics::event(&format!("history.open.failed={error}"));
+                    diagnostics::event(&format!("bookmarks.open.failed={error}"));
                     None
                 }
             }
@@ -434,7 +490,10 @@ pub(crate) fn run() {
                 next: localization.text("find-next"),
                 close: localization.text("find-close"),
             },
-            background_link_label: localization.text("menu-open-link-in-background"),
+            link_menu_labels: watra_engine_cef::LinkMenuLabels {
+                background: localization.text("menu-open-link-in-background"),
+                peek: localization.text("menu-peek-at-link"),
+            },
             tab_events: tab_events.clone(),
             profile_cache_root: session_store.as_ref().map(|_| profile.clone()),
         }));
@@ -448,6 +507,7 @@ pub(crate) fn run() {
             session: saved_session.clone(),
             store: session_store.clone(),
             history: history_store.clone(),
+            bookmarks: bookmark_store.clone(),
         };
         let browser_window = cx
             .open_window(
@@ -535,9 +595,9 @@ pub(crate) fn run() {
                         next_navigation = now + SESSION_SAVE_INTERVAL;
                     }
                     let revision = store.revision();
-                    let Ok(session) = browser_window.update(cx, |shell, _, _| {
-                        if periodic {
-                            shell.checkpoint_cookies();
+                    let Ok(session) = browser_window.update(cx, |shell, _, cx| {
+                        if periodic && shell.sample_session_state() {
+                            cx.notify();
                         }
                         shell.saved_session()
                     }) else {
@@ -548,8 +608,29 @@ pub(crate) fn run() {
                     let result = cx
                         .background_spawn(async move { persistence.checkpoint(revision, session) })
                         .await;
-                    if let Err(error) = result {
-                        diagnostics::event(&format!("session.save.failed={error}"));
+                    if stop_saving.get() {
+                        break;
+                    }
+                    // A foreground write can supersede this result before it reaches the UI.
+                    if store.revision() != revision {
+                        continue;
+                    }
+                    let Ok(changed) = browser_window.update(cx, |shell, _, cx| {
+                        let changed = shell.set_session_checkpoint_failed(result.is_err());
+                        if changed {
+                            cx.notify();
+                        }
+                        changed
+                    }) else {
+                        break;
+                    };
+                    if changed {
+                        match result {
+                            Ok(()) => diagnostics::event("session.save.recovered"),
+                            Err(error) => {
+                                diagnostics::event(&format!("session.save.failed={error}"))
+                            }
+                        }
                     }
                 }
             })
@@ -573,9 +654,46 @@ pub(crate) fn run() {
         cx.on_action(move |_: &OpenTabHistory, cx| {
             open_history(cx, browser_window, history::Scope::ActiveTab);
         });
+        let manage_bookmarks = bookmark_store.clone();
+        cx.on_action(move |_: &OpenBookmarks, cx| {
+            open_bookmarks(cx, manage_bookmarks.clone(), false);
+        });
+        cx.on_action(move |_: &BookmarkCurrentPage, cx| {
+            open_bookmarks(cx, bookmark_store.clone(), true);
+        });
+        cx.on_action(|_: &ToggleBookmarkBar, cx| {
+            update_front_browser(cx, BrowserShell::toggle_bookmark_bar);
+        });
         cx.on_action(|_: &GoBack, cx| update_front_browser(cx, |shell, _| shell.go_back()));
         cx.on_action(|_: &GoForward, cx| update_front_browser(cx, |shell, _| shell.go_forward()));
         cx.on_action(|_: &ReloadPage, cx| update_front_browser(cx, |shell, _| shell.reload_page()));
+        cx.on_action(move |_: &TogglePictureInPicture, cx| {
+            cx.defer(move |cx| match front_window(cx) {
+                Some(FrontWindow::Managed(handle)) => {
+                    if let Some(browser) = handle.downcast::<BrowserShell>() {
+                        let _ = browser.update(cx, |shell, window, _| {
+                            shell.toggle_picture_in_picture(window)
+                        });
+                    }
+                }
+                Some(FrontWindow::Native(_)) => {
+                    let _ =
+                        browser_window.update(cx, |shell, _, _| shell.close_picture_in_picture());
+                }
+                None => {}
+            });
+        });
+        // The floating player can own AppKit focus while the source stays in this browser window.
+        cx.on_action(move |_: &ReturnToVideoTab, cx| {
+            cx.defer(move |cx| {
+                let _ = browser_window.update(cx, |shell, window, cx| {
+                    if shell.return_to_picture_in_picture_source(window) {
+                        window.activate_window();
+                    }
+                    cx.notify();
+                });
+            });
+        });
         cx.on_action(|_: &PasteAndGo, cx| paste_and_go(cx));
         cx.on_action(|_: &OpenPageInNewTab, cx| {
             update_front_browser(cx, BrowserShell::open_current_page_in_new_tab)
@@ -613,6 +731,9 @@ pub(crate) fn run() {
         cx.on_action(|_: &ToggleSidebar, cx| {
             update_front_browser(cx, |shell, _| shell.set_sidebar_open(!shell.sidebar_open()))
         });
+        cx.on_action(|_: &ToggleFocusMode, cx| {
+            update_front_browser(cx, BrowserShell::toggle_focus_mode)
+        });
         cx.on_action(|_: &NewTab, cx| update_front_browser(cx, BrowserShell::create_tab));
         cx.on_action(|_: &NewSpace, cx| update_front_browser(cx, BrowserShell::create_space));
         cx.on_action(|_: &NextSpace, cx| {
@@ -626,7 +747,9 @@ pub(crate) fn run() {
                 Some(FrontWindow::Managed(front)) => {
                     if let Some(browser) = front.downcast::<BrowserShell>() {
                         let _ = browser.update(cx, |shell, window, cx| {
-                            shell.close_tab(shell.active_tab, window);
+                            if !shell.dismiss_peek() {
+                                shell.close_tab(shell.active_tab, window);
+                            }
                             cx.notify();
                         });
                     } else {
@@ -636,6 +759,9 @@ pub(crate) fn run() {
                 Some(FrontWindow::Native(front)) => front.performClose(None),
                 None => {}
             });
+        });
+        cx.on_action(|_: &ToggleSplitView, cx| {
+            update_front_browser(cx, BrowserShell::toggle_split_view)
         });
         cx.on_action(|_: &ReopenTab, cx| {
             update_front_browser(cx, BrowserShell::reopen_last_closed_tab)
@@ -672,6 +798,18 @@ pub(crate) fn run() {
                 gpui::Timer::after(std::time::Duration::from_millis(10)).await;
             }
             diagnostics::event("shutdown.begin");
+            if shutdown_store.is_some() {
+                let _ = browser_window.read_with(cx, |shell, _| shell.sample_page_scroll());
+                // Give CEF time to answer without delaying quit indefinitely if a page is stuck.
+                let deadline = Instant::now() + SHUTDOWN_SCROLL_TIMEOUT;
+                while Instant::now() < deadline
+                    && browser_window
+                        .read_with(cx, |shell, _| shell.page_scroll_pending())
+                        .unwrap_or(false)
+                {
+                    gpui::Timer::after(Duration::from_millis(10)).await;
+                }
+            }
             let _ = browser_window.update(cx, |shell, window, cx| {
                 // Capture completed loads and titles before releasing their tab identities.
                 tab_event_tracker

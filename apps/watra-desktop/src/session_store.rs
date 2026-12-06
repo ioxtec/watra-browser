@@ -1,4 +1,5 @@
 use crate::space_appearance::SpaceAppearance;
+use crate::split_view::SplitView;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashSet, VecDeque},
@@ -42,6 +43,12 @@ pub(crate) struct SavedSession {
     pub(crate) sidebar_width: u16,
     #[serde(default)]
     pub(crate) new_tabs_first: bool,
+    #[serde(default)]
+    pub(crate) tab_suspension: bool,
+    #[serde(default)]
+    pub(crate) top_tabs: bool,
+    #[serde(default)]
+    pub(crate) automatic_picture_in_picture: bool,
     pub(crate) active_space_id: String,
     pub(crate) spaces: Vec<SavedSpace>,
     pub(crate) next_tab_id: u64,
@@ -54,9 +61,25 @@ pub(crate) struct SavedSpace {
     #[serde(default)]
     pub(crate) appearance: SpaceAppearance,
     pub(crate) active_tab_id: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) split_view: Option<SplitView>,
     pub(crate) tabs: Vec<SavedTab>,
     #[serde(default)]
     pub(crate) recently_closed: Vec<SavedClosedTab>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) tab_groups: Vec<SavedTabGroup>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SavedTabGroup {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    #[serde(default)]
+    pub(crate) theme: crate::space_appearance::SpaceTheme,
+    #[serde(default)]
+    pub(crate) collapsed: bool,
+    #[serde(default)]
+    pub(crate) pinned: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +87,8 @@ pub(crate) struct SavedClosedTab {
     pub(crate) id: String,
     pub(crate) title: String,
     pub(crate) url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) group_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +99,16 @@ pub(crate) struct SavedTab {
     pub(crate) url: Option<String>,
     #[serde(default)]
     pub(crate) pinned_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) group_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) scroll_position: Option<ScrollPosition>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ScrollPosition {
+    pub(crate) x: i32,
+    pub(crate) y: i32,
 }
 
 impl SavedSession {
@@ -85,20 +120,27 @@ impl SavedSession {
             sidebar_open: true,
             sidebar_width: default_sidebar_width(),
             new_tabs_first: false,
+            tab_suspension: false,
+            top_tabs: false,
+            automatic_picture_in_picture: false,
             active_space_id: space_id.clone(),
             spaces: vec![SavedSpace {
                 id: space_id,
                 name: "Default".into(),
                 appearance: SpaceAppearance::default(),
                 active_tab_id: 1,
+                split_view: None,
                 tabs: vec![SavedTab {
                     id: Uuid::new_v4().to_string(),
                     runtime_id: 1,
                     title: "New Tab".into(),
                     url: None,
                     pinned_url: None,
+                    group_id: None,
+                    scroll_position: None,
                 }],
                 recently_closed: Vec::new(),
+                tab_groups: Vec::new(),
             }],
             next_tab_id: 2,
         }
@@ -131,21 +173,41 @@ impl SavedSession {
                 let mut space_ids = HashSet::new();
                 let mut runtime_ids = HashSet::new();
                 let mut stable_ids = HashSet::new();
+                let mut group_ids = HashSet::new();
                 self.spaces.iter().all(|space| {
+                    let local_groups: HashSet<_> = space
+                        .tab_groups
+                        .iter()
+                        .map(|group| group.id.as_str())
+                        .collect();
                     Uuid::parse_str(&space.id).is_ok_and(|id| space_ids.insert(id))
                         && valid_space_name(&space.name)
                         && !space.tabs.is_empty()
                         && space.tabs.len() <= MAX_TABS_PER_SPACE
                         && space.recently_closed.len() <= MAX_RECENTLY_CLOSED_TABS
+                        && space.tab_groups.len() <= MAX_TABS_PER_SPACE
+                        && space.tab_groups.iter().all(|group| {
+                            valid_space_name(&group.name)
+                                && Uuid::parse_str(&group.id).is_ok_and(|id| group_ids.insert(id))
+                        })
                         && space
                             .tabs
                             .iter()
                             .any(|tab| tab.runtime_id == space.active_tab_id)
+                        && space.split_view.is_none_or(|split| {
+                            split.valid(space.active_tab_id, |id| {
+                                space.tabs.iter().any(|tab| tab.runtime_id == id)
+                            })
+                        })
                         && space.tabs.iter().all(|tab| {
                             Uuid::parse_str(&tab.id).is_ok()
                                 && tab.runtime_id < self.next_tab_id
                                 && runtime_ids.insert(tab.runtime_id)
                                 && stable_ids.insert(&tab.id)
+                                && tab
+                                    .group_id
+                                    .as_deref()
+                                    .is_none_or(|id| local_groups.contains(id))
                                 && tab.url.as_deref().is_none_or(|url| {
                                     url::Url::parse(url).is_ok_and(|parsed| {
                                         matches!(parsed.scheme(), "http" | "https")
@@ -160,6 +222,10 @@ impl SavedSession {
                         && space.recently_closed.iter().all(|tab| {
                             Uuid::parse_str(&tab.id).is_ok()
                                 && stable_ids.insert(&tab.id)
+                                && tab
+                                    .group_id
+                                    .as_deref()
+                                    .is_none_or(|id| local_groups.contains(id))
                                 && tab.url.len() <= 8192
                                 && url::Url::parse(&tab.url)
                                     .is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https"))
@@ -621,19 +687,30 @@ mod tests {
         legacy.as_object_mut().unwrap().remove("sidebar_open");
         legacy.as_object_mut().unwrap().remove("sidebar_width");
         legacy.as_object_mut().unwrap().remove("new_tabs_first");
+        legacy.as_object_mut().unwrap().remove("top_tabs");
+        legacy
+            .as_object_mut()
+            .unwrap()
+            .remove("automatic_picture_in_picture");
         let restored: SavedSession = serde_json::from_value(legacy).unwrap();
         assert!(restored.sidebar_open);
         assert_eq!(restored.sidebar_width, 240);
         assert!(!restored.new_tabs_first);
+        assert!(!restored.top_tabs);
+        assert!(!restored.automatic_picture_in_picture);
 
         session.sidebar_open = false;
         session.sidebar_width = 325;
         session.new_tabs_first = true;
+        session.top_tabs = true;
+        session.automatic_picture_in_picture = true;
         let restored: SavedSession =
             serde_json::from_str(&serde_json::to_string(&session).unwrap()).unwrap();
         assert!(!restored.sidebar_open);
         assert_eq!(restored.sidebar_width, 325);
         assert!(restored.new_tabs_first);
+        assert!(restored.top_tabs);
+        assert!(restored.automatic_picture_in_picture);
     }
 
     #[test]
@@ -686,6 +763,7 @@ mod tests {
             id: Uuid::new_v4().to_string(),
             title: "Work page".into(),
             url: "https://work.example/".into(),
+            group_id: None,
         });
         session.next_tab_id = 3;
         session.spaces.push(second);
@@ -697,6 +775,87 @@ mod tests {
             restored.spaces[1].recently_closed[0].url,
             "https://work.example/"
         );
+        assert_eq!(restored.spaces[1].recently_closed[0].group_id, None);
+    }
+
+    #[test]
+    fn tab_groups_round_trip_and_keep_members_in_their_space() {
+        let mut session = SavedSession::fresh();
+        let mut second = session.spaces[0].clone();
+        second.id = Uuid::new_v4().to_string();
+        second.active_tab_id = 2;
+        second.tabs[0].id = Uuid::new_v4().to_string();
+        second.tabs[0].runtime_id = 2;
+        session.spaces.push(second);
+        session.next_tab_id = 3;
+
+        let legacy = serde_json::to_value(&session).unwrap();
+        assert!(legacy["spaces"][0].get("tab_groups").is_none());
+        assert!(legacy["spaces"][0]["tabs"][0].get("group_id").is_none());
+        assert_eq!(
+            serde_json::from_value::<SavedSession>(legacy).unwrap(),
+            session
+        );
+
+        let group = SavedTabGroup {
+            id: Uuid::new_v4().to_string(),
+            name: "Research".into(),
+            theme: SpaceTheme::Ocean,
+            collapsed: true,
+            pinned: true,
+        };
+        session.spaces[0].tab_groups.push(group.clone());
+        session.spaces[0].tabs[0].group_id = Some(group.id.clone());
+        let closed = SavedClosedTab {
+            id: Uuid::new_v4().to_string(),
+            title: "Closed page".into(),
+            url: "https://example.test/closed".into(),
+            group_id: Some(group.id.clone()),
+        };
+        session.spaces[0].recently_closed.push(closed);
+        let bytes = serde_json::to_vec(&session).unwrap();
+        assert_eq!(parse_snapshot(&bytes), Some(session.clone()));
+
+        session.spaces[1].tabs[0].group_id = Some(group.id.clone());
+        assert!(session.validate().is_err());
+        session.spaces[1].tabs[0].group_id = None;
+        let closed = session.spaces[0].recently_closed.pop().unwrap();
+        session.spaces[1].recently_closed.push(closed);
+        assert!(session.validate().is_err());
+        session.spaces[1].recently_closed.clear();
+        session.spaces[1].tab_groups.push(group);
+        assert!(session.validate().is_err());
+    }
+
+    #[test]
+    fn split_view_requires_distinct_tabs_in_its_own_space() {
+        let mut session = SavedSession::fresh();
+        let mut tab = session.spaces[0].tabs[0].clone();
+        tab.id = Uuid::new_v4().to_string();
+        tab.runtime_id = 2;
+        session.next_tab_id = 3;
+        session.spaces[0].tabs.push(tab);
+        let legacy = serde_json::to_value(&session).unwrap();
+        assert!(legacy["spaces"][0].get("split_view").is_none());
+        assert_eq!(
+            serde_json::from_value::<SavedSession>(legacy).unwrap(),
+            session
+        );
+        session.spaces[0].split_view = Some(SplitView::new(1, 2));
+        let snapshot = serde_json::to_vec(&session).unwrap();
+        assert_eq!(parse_snapshot(&snapshot), Some(session.clone()));
+        session.spaces[0].split_view = Some(SplitView::new(1, 1));
+        assert!(session.validate().is_err());
+        session.spaces[0].split_view = Some(SplitView::new(1, 2));
+        let mut other = session.spaces[0].clone();
+        other.id = Uuid::new_v4().to_string();
+        other.active_tab_id = 2;
+        other.tabs = vec![session.spaces[0].tabs.pop().unwrap()];
+        other.split_view = None;
+        session.spaces.push(other);
+        assert!(session.validate().is_err());
+        session.spaces[0].split_view = None;
+        session.validate().unwrap();
     }
 
     #[test]
@@ -707,14 +866,18 @@ mod tests {
             name: "Work".into(),
             appearance: SpaceAppearance::default(),
             active_tab_id: 2,
+            split_view: None,
             tabs: vec![SavedTab {
                 id: Uuid::new_v4().to_string(),
                 runtime_id: 2,
                 title: "New Tab".into(),
                 url: None,
                 pinned_url: None,
+                group_id: None,
+                scroll_position: None,
             }],
             recently_closed: Vec::new(),
+            tab_groups: Vec::new(),
         };
         session.spaces.push(second);
         session.next_tab_id = 3;
@@ -759,6 +922,8 @@ mod tests {
                 title: "New Tab".into(),
                 url: None,
                 pinned_url: None,
+                group_id: None,
+                scroll_position: None,
             });
             session.next_tab_id = runtime_id + 1;
             if session.spaces[0].tabs.len() == MAX_TABS_PER_SPACE {

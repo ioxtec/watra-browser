@@ -34,11 +34,13 @@ pub(super) enum Icon {
     Forward,
     Reload,
     Sidebar,
+    Focus,
     Menu,
     Search,
     Site,
     Insecure,
     Tab,
+    Split,
     Pin,
     AudioMuted,
     Close,
@@ -75,6 +77,18 @@ pub(super) fn icon(icon: Icon, color: impl Into<Hsla>) -> impl IntoElement {
                     path.move_to(p(13., 2.));
                     path.line_to(p(13., 5.75));
                     path.line_to(p(9.25, 5.75));
+                }
+                Icon::Focus => {
+                    for (left, top, sx, sy) in [
+                        (2.5, 2.5, 1., 1.),
+                        (13.5, 2.5, -1., 1.),
+                        (2.5, 13.5, 1., -1.),
+                        (13.5, 13.5, -1., -1.),
+                    ] {
+                        path.move_to(p(left, top + 3.5 * sy));
+                        path.line_to(p(left, top));
+                        path.line_to(p(left + 3.5 * sx, top));
+                    }
                 }
                 Icon::Sidebar => {
                     path.move_to(p(3.5, 3.));
@@ -130,6 +144,15 @@ pub(super) fn icon(icon: Icon, color: impl Into<Hsla>) -> impl IntoElement {
                     path.curve_to(p(4., 3.), p(3., 3.));
                     path.move_to(p(3., 6.));
                     path.line_to(p(13., 6.));
+                }
+                Icon::Split => {
+                    path.move_to(p(2., 4.));
+                    path.line_to(p(14., 4.));
+                    path.line_to(p(14., 12.));
+                    path.line_to(p(2., 12.));
+                    path.close();
+                    path.move_to(p(8., 4.));
+                    path.line_to(p(8., 12.));
                 }
                 Icon::Pin => {
                     path.move_to(p(5., 3.));

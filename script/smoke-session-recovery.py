@@ -119,6 +119,10 @@ def serve_fixture(*, storage="cookies"):
         )
     if storage == "history-titles":
         state.update(reload=Event(), version=0)
+    if storage == "split-view":
+        state["positions"] = {}
+    if storage == "tab-scroll":
+        state.update(seed=None, redirect=False, layout_delay=0, report_before_layout=False)
     worker_resources = {}
     if storage == "service-worker":
         worker_resources = {
@@ -137,6 +141,62 @@ def serve_fixture(*, storage="cookies"):
             pass
 
         def do_GET(self):
+            if storage == "split-view" and self.path in ("/seed", "/left", "/right", "/other"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                if self.path == "/seed":
+                    self.send_header("Set-Cookie", "watra_persistent=split; Path=/; Max-Age=3600")
+                self.end_headers()
+                position = json.dumps(state["positions"].get(self.path))
+                self.wfile.write(f"""<!doctype html><title>Split View fixture</title>
+<style>body {{ margin: 0; width: 4000px; height: 6000px; }}</style>
+<script>
+setTimeout(() => {{
+    const position = {position};
+    if (position) scrollTo(...position);
+    requestAnimationFrame(() => fetch("/report", {{
+        method: "POST",
+        body: JSON.stringify([location.pathname, scrollX, scrollY]),
+    }}));
+}}, 600);
+</script>""".encode())
+                return
+            if storage == "tab-scroll" and self.path in ("/", "/redirected"):
+                if self.path == "/" and state["redirect"]:
+                    self.send_response(302)
+                    self.send_header("Location", "/redirected")
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                position = json.dumps(state["seed"])
+                delay = state["layout_delay"]
+                width, height = (40, 40) if delay else (4000, 6000)
+                layout = f"""
+addEventListener('load', () => setTimeout(() => {{
+    Object.assign(document.body.style, {{width: '4000px', height: '6000px'}});
+    setTimeout(reportPosition, 250);
+}}, {delay}));
+""" if delay else "setTimeout(reportPosition, 600);"
+                if state["report_before_layout"]:
+                    layout += "setTimeout(reportPosition, 1350);"
+                self.wfile.write(f"""<!doctype html><title>Tab scroll</title>
+<style>body {{ margin: 0; width: {width}px; height: {height}px; }}</style>
+<script>
+function reportPosition() {{
+    const position = {position};
+    if (position) scrollTo(...position);
+    requestAnimationFrame(() => fetch("/report", {{
+        method: "POST",
+        body: JSON.stringify([location.pathname, scrollX, scrollY]),
+    }}));
+}}
+{layout}
+</script>""".encode())
+                return
             if storage == "navigation" and self.path in (
                 "/", "/advance", "/advance-location", "/advance-failure", "/redirect", "/visited", "/slow", "/dropped",
             ):
@@ -277,8 +337,10 @@ fetch("/report", {{ method: "POST", body: localStorage.getItem("watra_recovery")
                 self.send_error(400)
                 return
             payload = self.rfile.read(length)
-            if storage_page is not None or storage in ("navigation", "history-titles"):
+            if storage_page is not None or storage in ("navigation", "history-titles", "tab-scroll"):
                 state["reports"].put(payload)
+            elif storage == "split-view":
+                state["reports"].put((json.loads(payload), self.headers.get("Cookie", "")))
             else:
                 cookies = SimpleCookie(self.headers.get("Cookie", ""))
                 present = {name for name in COOKIE_NAMES if name in cookies and cookies[name].value == "fixture"}
@@ -323,11 +385,14 @@ def write_snapshot(directory, generation, session):
     snapshot.chmod(0o600)
 
 
-def select_space(directory, space):
+def select_space(directory, space, active_tab_id=None):
     latest = max(directory.glob("session-*.json"))
     generation = int(latest.stem.removeprefix("session-"))
     session = json.loads(latest.read_text())
     session["active_space_id"] = space
+    if active_tab_id is not None:
+        selected = next(saved for saved in session["spaces"] if saved["id"] == space)
+        selected["active_tab_id"] = active_tab_id
     write_snapshot(directory, generation + 1, session)
 
 
@@ -676,6 +741,46 @@ def exercise_navigation(executable):
         print("A committed error-page address loaded normally when its destination came back online", flush=True)
 
 
+def exercise_checkpoint_retry(executable):
+    with TemporaryDirectory(prefix="watra-checkpoint-retry-") as temporary, serve_fixture(storage="navigation") as (url, state):
+        root = Path(temporary).resolve()
+        directory = root / "Development"
+        seed_session(directory, url)
+        log = directory / "Logs/watra.log"
+        with run_app(executable, root, "checkpoint-retry") as process:
+            wait_for_navigation_snapshot(directory, process, 10, title="Navigation source", url=url)
+            previous = max(directory.glob("session-*.json"))
+            before_bytes = previous.read_bytes()
+            before = json.loads(before_bytes)
+            generation = int(previous.stem.removeprefix("session-"))
+            blocked = directory / f"session-{generation + 1:020}.json"
+            blocked.mkdir()
+            state["release_asset"].set()
+            state["advance"].set()
+            if await_report(state["reports"], process) != b"visited":
+                raise RuntimeError("The page did not finish loading with a blocked checkpoint")
+            await_log_event(log, "session.save.failed=", process)
+            if previous.read_bytes() != before_bytes:
+                raise RuntimeError("The failed checkpoint changed the last complete snapshot")
+
+            blocked.rmdir()
+            await_log_event(log, "session.save.recovered", process)
+            wait_for_navigation_snapshot(directory, process, 10, title="Visit ready", url=url + "visited")
+            after = json.loads(max(directory.glob("session-*.json")).read_text())
+            if (
+                after["active_space_id"] != before["active_space_id"]
+                or after["spaces"][0]["tabs"][0]["id"] != before["spaces"][0]["tabs"][0]["id"]
+                or after["spaces"][1] != before["spaces"][1]
+            ):
+                raise RuntimeError("Checkpoint retry changed the tab or another Space")
+
+        state["advance"].clear()
+        with run_app(executable, root, "restored-checkpoint") as process:
+            if await_report(state["reports"], process) != b"visited":
+                raise RuntimeError("The tab did not restore the page from the retried checkpoint")
+        print("The blocked autosave preserved the last snapshot, then retried and restored the new address", flush=True)
+
+
 def exercise_history_titles(executable):
     with TemporaryDirectory(prefix="watra-history-titles-") as temporary, serve_fixture(storage="history-titles") as (url, state):
         root = Path(temporary).resolve()
@@ -807,6 +912,122 @@ def exercise_site_storage(executable, storage, expected_report):
         print(f"Both spaces restored their own {storage} data for the same origin", flush=True)
 
 
+def exercise_split_view(executable):
+    with TemporaryDirectory(prefix="watra-split-recovery-") as temporary, serve_fixture(storage="split-view") as (url, state):
+        root = Path(temporary).resolve()
+        directory = root / "Development"
+        profile, second_space = seed_session(directory, url + "seed")
+        with run_app(executable, root, "seed") as process:
+            if await_report(state["reports"], process)[0][0] != "/seed":
+                raise RuntimeError("The split fixture did not seed its first Space")
+            time.sleep(2)
+        if "watra_persistent" not in read_cookie_names(profile):
+            raise RuntimeError("The split fixture's cookie did not reach disk")
+
+        latest = max(directory.glob("session-*.json"))
+        generation = int(latest.stem.removeprefix("session-"))
+        session = json.loads(latest.read_text())
+        first, second = session["spaces"]
+        first["tabs"][0]["url"] = url + "left"
+        first["tabs"].append(dict(id=str(uuid4()), runtime_id=3, title="Right", url=url + "right"))
+        first["split_view"] = dict(left=1, right=3, left_share=60)
+        second["tabs"][0]["url"] = url + "other"
+        session["next_tab_id"] = 4
+        write_snapshot(directory, generation + 1, session)
+
+        expected = {"/left": [120, 640], "/right": [40, 1930]}
+        state["positions"] = expected
+        for phase in ("split", "split-restarted"):
+            with run_app(executable, root, phase) as process:
+                readings = {}
+                for _ in range(2):
+                    (path, x, y), cookie = await_report(state["reports"], process)
+                    if cookie != "watra_persistent=split":
+                        raise RuntimeError(f"{path} loaded without its Space's cookie")
+                    readings[path] = [x, y]
+                if readings != expected:
+                    raise RuntimeError(f"{phase}: expected {expected}, got {readings}")
+
+                deadline = time.monotonic() + 6
+                while time.monotonic() < deadline and process.poll() is None:
+                    restored = json.loads(max(directory.glob("session-*.json")).read_text())
+                    saved_space = restored["spaces"][0]
+                    positions = {
+                        tab["url"].removeprefix(url.rstrip("/")): [scroll["x"], scroll["y"]]
+                        for tab in saved_space["tabs"]
+                        if (scroll := tab.get("scroll_position")) is not None
+                    }
+                    if saved_space.get("split_view") == first["split_view"] and positions == expected:
+                        break
+                    time.sleep(0.05)
+                else:
+                    raise RuntimeError(f"{phase}: split pair or pane positions missing from session: {positions}")
+            state["positions"] = {}
+
+        select_space(directory, second_space)
+        with run_app(executable, root, "other-space") as process:
+            if await_report(state["reports"], process) != (["/other", 0, 0], ""):
+                raise RuntimeError("The other Space received a pane, scroll position or cookie from Split View")
+        print("Both split panes restored their own scroll positions and kept their Space's cookie isolated", flush=True)
+
+
+def exercise_tab_scroll(executable):
+    with TemporaryDirectory(prefix="watra-tab-scroll-") as temporary, serve_fixture(storage="tab-scroll") as (url, state):
+        root = Path(temporary).resolve()
+        directory = root / "Development"
+        first_cache, second_space = seed_session(directory, url)
+        first_space = first_cache.name
+        initial = json.loads(max(directory.glob("session-*.json")).read_text())
+        initial["spaces"][0]["tabs"].append(
+            {"id": str(uuid4()), "runtime_id": 3, "title": "Sibling", "url": url}
+        )
+        initial["next_tab_id"] = 4
+        write_snapshot(directory, 2, initial)
+
+        def verify(phase, space, tab_id, seed, expected, path="/", *, checkpoint=False):
+            select_space(directory, space, tab_id)
+            state["seed"] = seed
+            state["reports"] = Queue()
+            with run_app(executable, root, phase) as process:
+                report = json.loads(await_report(state["reports"], process))
+                if report != [path, *expected]:
+                    raise RuntimeError(f"{phase}: expected {path} at {expected}, got {report}")
+                if checkpoint:
+                    position = dict(zip(("x", "y"), expected)) if any(expected) else None
+                    deadline = time.monotonic() + 6
+                    while time.monotonic() < deadline and process.poll() is None:
+                        snapshot = json.loads(max(directory.glob("session-*.json")).read_text())
+                        tabs = next(saved["tabs"] for saved in snapshot["spaces"] if saved["id"] == space)
+                        tab = next(saved for saved in tabs if saved["runtime_id"] == tab_id)
+                        if tab["url"] == url.rstrip("/") + path and tab.get("scroll_position") == position:
+                            return
+                        time.sleep(0.05)
+                    raise RuntimeError(f"{phase}: the tab's position did not reach its session snapshot")
+
+        verify("scroll-first", first_space, 1, [150, 960], [150, 960], checkpoint=True)
+        state["layout_delay"] = 900
+        verify("unvisited-sibling", first_space, 3, None, [0, 0])
+        state["layout_delay"] = 0
+        verify("scroll-sibling", first_space, 3, [0, 2400], [0, 2400], checkpoint=True)
+        verify("unvisited-second-space", second_space, 2, None, [0, 0])
+        verify("scroll-second-space", second_space, 2, [300, 1760], [300, 1760], checkpoint=True)
+        verify("restore-first", first_space, 1, None, [150, 960])
+        verify("restore-sibling", first_space, 3, None, [0, 2400])
+        verify("restore-second-space", second_space, 2, None, [300, 1760])
+        state["layout_delay"] = 1700
+        state["report_before_layout"] = True
+        verify("interrupt-before-layout", second_space, 2, None, [0, 0])
+        state["layout_delay"] = 900
+        state["report_before_layout"] = False
+        verify("restore-after-layout", second_space, 2, None, [300, 1760], checkpoint=True)
+        state["layout_delay"] = 0
+        verify("return-first-to-top", first_space, 1, [0, 0], [0, 0], checkpoint=True)
+        verify("restore-first-at-top", first_space, 1, None, [0, 0])
+        state["redirect"] = True
+        verify("redirect-second", second_space, 2, None, [0, 0], "/redirected", checkpoint=True)
+        print("Tabs restored distinct scroll positions at the same URL, even when interrupted during delayed layout", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path, help="debug Watra .app built by script/build_and_run.sh --build-only")
@@ -821,8 +1042,11 @@ def main():
         ("--profile-files", "check that linked profile files are rejected", exercise_profile_files),
         ("--popup", "check popup cookie recovery and opener history isolation", exercise_popup),
         ("--navigation", "check the early checkpoint for a page with resources still loading", exercise_navigation),
+        ("--checkpoint-retry", "check recovery after a failed automatic save", exercise_checkpoint_retry),
         ("--history-titles", "check that reloading a URL keeps both history titles", exercise_history_titles),
         ("--renderer-crash", "check recovery after stopping the selected page renderer", exercise_renderer_crash),
+        ("--split-view", "check Split View restores both panes within their original Space", exercise_split_view),
+        ("--tab-scroll", "check tab scroll recovery and isolation across two spaces", exercise_tab_scroll),
         (
             "--http-cache", "check HTTP cache recovery and isolation across two spaces",
             lambda executable: exercise_site_storage(

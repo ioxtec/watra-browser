@@ -113,8 +113,11 @@ impl BrowserShell {
             let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == self.active_tab) else {
                 return;
             };
+            if tab.restored_url.as_deref() != Some(url) {
+                tab.restored_scroll = None;
+            }
             tab.restored_url = Some(url.to_owned());
-            tab.title = super::address_display::location_label(url);
+            tab.set_title(super::address_display::location_label(url), None);
             self.address_url = self.display_current_url();
             self.set_renderer_current_address();
             self.checkpoint_session("tab.navigate.pending");

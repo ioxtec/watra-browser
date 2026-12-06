@@ -4,14 +4,21 @@ mod background_tabs;
 mod chrome;
 pub(crate) mod new_tab;
 mod page_link;
+pub(crate) mod peek;
 mod pinned_tabs;
 mod sidebar;
 #[cfg(target_os = "macos")]
 #[path = "platform/macos/sidebar_tracking.rs"]
 mod sidebar_tracking;
 mod spaces;
+mod split_view;
 mod tab_closing;
+mod tab_groups;
+mod tab_hover;
 mod tab_order;
+mod tab_strip;
+mod tab_suspension;
+mod tab_switcher;
 mod toolbar;
 
 pub(crate) use page_link::LinkFormat;
@@ -21,16 +28,18 @@ pub(crate) use tab_order::TabMoveDirection;
 
 use crate::{
     address_suggestions::{AddressAction, AddressCandidate, TabTarget},
+    bookmarks::{BookmarkBar, BookmarkStore},
     browser_session::NavigationCore,
     history::{HistoryStore, Visit},
     localization::Localization,
     motion::Transition,
-    renderer_host::{RendererHost, RendererLayout},
+    renderer_host::{InitialPage, RendererHost, RendererLayout},
     session_store::{
         MAX_SIDEBAR_WIDTH, MAX_TABS_PER_SPACE, MIN_SIDEBAR_WIDTH, SavedClosedTab, SavedSession,
-        SavedSpace, SavedTab, SessionPersistence,
+        SavedSpace, SavedTab, SavedTabGroup, ScrollPosition, SessionPersistence,
     },
     space_appearance::{SpaceAppearance, SpaceIcon, SpaceTheme},
+    split_view::SplitView,
 };
 use gpui::{prelude::*, *};
 use raw_window_handle::HasWindowHandle;
@@ -52,10 +61,14 @@ pub(crate) struct BrowserTab {
     pub(crate) id: u64,
     stable_id: String,
     pub(crate) title: String,
+    title_url: Option<String>,
     restored_url: Option<String>,
+    group_id: Option<String>,
+    restored_scroll: Option<ScrollPosition>,
     pub(crate) pinned_url: Option<String>,
     session: Option<BrowserSession>,
     last_active: Option<Instant>,
+    next_suspension_check: Option<Instant>,
     renderer_stopped: bool,
     pub(crate) audio_muted: bool,
 }
@@ -65,8 +78,10 @@ struct BrowserSpace {
     name: String,
     appearance: SpaceAppearance,
     active_tab: u64,
+    split_view: Option<SplitView>,
     tabs: Vec<BrowserTab>,
     recently_closed: Vec<SavedClosedTab>,
+    tab_groups: Vec<SavedTabGroup>,
     tab_list_scroll: sidebar::TabListScroll,
 }
 
@@ -77,8 +92,10 @@ impl From<&SavedSpace> for BrowserSpace {
             name: saved.name.clone(),
             appearance: saved.appearance,
             active_tab: saved.active_tab_id,
+            split_view: saved.split_view,
             tabs: saved.tabs.iter().map(BrowserTab::from).collect(),
             recently_closed: saved.recently_closed.clone(),
+            tab_groups: saved.tab_groups.clone(),
             tab_list_scroll: sidebar::TabListScroll::default(),
         }
     }
@@ -90,12 +107,38 @@ impl From<&SavedTab> for BrowserTab {
             id: saved.runtime_id,
             stable_id: saved.id.clone(),
             title: bounded_title(&saved.title),
+            title_url: saved.url.clone(),
             restored_url: saved.url.clone(),
+            group_id: saved.group_id.clone(),
+            restored_scroll: saved.scroll_position,
             pinned_url: saved.pinned_url.clone(),
             session: None,
             last_active: None,
+            next_suspension_check: None,
             renderer_stopped: false,
             audio_muted: false,
+        }
+    }
+}
+
+impl BrowserTab {
+    fn set_title(&mut self, title: String, url: Option<&str>) -> bool {
+        self.title_url = url.map(str::to_owned);
+        if self.title == title {
+            return false;
+        }
+        self.title = title;
+        true
+    }
+
+    fn set_location_title(&mut self, url: &str, title: String) {
+        // The renderer can report a page title before the address bar observes the URL.
+        let matches_page_title = self
+            .title_url
+            .as_deref()
+            .is_some_and(|title_url| title_url.split('#').next() == url.split('#').next());
+        if !matches_page_title {
+            self.set_title(title, None);
         }
     }
 }
@@ -120,18 +163,19 @@ pub(crate) struct BrowserProfile {
     pub(crate) session: SavedSession,
     pub(crate) store: Option<Arc<SessionPersistence>>,
     pub(crate) history: Option<Rc<HistoryStore>>,
+    pub(crate) bookmarks: Option<Rc<BookmarkStore>>,
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum HistoryTarget {
+pub(crate) enum SpaceNavigationTarget {
     CurrentTab,
     NewTab,
 }
 
-struct PendingHistoryVisit {
+struct PendingSpaceNavigation {
     space_id: String,
     url: String,
-    target: HistoryTarget,
+    target: SpaceNavigationTarget,
 }
 
 pub(crate) struct BrowserShell {
@@ -139,6 +183,11 @@ pub(crate) struct BrowserShell {
     sidebar_open: bool,
     sidebar_width: f32,
     new_tabs_first: bool,
+    tab_suspension: bool,
+    top_tabs: bool,
+    tab_strip: tab_strip::TabStrip,
+    focus_mode: bool,
+    automatic_picture_in_picture: bool,
     sidebar_transition: Transition,
     sidebar_progress: f32,
     reduce_motion: bool,
@@ -159,16 +208,25 @@ pub(crate) struct BrowserShell {
     pending_address_action: Rc<RefCell<Option<AddressAction>>>,
     pub(crate) tabs: Vec<BrowserTab>,
     recently_closed: Vec<SavedClosedTab>,
+    tab_groups: Vec<SavedTabGroup>,
     pub(crate) active_tab: u64,
+    peek: Option<peek::Peek>,
+    split_view: Option<SplitView>,
+    split_drag_origin: Option<SplitView>,
+    tab_switcher: Option<tab_switcher::TabSwitcher>,
     next_tab_id: u64,
     profile_id: String,
     history: Option<Rc<HistoryStore>>,
+    bookmark_bar: BookmarkBar,
     session_store: Option<Arc<SessionPersistence>>,
     session_save_error: Option<&'static str>,
+    session_checkpoint_failed: bool,
     space_id: String,
     space_name: String,
     appearance: SpaceAppearance,
     space_picker_open: bool,
+    tab_group_menu: Option<sidebar::GroupMenu>,
+    tab_hover: tab_hover::Hover,
     inactive_spaces: Vec<BrowserSpace>,
     space_order: Vec<String>,
     space_scroll: ScrollHandle,
@@ -176,7 +234,7 @@ pub(crate) struct BrowserShell {
     pending_space_id: Option<String>,
     space_storage_issue: Option<String>,
     pending_tab_id: Option<u64>,
-    pending_history_visit: Option<PendingHistoryVisit>,
+    pending_space_navigation: Option<PendingSpaceNavigation>,
     pending_space_focus: bool,
     pending_space_picker: bool,
     pending_close_active_space: bool,
@@ -189,7 +247,7 @@ pub(crate) struct BrowserShell {
 
 impl BrowserShell {
     pub(crate) fn new(
-        renderer: Box<dyn RendererHost>,
+        mut renderer: Box<dyn RendererHost>,
         navigation_core: NavigationCore,
         address: AddressInteraction,
         favicons: FaviconStore,
@@ -201,6 +259,7 @@ impl BrowserShell {
             session: saved,
             store: session_store,
             history,
+            bookmarks,
         } = profile;
         let space = saved.active_space();
         let restored_url = space
@@ -229,6 +288,7 @@ impl BrowserShell {
         {
             space_scroll.scroll_to_item(index);
         }
+        renderer.set_automatic_picture_in_picture(saved.automatic_picture_in_picture);
         Self {
             renderer,
             sidebar_open: saved.sidebar_open,
@@ -238,6 +298,11 @@ impl BrowserShell {
                     .clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH),
             ),
             new_tabs_first: saved.new_tabs_first,
+            tab_suspension: saved.tab_suspension,
+            top_tabs: saved.top_tabs,
+            tab_strip: tab_strip::TabStrip::default(),
+            focus_mode: false,
+            automatic_picture_in_picture: saved.automatic_picture_in_picture,
             sidebar_transition: Transition::new(f32::from(saved.sidebar_open)),
             sidebar_progress: f32::from(saved.sidebar_open),
             reduce_motion: false,
@@ -258,16 +323,25 @@ impl BrowserShell {
             address_editor_url,
             tabs,
             recently_closed: space.recently_closed.clone(),
+            tab_groups: space.tab_groups.clone(),
             active_tab: space.active_tab_id,
+            peek: None,
+            split_view: space.split_view,
+            split_drag_origin: None,
+            tab_switcher: None,
             next_tab_id: saved.next_tab_id,
             profile_id: saved.profile_id.clone(),
             history,
+            bookmark_bar: BookmarkBar::new(bookmarks, &space.id),
             session_store,
             session_save_error: None,
+            session_checkpoint_failed: false,
             space_id: space.id.clone(),
             space_name: space.name.clone(),
             appearance: space.appearance,
             space_picker_open: false,
+            tab_group_menu: None,
+            tab_hover: tab_hover::Hover::default(),
             inactive_spaces,
             space_order,
             space_scroll,
@@ -275,7 +349,7 @@ impl BrowserShell {
             pending_space_id: None,
             space_storage_issue: None,
             pending_tab_id: None,
-            pending_history_visit: None,
+            pending_space_navigation: None,
             pending_space_focus: false,
             pending_space_picker: false,
             pending_close_active_space: false,
@@ -288,10 +362,14 @@ impl BrowserShell {
     }
 
     pub(crate) fn focus_address(&mut self) {
+        self.dismiss_peek();
+        self.dismiss_tab_switcher();
         self.request_address_focus(false);
     }
 
     pub(crate) fn focus_tab_search(&mut self) {
+        self.dismiss_peek();
+        self.dismiss_tab_switcher();
         self.request_address_focus(true);
     }
 
@@ -304,6 +382,8 @@ impl BrowserShell {
     }
 
     pub(crate) fn focus_find(&mut self, window: &Window) {
+        self.dismiss_peek();
+        self.dismiss_tab_switcher();
         if self.active_renderer_stopped() {
             return;
         }
@@ -311,7 +391,8 @@ impl BrowserShell {
             return;
         };
         self.dismiss_address_editor();
-        self.renderer.focus_find(handle.as_raw());
+        let page_top = self.page_top();
+        self.renderer.focus_find(handle.as_raw(), page_top);
         self.sync_renderer_layout(window);
     }
 
@@ -337,6 +418,7 @@ impl BrowserShell {
             self.resizing_sidebar = false;
             self.divider_hovered = false;
             self.space_picker_open &= open;
+            self.tab_group_menu = None;
             self.sidebar_transition
                 .animate_to(f32::from(open), if self.reduce_motion { 0 } else { 220 });
             self.sidebar_progress = self.sidebar_transition.value();
@@ -357,7 +439,23 @@ impl BrowserShell {
     }
 
     fn visible_sidebar_width(&self, viewport_width: f32) -> f32 {
+        if self.focus_mode {
+            return 0.;
+        }
         (self.sidebar_full_width(viewport_width) * self.sidebar_progress).round()
+    }
+
+    fn show_top_tabs(&self) -> bool {
+        self.top_tabs && !self.focus_mode
+    }
+
+    pub(crate) fn toggle_focus_mode(&mut self, window: &Window) {
+        self.focus_mode = !self.focus_mode;
+        self.resizing_sidebar = false;
+        self.divider_hovered = false;
+        self.set_address_hovered(false);
+        self.dismiss_address_editor();
+        self.sync_renderer_layout(window);
     }
 
     fn navigation_state(&self) -> Option<watra_engine_api::BrowserSnapshot> {
@@ -368,6 +466,7 @@ impl BrowserShell {
     }
 
     pub(crate) fn detach_sessions_for_shutdown(&mut self) {
+        self.peek.take();
         self.navigation_core.borrow_mut().take();
         for tab in &mut self.tabs {
             tab.session.take();
@@ -386,22 +485,26 @@ impl BrowserShell {
         };
         let layout = self.renderer_layout(window);
         if self.navigation_core.borrow().is_none()
+            && let Some(tab) = self.tabs.iter().find(|tab| tab.id == self.active_tab)
             && let Some(engine) = self.renderer.initialize(
                 handle.as_raw(),
                 layout,
                 &self.space_id,
                 self.active_tab,
-                &self
-                    .tabs
-                    .iter()
-                    .find(|tab| tab.id == self.active_tab)
-                    .and_then(|tab| tab.restored_url.clone())
-                    .unwrap_or_else(|| new_tab::url(&self.localization, self.appearance.theme)),
+                InitialPage {
+                    url: &tab
+                        .restored_url
+                        .clone()
+                        .unwrap_or_else(|| new_tab::url(&self.localization, self.appearance.theme)),
+                    scroll_position: tab.restored_scroll,
+                },
                 &self.address_editor_url,
             )
         {
             *self.navigation_core.borrow_mut() = Some(watra_core::BrowserCore::new(engine));
+            self.show_active_tab();
         }
+        self.prepare_split_partner(window);
         self.renderer.sync_layout(handle.as_raw(), layout);
     }
 
@@ -413,11 +516,42 @@ impl BrowserShell {
             .sync_layout(handle.as_raw(), self.renderer_layout(window));
     }
 
+    pub(crate) fn toggle_bookmark_bar(&mut self, window: &Window) {
+        if let Err(message) = self.bookmark_bar.toggle(&self.space_id) {
+            self.session_save_error = Some(message);
+            return;
+        }
+        if matches!(
+            self.session_save_error,
+            Some("bookmarks-unavailable" | "bookmarks-write-failed")
+        ) {
+            self.session_save_error = None;
+        }
+        self.sync_renderer_layout(window);
+    }
+
+    pub(crate) fn refresh_bookmark_bar(&mut self, space: &str, window: &Window) {
+        if self.space_id == space && self.bookmark_bar.visible() {
+            self.bookmark_bar.reload(space);
+            self.sync_renderer_layout(window);
+        }
+    }
+
+    fn show_bookmark_bar(&self) -> bool {
+        !self.focus_mode && self.bookmark_bar.visible()
+    }
+
+    pub(crate) fn page_top(&self) -> f32 {
+        crate::address_layout::page_top(self.show_top_tabs(), self.show_bookmark_bar())
+    }
+
     fn renderer_layout(&self, window: &Window) -> RendererLayout {
         RendererLayout {
             viewport_width: f32::from(window.viewport_size().width),
             viewport_height: f32::from(window.viewport_size().height),
+            page_top: self.page_top(),
             sidebar_width: self.visible_sidebar_width(f32::from(window.viewport_size().width)),
+            split_view: self.split_view,
         }
     }
 
@@ -474,14 +608,23 @@ impl BrowserShell {
     }
 
     pub(crate) fn go_back(&mut self) {
+        if self.dismiss_peek() {
+            return;
+        }
         self.run_navigation_command(|core| core.go_back());
     }
 
     pub(crate) fn go_forward(&mut self) {
+        if self.dismiss_peek() {
+            return;
+        }
         self.run_navigation_command(|core| core.go_forward());
     }
 
     pub(crate) fn reload(&mut self) {
+        if self.dismiss_peek() {
+            return;
+        }
         self.run_navigation_command(|core| {
             if core.snapshot().is_loading {
                 core.stop()
@@ -496,6 +639,8 @@ impl BrowserShell {
     }
 
     pub(crate) fn navigate_to(&mut self, url: &str) {
+        self.dismiss_peek();
+        self.dismiss_tab_switcher();
         if let Ok(request) = watra_engine_api::NavigationRequest::new(url) {
             self.run_navigation_command(|core| core.navigate(request));
         }
@@ -521,6 +666,63 @@ impl BrowserShell {
 
     pub(crate) fn create_tab(&mut self, window: &Window) {
         self.create_tab_at(window, None);
+    }
+
+    pub(crate) fn automatic_picture_in_picture(&self) -> bool {
+        self.automatic_picture_in_picture
+    }
+
+    pub(crate) fn set_automatic_picture_in_picture(&mut self, enabled: bool) {
+        self.session_save_error = None;
+        if let Some(store) = &self.session_store {
+            let mut session = self.saved_session();
+            session.automatic_picture_in_picture = enabled;
+            if let Err(error) = store.write_now(|store| store.checkpoint(session)) {
+                self.session_save_error = Some("picture-in-picture-setting-save-failed");
+                crate::diagnostics::event(&format!(
+                    "picture_in_picture.setting.save_failed={error}"
+                ));
+                return;
+            }
+        }
+        self.automatic_picture_in_picture = enabled;
+        self.renderer.set_automatic_picture_in_picture(enabled);
+    }
+
+    pub(crate) fn picture_in_picture_setting_save_failed(&self) -> bool {
+        self.session_save_error == Some("picture-in-picture-setting-save-failed")
+    }
+
+    pub(crate) fn toggle_picture_in_picture(&mut self, window: &Window) {
+        if self.peek.is_some() {
+            return;
+        }
+        self.activate_focused_split_pane(window);
+        self.renderer.picture_in_picture(self.active_tab, false);
+    }
+
+    pub(crate) fn close_picture_in_picture(&mut self) {
+        if let Some(tab_id) = self.renderer.picture_in_picture_source() {
+            self.renderer.picture_in_picture(tab_id, true);
+        }
+    }
+
+    pub(crate) fn return_to_picture_in_picture_source(&mut self, window: &Window) -> bool {
+        let Some(tab_id) = self.renderer.picture_in_picture_source() else {
+            return false;
+        };
+        let Some((space_id, _)) = self.tab_identity(tab_id) else {
+            return false;
+        };
+        if space_id != self.space_id {
+            let space_id = space_id.to_owned();
+            self.switch_space(&space_id, window);
+        }
+        let belongs_to_current_space = self.tabs.iter().any(|tab| tab.id == tab_id);
+        if belongs_to_current_space {
+            self.activate_tab(tab_id, window);
+        }
+        belongs_to_current_space
     }
 
     pub(crate) fn create_tab_at(&mut self, window: &Window, url: Option<&str>) {
@@ -559,6 +761,8 @@ impl BrowserShell {
             ),
             url: url.map(str::to_owned),
             pinned_url: None,
+            group_id: closed.and_then(|tab| tab.group_id.clone()),
+            scroll_position: None,
         }
     }
 
@@ -577,6 +781,11 @@ impl BrowserShell {
         };
         let closed = closed_index.map(|index| &self.recently_closed[index]);
         let tab = self.new_tab_record(id, url, closed);
+        let expanded_group = tab.group_id.as_ref().and_then(|id| {
+            self.tab_groups
+                .iter()
+                .position(|group| &group.id == id && group.collapsed)
+        });
         let previous_title = self
             .navigation_state()
             .and_then(|snapshot| snapshot.title)
@@ -592,12 +801,16 @@ impl BrowserShell {
             session.next_tab_id = next_tab_id;
             let space = session.active_space_mut();
             space.active_tab_id = id;
+            space.split_view = None;
             if let Some(title) = &previous_title {
                 space.tabs[current_index].title.clone_from(title);
             }
             space.tabs.insert(insertion_index, tab.clone());
             if let Some(index) = closed_index {
                 space.recently_closed.remove(index);
+            }
+            if let Some(index) = expanded_group {
+                space.tab_groups[index].collapsed = false;
             }
             if let Err(error) = store.write_now(|store| store.save(session)) {
                 self.session_save_error = Some("tab-open-save-failed");
@@ -606,6 +819,8 @@ impl BrowserShell {
             }
         }
 
+        self.dismiss_peek();
+        self.dismiss_tab_switcher();
         self.pending_tab_id = None;
         self.store_active_tab_session(current_index);
         if let Some(title) = previous_title {
@@ -616,13 +831,18 @@ impl BrowserShell {
         if let Some(index) = closed_index {
             self.recently_closed.remove(index);
         }
+        if let Some(index) = expanded_group {
+            self.tab_groups[index].collapsed = false;
+        }
         self.active_tab = id;
+        self.split_view = None;
+        self.split_drag_origin = None;
         let address_was_editing = self.address_editing.get();
         self.dismiss_address_editor();
         self.initialize_renderer(window);
         if self.navigation_core.borrow().is_none() {
             // Hide the previous page while retrying browser creation for the selected tab.
-            self.renderer.activate_tab(id, true);
+            self.show_active_tab();
         }
         if let Some(url) = url {
             self.address_url = address_display::format(url, &self.localization.text("new-tab"));
@@ -779,8 +999,10 @@ impl BrowserShell {
             name,
             appearance: SpaceAppearance::for_new_space(self.space_order.len()),
             active_tab_id: id,
+            split_view: None,
             tabs: vec![self.new_tab_record(id, None, None)],
             recently_closed: Vec::new(),
+            tab_groups: Vec::new(),
         };
         // A persistent CEF directory must have a Space ID that is already on disk.
         if let Some(store) = &self.session_store
@@ -816,14 +1038,15 @@ impl BrowserShell {
             self.clear_pending_space_switch();
         }
         if id != self.space_id {
+            self.tab_group_menu = None;
             self.pending_tab_id = None;
         }
         if self
-            .pending_history_visit
+            .pending_space_navigation
             .as_ref()
             .is_some_and(|visit| visit.space_id != id)
         {
-            self.pending_history_visit = None;
+            self.pending_space_navigation = None;
         }
         if id == self.space_id {
             return;
@@ -831,6 +1054,8 @@ impl BrowserShell {
         let Some(index) = self.inactive_spaces.iter().position(|space| space.id == id) else {
             return;
         };
+        self.dismiss_peek();
+        self.dismiss_tab_switcher();
         let target_tab = self.inactive_spaces[index].active_tab;
         let Some(tab_index) = self.inactive_spaces[index]
             .tabs
@@ -861,7 +1086,10 @@ impl BrowserShell {
                 self.renderer_layout(window),
                 id,
                 target_tab,
-                &url,
+                InitialPage {
+                    url: &url,
+                    scroll_position: self.inactive_spaces[index].tabs[tab_index].restored_scroll,
+                },
             ) else {
                 self.pending_space_id = Some(id.to_owned());
                 self.pending_close_active_space = close_active;
@@ -875,7 +1103,7 @@ impl BrowserShell {
             && !self.save_space_removal(closed_id, Some(id))
         {
             self.clear_pending_space_switch();
-            self.pending_history_visit = None;
+            self.pending_space_navigation = None;
             return;
         }
         if let Some(index) = self.tabs.iter().position(|tab| tab.id == self.active_tab) {
@@ -889,25 +1117,30 @@ impl BrowserShell {
                 name: std::mem::replace(&mut self.space_name, target.name),
                 appearance: std::mem::replace(&mut self.appearance, target.appearance),
                 active_tab: std::mem::replace(&mut self.active_tab, target.active_tab),
+                split_view: std::mem::replace(&mut self.split_view, target.split_view),
                 tabs: std::mem::replace(&mut self.tabs, target.tabs),
                 recently_closed: std::mem::replace(
                     &mut self.recently_closed,
                     target.recently_closed,
                 ),
+                tab_groups: std::mem::replace(&mut self.tab_groups, target.tab_groups),
                 tab_list_scroll: std::mem::replace(
                     &mut self.tab_list_scroll,
                     target.tab_list_scroll,
                 ),
             },
         );
+        self.split_drag_origin = None;
         *self.navigation_core.borrow_mut() = self.tabs[tab_index].session.take();
         if self.space_appearance_save_failed() {
             self.session_save_error = None;
         }
+        self.bookmark_bar.change_space(id);
         self.show_active_tab();
         self.address_url = self.display_current_url();
         self.set_renderer_current_address();
         self.dismiss_address_editor();
+        self.sync_renderer_layout(window);
         if let Some(index) = self.space_order.iter().position(|space_id| space_id == id) {
             self.space_scroll.scroll_to_item(index);
         }
@@ -921,19 +1154,19 @@ impl BrowserShell {
         } else {
             self.checkpoint_session("space.switch");
         }
-        if let Some(visit) = self.pending_history_visit.take()
+        if let Some(visit) = self.pending_space_navigation.take()
             && visit.space_id == self.space_id
         {
-            self.open_history_target(&visit.url, visit.target, window);
+            self.open_space_navigation_target(&visit.url, visit.target, window);
         }
     }
 
-    /// A history window keeps the Space it was opened for even if the user switches Spaces.
-    pub(crate) fn navigate_history_visit(
+    /// Auxiliary windows keep their source Space even after the active Space changes.
+    pub(crate) fn navigate_in_space(
         &mut self,
         space_id: &str,
         url: &str,
-        target: HistoryTarget,
+        target: SpaceNavigationTarget,
         window: &Window,
     ) -> bool {
         if !self.has_space(space_id) || !is_web_url(url) {
@@ -941,9 +1174,9 @@ impl BrowserShell {
         }
         if space_id == self.space_id {
             self.switch_space(space_id, window);
-            self.open_history_target(url, target, window);
+            self.open_space_navigation_target(url, target, window);
         } else {
-            self.pending_history_visit = Some(PendingHistoryVisit {
+            self.pending_space_navigation = Some(PendingSpaceNavigation {
                 space_id: space_id.to_owned(),
                 url: url.to_owned(),
                 target,
@@ -953,10 +1186,15 @@ impl BrowserShell {
         true
     }
 
-    fn open_history_target(&mut self, url: &str, target: HistoryTarget, window: &Window) {
+    fn open_space_navigation_target(
+        &mut self,
+        url: &str,
+        target: SpaceNavigationTarget,
+        window: &Window,
+    ) {
         match target {
-            HistoryTarget::CurrentTab => self.navigate_from_address(url, window),
-            HistoryTarget::NewTab => self.create_tab_at(window, Some(url)),
+            SpaceNavigationTarget::CurrentTab => self.navigate_from_address(url, window),
+            SpaceNavigationTarget::NewTab => self.create_tab_at(window, Some(url)),
         }
     }
 
@@ -1067,7 +1305,7 @@ impl BrowserShell {
         let space = self.inactive_spaces.remove(index);
         if self.pending_space_id.as_deref() == Some(id) {
             self.clear_pending_space_switch();
-            self.pending_history_visit = None;
+            self.pending_space_navigation = None;
         }
         for tab in space.tabs {
             self.renderer.close_tab(tab.id, id, &tab.stable_id, None);
@@ -1085,6 +1323,8 @@ impl BrowserShell {
     }
 
     pub(crate) fn activate_tab(&mut self, tab_id: u64, window: &Window) {
+        self.dismiss_peek();
+        self.dismiss_tab_switcher();
         let Some(next_index) = self.tabs.iter().position(|tab| tab.id == tab_id) else {
             return;
         };
@@ -1110,7 +1350,10 @@ impl BrowserShell {
                 self.renderer_layout(window),
                 &self.space_id,
                 tab_id,
-                &initial_url,
+                InitialPage {
+                    url: &initial_url,
+                    scroll_position: self.tabs[next_index].restored_scroll,
+                },
             ) else {
                 if !retrying {
                     crate::diagnostics::event("tab.restore.engine_pending");
@@ -1128,6 +1371,13 @@ impl BrowserShell {
         let next = &mut self.tabs[next_index];
         *self.navigation_core.borrow_mut() = next.session.take();
         self.active_tab = tab_id;
+        if self
+            .split_view
+            .is_some_and(|split| split.other(tab_id).is_none())
+        {
+            self.split_view = None;
+            self.split_drag_origin = None;
+        }
         self.address_url = self.display_current_url();
         self.show_active_tab();
         self.set_renderer_current_address();
@@ -1150,8 +1400,16 @@ impl BrowserShell {
     }
 
     fn show_active_tab(&mut self) {
-        self.renderer
-            .activate_tab(self.active_tab, !self.active_renderer_stopped());
+        let second_pane = self
+            .split_view
+            .and_then(|split| split.other(self.active_tab))
+            .and_then(|id| self.tabs.iter().find(|tab| tab.id == id))
+            .map(|tab| (tab.id, !tab.renderer_stopped && self.tab_switcher.is_none()));
+        self.renderer.activate_tab(
+            self.active_tab,
+            self.tab_switcher.is_none() && !self.active_renderer_stopped(),
+            second_pane,
+        );
     }
 
     pub(crate) fn update_renderer_availability(&mut self, tab_id: u64, available: bool) -> bool {
@@ -1174,11 +1432,14 @@ impl BrowserShell {
         tab.renderer_stopped = stopped;
         let state = if available { "ready" } else { "stopped" };
         crate::diagnostics::event(&format!("tab.renderer.{state} id={tab_id}"));
-        let active = tab_id == self.active_tab;
-        if active {
+        let visible = tab_id == self.active_tab
+            || self
+                .split_view
+                .is_some_and(|split| split.other(tab_id).is_some());
+        if visible {
             self.show_active_tab();
         }
-        active
+        visible
     }
 
     pub(crate) fn switch_tab_relative(&mut self, direction: isize, window: &Window) {
@@ -1226,11 +1487,13 @@ impl BrowserShell {
         self.set_renderer_address(&value);
     }
 
-    pub(crate) fn update_active_tab_title(&mut self, title: String) -> bool {
-        self.update_tab_title(self.active_tab, title)
+    pub(crate) fn update_active_tab_location_title(&mut self, url: &str, title: String) {
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == self.active_tab) {
+            tab.set_location_title(url, title);
+        }
     }
 
-    pub(crate) fn update_tab_title(&mut self, tab_id: u64, title: String) -> bool {
+    pub(crate) fn update_tab_title(&mut self, tab_id: u64, url: &str, title: String) -> bool {
         let title = bounded_title(&title);
         let tab = self
             .tabs
@@ -1243,10 +1506,8 @@ impl BrowserShell {
             .find(|tab| tab.id == tab_id);
         if let Some(tab) = tab
             && !title.trim().is_empty()
-            && tab.title != title
         {
-            tab.title = title;
-            return true;
+            return tab.set_title(title, Some(url));
         }
         false
     }
@@ -1315,28 +1576,45 @@ impl BrowserShell {
                           name: &str,
                           appearance: SpaceAppearance,
                           active_tab_id: u64,
+                          split_view: Option<SplitView>,
                           tabs: &[BrowserTab],
-                          recently_closed: &[SavedClosedTab]| SavedSpace {
+                          recently_closed: &[SavedClosedTab],
+                          tab_groups: &[SavedTabGroup]| SavedSpace {
             id: id.to_owned(),
             name: name.to_owned(),
             appearance,
             active_tab_id,
+            split_view,
             tabs: tabs
                 .iter()
-                .map(|tab| SavedTab {
-                    id: tab.stable_id.clone(),
-                    runtime_id: tab.id,
-                    title: tab.title.clone(),
-                    url: match self.live_page_url_for_tab(tab) {
+                .map(|tab| {
+                    let url = match self.live_page_url_for_tab(tab) {
                         Some(url) => Some(url).filter(|url| is_web_url(url)),
                         // Restored and queued destinations have already passed URL validation.
                         None => tab.restored_url.clone(),
                     }
-                    .or_else(|| tab.pinned_url.clone()),
-                    pinned_url: tab.pinned_url.clone(),
+                    .or_else(|| tab.pinned_url.clone());
+                    let scroll_position = url.as_deref().and_then(|url| {
+                        let restored = tab
+                            .restored_url
+                            .as_deref()
+                            .filter(|saved| *saved == url)
+                            .and(tab.restored_scroll);
+                        self.renderer.scroll_position(tab.id, url, restored)
+                    });
+                    SavedTab {
+                        id: tab.stable_id.clone(),
+                        runtime_id: tab.id,
+                        title: tab.title.clone(),
+                        url,
+                        pinned_url: tab.pinned_url.clone(),
+                        group_id: tab.group_id.clone(),
+                        scroll_position,
+                    }
                 })
                 .collect(),
             recently_closed: recently_closed.to_vec(),
+            tab_groups: tab_groups.to_vec(),
         };
         let spaces = self
             .space_order
@@ -1348,8 +1626,10 @@ impl BrowserShell {
                         &self.space_name,
                         self.appearance,
                         self.active_tab,
+                        self.split_drag_origin.or(self.split_view),
                         &self.tabs,
                         &self.recently_closed,
+                        &self.tab_groups,
                     ))
                 } else {
                     self.inactive_spaces
@@ -1361,8 +1641,10 @@ impl BrowserShell {
                                 &space.name,
                                 space.appearance,
                                 space.active_tab,
+                                space.split_view,
                                 &space.tabs,
                                 &space.recently_closed,
+                                &space.tab_groups,
                             )
                         })
                 }
@@ -1374,6 +1656,9 @@ impl BrowserShell {
             sidebar_open: self.sidebar_open,
             sidebar_width: self.sidebar_width.round() as u16,
             new_tabs_first: self.new_tabs_first,
+            tab_suspension: self.tab_suspension,
+            top_tabs: self.top_tabs,
+            automatic_picture_in_picture: self.automatic_picture_in_picture,
             active_space_id: self.space_id.clone(),
             spaces,
             next_tab_id: self.next_tab_id,
@@ -1388,8 +1673,22 @@ impl BrowserShell {
         }
     }
 
-    pub(crate) fn checkpoint_cookies(&self) {
+    pub(crate) fn sample_session_state(&mut self) -> bool {
         self.renderer.checkpoint_cookies();
+        self.renderer.sample_page_scroll();
+        self.poll_tab_suspension(Instant::now())
+    }
+
+    pub(crate) fn sample_page_scroll(&self) {
+        self.renderer.sample_page_scroll();
+    }
+
+    pub(crate) fn page_scroll_pending(&self) -> bool {
+        self.renderer.page_scroll_pending()
+    }
+
+    pub(crate) fn set_session_checkpoint_failed(&mut self, failed: bool) -> bool {
+        std::mem::replace(&mut self.session_checkpoint_failed, failed) != failed
     }
 }
 
@@ -1403,6 +1702,7 @@ impl Render for BrowserShell {
         let sidebar_width = self.visible_sidebar_width(viewport_width);
         let layout = crate::address_layout::ChromeLayout::new(viewport_width, sidebar_width);
         div()
+            .id("browser-shell")
             .relative()
             .size_full()
             .flex()
@@ -1410,15 +1710,55 @@ impl Render for BrowserShell {
             .bg(rgb(self.appearance.theme.background()))
             .text_size(px(15.))
             .text_color(rgb(chrome::TEXT))
-            .child(toolbar::render(self, layout, cx))
+            .when(self.peek.is_some(), |shell| {
+                shell.on_key_down(cx.listener(|shell, event: &KeyDownEvent, _, cx| {
+                    if event.keystroke.key == "escape" && shell.dismiss_peek() {
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }))
+            })
+            .when(self.focus_mode, |window| {
+                window.child(toolbar::render_focus(self, cx))
+            })
+            .when(!self.focus_mode, |window| {
+                window.child(toolbar::render(self, layout, cx))
+            })
+            .when(self.show_top_tabs(), |window| {
+                window.child(tab_strip::render(self, cx))
+            })
+            .when(self.show_bookmark_bar(), |window| {
+                window.children(self.bookmark_bar.render(self, cx))
+            })
             .child(sidebar::render(self, sidebar_width, viewport_width, cx))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::bounded_title;
+    use super::{BrowserTab, SavedSession, bounded_title};
     use watra_engine_api::MAX_PAGE_TITLE_CHARS;
+
+    #[test]
+    fn address_refresh_preserves_the_title_of_the_same_page() {
+        let url = "https://example.test/visited";
+        let session = SavedSession::fresh();
+        let mut saved_tab = session.active_space().tabs[0].clone();
+        saved_tab.title = "Previous page".into();
+        saved_tab.url = Some("https://example.test/previous".into());
+        let mut tab = BrowserTab::from(&saved_tab);
+
+        tab.set_title("Visit ready".into(), Some(url));
+        tab.set_location_title(url, "example.test".into());
+        tab.set_location_title(
+            "https://example.test/visited#details",
+            "example.test".into(),
+        );
+        assert_eq!(tab.title, "Visit ready");
+
+        tab.set_location_title("https://example.test/other", "example.test".into());
+        assert_eq!(tab.title, "example.test");
+    }
 
     #[test]
     fn page_title_limit_keeps_unicode_characters_intact() {

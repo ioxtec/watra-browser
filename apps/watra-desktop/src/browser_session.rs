@@ -8,6 +8,7 @@ pub(crate) type NavigationCore = Rc<RefCell<Option<BrowserCore<Box<dyn BrowserEn
 pub(crate) enum TabEvent {
     Page(PageEvent),
     Closed { space_id: String, stable_id: String },
+    Suspended { url: String },
 }
 
 /// Delivers tab lifecycle and page events without nesting CEF callbacks.

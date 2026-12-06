@@ -1,13 +1,35 @@
-use crate::{address_suggestions::AddressCandidate, space_appearance::SpaceTheme};
+use crate::{
+    address_suggestions::AddressCandidate, session_store::ScrollPosition,
+    space_appearance::SpaceTheme, split_view::SplitView,
+};
 use gpui::{App, Window};
 use raw_window_handle::RawWindowHandle;
 use watra_engine_api::BrowserEngine;
+
+pub(crate) enum PeekEvent {
+    Cancel,
+    RendererAvailability(bool),
+    AddressChanged,
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct RendererLayout {
     pub(crate) viewport_width: f32,
     pub(crate) viewport_height: f32,
     pub(crate) sidebar_width: f32,
+    pub(crate) page_top: f32,
+    pub(crate) split_view: Option<SplitView>,
+}
+
+pub(crate) struct InitialPage<'a> {
+    pub(crate) url: &'a str,
+    pub(crate) scroll_position: Option<ScrollPosition>,
+}
+
+pub(crate) enum TabSuspension {
+    Checking,
+    Protected,
+    Idle(ScrollPosition),
 }
 
 /// Native surface lifecycle boundary between shared UI and rendering backends.
@@ -18,7 +40,7 @@ pub(crate) trait RendererHost {
         layout: RendererLayout,
         space_id: &str,
         tab_id: u64,
-        initial_url: &str,
+        page: InitialPage<'_>,
         address: &str,
     ) -> Option<Box<dyn BrowserEngine>>;
     /// Prepares a browser without changing the visible tab.
@@ -28,9 +50,25 @@ pub(crate) trait RendererHost {
         layout: RendererLayout,
         space_id: &str,
         tab_id: u64,
-        initial_url: &str,
+        page: InitialPage<'_>,
     ) -> Option<Box<dyn BrowserEngine>>;
-    fn activate_tab(&mut self, tab_id: u64, show_page: bool);
+    fn open_peek(
+        &mut self,
+        parent: RawWindowHandle,
+        layout: RendererLayout,
+        space_id: &str,
+        url: &str,
+    ) -> Option<Box<dyn BrowserEngine>>;
+    fn close_peek(&mut self, show_source: bool);
+    fn drain_peek_events(&self) -> Vec<PeekEvent>;
+    fn set_peek_visible(&self, visible: bool);
+    fn activate_tab(&mut self, tab_id: u64, show_page: bool, second_pane: Option<(u64, bool)>);
+    fn focused_second_pane(&self) -> Option<u64>;
+    fn hide_tab_for_switcher(&mut self) -> bool;
+    fn restore_tab_focus(&self);
+    fn picture_in_picture(&mut self, tab_id: u64, close_only: bool);
+    fn set_automatic_picture_in_picture(&mut self, active: bool);
+    fn picture_in_picture_source(&self) -> Option<u64>;
     fn set_tab_audio_muted(&self, tab_id: u64, muted: bool) -> bool;
     fn close_tab(
         &mut self,
@@ -39,13 +77,24 @@ pub(crate) trait RendererHost {
         stable_id: &str,
         focus_replacement: Option<u64>,
     );
+    fn check_tab_activity(&mut self, tab_id: u64, space_id: &str, url: &str) -> TabSuspension;
+    fn cancel_tab_activity_check(&mut self);
+    fn suspend_tab(&mut self, tab_id: u64, url: &str);
     fn release_space(&mut self, space_id: &str);
     fn update_new_tab_theme(&self, space_id: &str, theme: SpaceTheme);
     fn space_storage_unavailable(&self, space_id: &str) -> bool;
     fn checkpoint_cookies(&self);
+    fn sample_page_scroll(&self);
+    fn page_scroll_pending(&self) -> bool;
+    fn scroll_position(
+        &self,
+        tab_id: u64,
+        url: &str,
+        saved: Option<ScrollPosition>,
+    ) -> Option<ScrollPosition>;
     fn sync_layout(&mut self, parent: RawWindowHandle, layout: RendererLayout);
     fn focus_address(&self, candidates: Vec<AddressCandidate>, tabs_only: bool);
-    fn focus_find(&mut self, parent: RawWindowHandle);
+    fn focus_find(&mut self, parent: RawWindowHandle, page_top: f32);
     fn step_find(&self, forward: bool);
     fn close_find(&self);
     fn address_extra_rows(&self) -> usize;

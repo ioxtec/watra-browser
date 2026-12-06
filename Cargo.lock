@@ -6092,6 +6092,7 @@ name = "watra-engine-cef"
 version = "0.1.0"
 dependencies = [
  "cef",
+ "serde_json",
  "url",
  "watra-engine-api",
 ]

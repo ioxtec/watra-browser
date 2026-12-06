@@ -2,15 +2,19 @@
 #![allow(unsafe_code)]
 
 use super::native_find::{FindLabels, FindSession, NativeFind};
+use super::page_scroll::PageScroll;
+use super::picture_in_picture::{self, Activity, Mode};
+use super::tab_activity::{ActivityCheck, ActivityResult};
 use crate::{
-    address_layout::{ChromeLayout, PAGE_INSET, PAGE_RADIUS, TOOLBAR_HEIGHT},
+    address_layout::{ChromeLayout, PAGE_INSET, PAGE_RADIUS},
     address_suggestions::{AddressAction, AddressCandidate},
     browser_session::{TabEvent, TabEventQueue},
     browser_shell::{FaviconStore, new_tab},
     diagnostics,
     platform::macos::address_editor::{AddressEditor, AddressLabels},
-    renderer_host::{RendererHost, RendererLayout},
-    session_store::SessionStore,
+    renderer_host::TabSuspension,
+    renderer_host::{InitialPage, PeekEvent, RendererHost, RendererLayout},
+    session_store::{ScrollPosition, SessionStore},
     space_appearance::SpaceTheme,
 };
 use ::cef::{
@@ -28,16 +32,17 @@ use objc2::rc::Retained;
 use objc2_foundation::{NSPoint, NSSize};
 use raw_window_handle::{AppKitWindowHandle, RawWindowHandle};
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
     io,
     path::{Path, PathBuf},
     rc::Rc,
     time::{Duration, Instant},
 };
-use watra_engine_api::BrowserEngine;
+use watra_engine_api::{BrowserEngine, PageEvent};
 use watra_engine_cef::{
-    BrowserTracker, CefEngine, LiveCefBrowser, NavigationCallbacks, TabLifetime, create_client,
+    BrowserTracker, CefEngine, LinkMenuLabels, LiveCefBrowser, NavigationCallbacks, TabLifetime,
+    create_client, install_peek_gesture,
 };
 
 const SPACE_CONTEXT_RETRY_INTERVAL: Duration = Duration::from_secs(2);
@@ -48,12 +53,24 @@ struct BrowserTab {
     browser: Browser,
     frame: Option<objc2_foundation::NSRect>,
     lifetime: Rc<TabLifetime>,
+    _peek_gesture: Option<cef::Registration>,
+    scroll: Option<Rc<PageScroll>>,
+    scroll_observer: OnceCell<cef::Registration>,
+    document_generation: Rc<Cell<u64>>,
+    capturing_media: Rc<Cell<bool>>,
+    picture_in_picture: Option<cef::Registration>,
 }
 
 impl BrowserTab {
     fn view(&self) -> Option<Retained<objc2_app_kit::NSView>> {
         let host = self.browser.host()?;
         unsafe { Retained::retain(host.window_handle().cast()) }
+    }
+
+    fn sample_scroll(&self) {
+        if let Some(scroll) = &self.scroll {
+            scroll.sample(&self.browser, &self.scroll_observer);
+        }
     }
 
     fn has_page_focus(&self) -> bool {
@@ -204,7 +221,11 @@ cef::wrap_request_context_handler! {
 
 pub(crate) struct CefRendererHost {
     tabs: Vec<BrowserTab>,
+    peek: Option<BrowserTab>,
+    peek_events: Rc<RefCell<Vec<PeekEvent>>>,
     active_tab: Option<u64>,
+    second_pane: Option<u64>,
+    picture_in_picture_activity: Rc<Activity>,
     focus_after_close: Option<u64>,
     address_editor: Option<AddressEditor>,
     native_find: Option<NativeFind>,
@@ -217,11 +238,12 @@ pub(crate) struct CefRendererHost {
     pending_address_action: Rc<RefCell<Option<AddressAction>>>,
     address_editing: Rc<Cell<bool>>,
     address_labels: AddressLabels,
-    background_link_label: String,
+    link_menu_labels: LinkMenuLabels,
     tab_events: TabEventQueue,
     profile_cache_root: Option<PathBuf>,
     space_contexts: HashMap<String, SpaceRequestContext>,
     context_retry_after: HashMap<String, Instant>,
+    activity_check: Option<ActivityCheck>,
 }
 
 /// Dependencies shared with the application lifecycle and native address editor.
@@ -234,7 +256,7 @@ pub(crate) struct CefRendererDependencies {
     pub(crate) favicon_revision: Rc<Cell<usize>>,
     pub(crate) address_labels: AddressLabels,
     pub(crate) find_labels: FindLabels,
-    pub(crate) background_link_label: String,
+    pub(crate) link_menu_labels: LinkMenuLabels,
     pub(crate) tab_events: TabEventQueue,
     pub(crate) profile_cache_root: Option<PathBuf>,
 }
@@ -243,7 +265,11 @@ impl CefRendererHost {
     pub(crate) fn new(dependencies: CefRendererDependencies) -> Self {
         Self {
             tabs: Vec::new(),
+            peek: None,
+            peek_events: Rc::default(),
             active_tab: None,
+            second_pane: None,
+            picture_in_picture_activity: Rc::default(),
             focus_after_close: None,
             address_editor: None,
             native_find: None,
@@ -256,11 +282,12 @@ impl CefRendererHost {
             pending_address_action: dependencies.pending_address_action,
             address_editing: dependencies.address_editing,
             address_labels: dependencies.address_labels,
-            background_link_label: dependencies.background_link_label,
+            link_menu_labels: dependencies.link_menu_labels,
             tab_events: dependencies.tab_events,
             profile_cache_root: dependencies.profile_cache_root,
             space_contexts: HashMap::new(),
             context_retry_after: HashMap::new(),
+            activity_check: None,
         }
     }
 
@@ -330,12 +357,12 @@ impl CefRendererHost {
         parent: &AppKitWindowHandle,
         layout: RendererLayout,
         space_id: &str,
-        tab_id: u64,
-        initial_url: &str,
+        tab_id: Option<u64>,
+        initial_page: InitialPage<'_>,
         activate: bool,
     ) -> Option<Box<dyn BrowserEngine>> {
         let (mut request_context, navigation_finished) = self.context_for_space(space_id)?;
-        let page = ChromeLayout::new(layout.viewport_width, layout.sidebar_width).page;
+        let (page, top, bottom) = Self::surface_bounds(layout.viewport_width, layout, tab_id);
         let info = cef::WindowInfo {
             runtime_style: cef::RuntimeStyle::ALLOY,
             ..Default::default()
@@ -344,9 +371,9 @@ impl CefRendererHost {
             parent.ns_view.as_ptr().cast(),
             &cef::Rect {
                 x: page.left as i32,
-                y: PAGE_INSET as i32,
+                y: bottom as i32,
                 width: page.width as i32,
-                height: (layout.viewport_height - TOOLBAR_HEIGHT - PAGE_INSET).max(1.) as i32,
+                height: (layout.viewport_height - top - bottom).max(1.) as i32,
             },
         );
         let lifetime = Rc::new(TabLifetime::new(self.browser_tracker.clone()));
@@ -358,10 +385,55 @@ impl CefRendererHost {
         let favicon_clear_lifetime = lifetime.clone();
         let tab_events = self.tab_events.clone();
         let events_lifetime = lifetime.clone();
+        let peek_events = self.peek_events.clone();
         let find_session = Rc::downgrade(&self.find_session);
+        let scroll = tab_id.map(|_| Rc::new(PageScroll::new(&initial_page)));
+        let scroll_events = scroll.clone();
+        let scroll_load = scroll.clone();
+        let document_generation = Rc::new(Cell::new(0u64));
+        let generation_for_events = document_generation.clone();
+        let capturing_media = Rc::new(Cell::new(false));
+        let capture_for_events = capturing_media.clone();
+        let page_event = Rc::new(move |event| {
+            if matches!(
+                event,
+                PageEvent::DocumentStarted
+                    | PageEvent::RendererAvailabilityChanged { available: false }
+            ) {
+                generation_for_events.set(generation_for_events.get().wrapping_add(1));
+            }
+            if !events_lifetime.is_open() {
+                return;
+            }
+            if let Some((tab_id, scroll)) = tab_id.zip(scroll_events.as_ref()) {
+                match &event {
+                    PageEvent::DocumentStarted => scroll.document_started(),
+                    PageEvent::RendererAvailabilityChanged { available: false } => {
+                        scroll.renderer_stopped();
+                    }
+                    _ => {}
+                }
+                tab_events
+                    .borrow_mut()
+                    .push((tab_id, TabEvent::Page(event)));
+            } else {
+                let event = match event {
+                    PageEvent::CancelPressed => PeekEvent::Cancel,
+                    PageEvent::AddressChanged { .. } => PeekEvent::AddressChanged,
+                    PageEvent::RendererAvailabilityChanged { available } => {
+                        PeekEvent::RendererAvailability(available)
+                    }
+                    _ => return,
+                };
+                peek_events.borrow_mut().push(event);
+            }
+        });
         let mut client = create_client(
             lifetime.clone(),
             Rc::new(move |bytes| {
+                let Some(tab_id) = tab_id else {
+                    return;
+                };
                 if !favicon_lifetime.is_open() || bytes.is_empty() {
                     return;
                 }
@@ -373,6 +445,9 @@ impl CefRendererHost {
                 favicon_revision.set(favicon_revision.get().wrapping_add(1));
             }),
             Rc::new(move || {
+                let Some(tab_id) = tab_id else {
+                    return;
+                };
                 if favicon_clear_lifetime.is_open()
                     && favicon_clear_store.borrow_mut().remove(&tab_id).is_some()
                 {
@@ -380,22 +455,22 @@ impl CefRendererHost {
                 }
             }),
             Rc::new(|message| diagnostics::event(&message)),
-            Rc::new(move |event| {
-                if events_lifetime.is_open() {
-                    tab_events
-                        .borrow_mut()
-                        .push((tab_id, TabEvent::Page(event)));
-                }
-            }),
+            page_event.clone(),
             NavigationCallbacks {
+                media_access_changed: Rc::new(move |active| capture_for_events.set(active)),
                 finished: Rc::new(move || navigation_finished.set(true)),
                 find_event: Rc::new(move |event| {
                     if let Some(session) = find_session.upgrade() {
                         session.handle_event(event);
                     }
                 }),
+                main_frame_loaded: Rc::new(move |frame, url, status| {
+                    if let Some(scroll) = &scroll_load {
+                        scroll.load_finished(frame, url, status);
+                    }
+                }),
             },
-            self.background_link_label.clone(),
+            tab_id.map(|_| self.link_menu_labels.clone()),
         );
         let previous_focus = if activate {
             None
@@ -408,7 +483,7 @@ impl CefRendererHost {
         let browser = cef::browser_host_create_browser_sync(
             Some(&info),
             Some(&mut client),
-            Some(&cef::CefString::from(initial_url)),
+            Some(&cef::CefString::from(initial_page.url)),
             Some(&cef::BrowserSettings::default()),
             None,
             Some(&mut request_context),
@@ -420,11 +495,17 @@ impl CefRendererHost {
 
         self.runtime_browsers.borrow_mut().push(browser.clone());
         let tab = BrowserTab {
-            id: tab_id,
+            id: tab_id.unwrap_or_default(),
             space_id: space_id.to_owned(),
             browser: browser.clone(),
             frame: None,
             lifetime,
+            _peek_gesture: tab_id.and_then(|_| install_peek_gesture(&browser, page_event)),
+            scroll,
+            scroll_observer: OnceCell::new(),
+            document_generation,
+            capturing_media,
+            picture_in_picture: None,
         };
         if !activate {
             Self::set_tab_visible(&tab, false);
@@ -437,20 +518,138 @@ impl CefRendererHost {
         {
             window.makeFirstResponder(Some(&responder));
         }
-        self.tabs.push(tab);
-        if activate {
-            self.activate_tab(tab_id, true);
-        } else if let Some(search) = &self.native_find {
-            search.raise_if_visible();
+        if let Some(tab_id) = tab_id {
+            self.tabs.push(tab);
+            if activate {
+                self.activate_tab(tab_id, true, None);
+            } else if let Some(search) = &self.native_find {
+                search.raise_if_visible();
+            }
+            eprintln!("CEF browser created for tab {tab_id}");
+            diagnostics::event("cef.browser.created");
+        } else {
+            self.peek = Some(tab);
         }
-        eprintln!("CEF browser created for tab {tab_id}");
-        diagnostics::event("cef.browser.created");
         Some(Box::new(CefEngine::new(LiveCefBrowser::new(browser))))
+    }
+
+    fn surface_bounds(
+        width: f32,
+        layout: RendererLayout,
+        tab_id: Option<u64>,
+    ) -> (crate::address_layout::HorizontalBounds, f32, f32) {
+        let page = ChromeLayout::new(width, layout.sidebar_width).page;
+        if let Some(tab_id) = tab_id {
+            let pane = layout
+                .split_view
+                .map_or(page, |split| split.pane(page, tab_id));
+            (pane, layout.page_top, PAGE_INSET)
+        } else {
+            crate::browser_shell::peek::surface_bounds(page, layout.page_top)
+        }
+    }
+
+    fn resize_browser(
+        tab: &mut BrowserTab,
+        layout: RendererLayout,
+        peek: bool,
+        restore_page_focus: bool,
+    ) {
+        let Some(host) = tab.browser.host() else {
+            return;
+        };
+        let view = host.window_handle() as id;
+        if view.is_null() {
+            return;
+        }
+        let native_view = unsafe { &*view.cast::<objc2_app_kit::NSView>() };
+        if restore_page_focus && !native_view.isHidden() {
+            host.set_focus(1);
+        }
+        let Some(parent) = (unsafe { native_view.superview() }) else {
+            return;
+        };
+        let bounds = parent.bounds();
+        let (page, top, bottom) =
+            Self::surface_bounds(bounds.size.width as f32, layout, (!peek).then_some(tab.id));
+        let y = if parent.isFlipped() { top } else { bottom };
+        let frame = objc2_foundation::NSRect::new(
+            NSPoint::new(
+                bounds.origin.x + f64::from(page.left),
+                bounds.origin.y + f64::from(y),
+            ),
+            NSSize::new(
+                f64::from(page.width),
+                (bounds.size.height - f64::from(top + bottom)).max(1.),
+            ),
+        );
+        if tab.frame == Some(frame) {
+            return;
+        }
+        if tab.frame.is_none() {
+            unsafe { view.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable) };
+            native_view.setWantsLayer(true);
+            if let Some(layer) = native_view.layer() {
+                unsafe {
+                    let _: () = objc2::msg_send![&*layer, setCornerRadius: f64::from(PAGE_RADIUS)];
+                }
+                layer.setMasksToBounds(true);
+            }
+        }
+        native_view.setFrame(frame);
+        tab.frame = Some(frame);
+    }
+
+    fn remove_browser(&mut self, tab_id: u64, focus_replacement: Option<u64>) {
+        if self
+            .activity_check
+            .as_ref()
+            .is_some_and(|check| check.tab_id == tab_id)
+        {
+            self.activity_check.take();
+        }
+        let Some(index) = self.tabs.iter().position(|tab| tab.id == tab_id) else {
+            return;
+        };
+        if self.active_tab == Some(tab_id) {
+            self.close_find();
+        }
+        let tab = self.tabs.remove(index);
+        if self.active_tab == Some(tab_id) {
+            self.focus_after_close = focus_replacement.filter(|_| tab.has_page_focus());
+            self.active_tab = None;
+        }
+        tab.lifetime.close();
+        close_embedded_browser(&tab.browser);
+        self.runtime_browsers
+            .borrow_mut()
+            .retain(|browser| browser.identifier() != tab.browser.identifier());
+    }
+
+    fn pane_tabs(&self) -> impl Iterator<Item = &BrowserTab> {
+        self.tabs
+            .iter()
+            .filter(|tab| Some(tab.id) == self.active_tab || Some(tab.id) == self.second_pane)
     }
 
     fn set_tab_visible(tab: &BrowserTab, visible: bool) {
         if let Some(view) = tab.view() {
+            if !visible && !view.isHidden() {
+                tab.sample_scroll();
+            }
             view.setHidden(!visible);
+        }
+    }
+    fn run_picture_in_picture(&mut self, tab_id: u64, mode: Mode) {
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id)
+            && let Some(registration) = picture_in_picture::run(
+                &tab.browser,
+                tab_id,
+                self.picture_in_picture_activity.clone(),
+                mode,
+            )
+        {
+            tab.picture_in_picture = Some(registration);
         }
     }
 }
@@ -462,7 +661,7 @@ impl RendererHost for CefRendererHost {
         layout: RendererLayout,
         space_id: &str,
         tab_id: u64,
-        initial_url: &str,
+        page: InitialPage<'_>,
         address: &str,
     ) -> Option<Box<dyn BrowserEngine>> {
         let RawWindowHandle::AppKit(parent) = parent else {
@@ -481,7 +680,7 @@ impl RendererHost for CefRendererHost {
             editor.set_url(address);
             self.address_editor = Some(editor);
         }
-        self.create_browser(&parent, layout, space_id, tab_id, initial_url, true)
+        self.create_browser(&parent, layout, space_id, Some(tab_id), page, true)
     }
 
     fn create_tab(
@@ -490,32 +689,131 @@ impl RendererHost for CefRendererHost {
         layout: RendererLayout,
         space_id: &str,
         tab_id: u64,
-        initial_url: &str,
+        page: InitialPage<'_>,
     ) -> Option<Box<dyn BrowserEngine>> {
         let RawWindowHandle::AppKit(parent) = parent else {
             return None;
         };
-        self.create_browser(&parent, layout, space_id, tab_id, initial_url, false)
+        self.create_browser(&parent, layout, space_id, Some(tab_id), page, false)
     }
 
-    fn activate_tab(&mut self, tab_id: u64, show_page: bool) {
+    fn open_peek(
+        &mut self,
+        parent: RawWindowHandle,
+        layout: RendererLayout,
+        space_id: &str,
+        url: &str,
+    ) -> Option<Box<dyn BrowserEngine>> {
+        let RawWindowHandle::AppKit(raw) = parent else {
+            return None;
+        };
+        if self.peek.is_some() {
+            return None;
+        }
+        let source = self.active_tab?;
+        if !self
+            .tabs
+            .iter()
+            .any(|tab| tab.id == source && tab.space_id == space_id)
+        {
+            return None;
+        }
+        let initial = InitialPage {
+            url,
+            scroll_position: None,
+        };
+        let engine = self.create_browser(&raw, layout, space_id, None, initial, false)?;
+        self.close_find();
+        for tab in self
+            .tabs
+            .iter()
+            .filter(|tab| tab.id == source || Some(tab.id) == self.second_pane)
+        {
+            Self::set_tab_visible(tab, false);
+        }
+        if let Some(peek) = &self.peek {
+            Self::set_tab_visible(peek, true);
+            if let Some(host) = peek.browser.host() {
+                host.set_focus(1);
+            }
+        }
+        self.sync_layout(parent, layout);
+        Some(engine)
+    }
+
+    fn close_peek(&mut self, show_source: bool) {
+        let Some(peek) = self.peek.take() else {
+            return;
+        };
+        let restore_focus = peek.has_page_focus();
+        peek.lifetime.close();
+        close_embedded_browser(&peek.browser);
+        self.runtime_browsers
+            .borrow_mut()
+            .retain(|browser| browser.identifier() != peek.browser.identifier());
+        self.peek_events.borrow_mut().clear();
+        if let Some(source) = self.tabs.iter().find(|tab| Some(tab.id) == self.active_tab) {
+            Self::set_tab_visible(source, show_source);
+            if show_source
+                && restore_focus
+                && !self.address_editing.get()
+                && let Some(host) = source.browser.host()
+            {
+                host.set_focus(1);
+            }
+        }
+    }
+
+    fn set_peek_visible(&self, visible: bool) {
+        if let Some(peek) = &self.peek {
+            Self::set_tab_visible(peek, visible);
+        }
+    }
+
+    fn drain_peek_events(&self) -> Vec<PeekEvent> {
+        std::mem::take(&mut *self.peek_events.borrow_mut())
+    }
+
+    fn activate_tab(&mut self, tab_id: u64, show_page: bool, second_pane: Option<(u64, bool)>) {
         if self.active_tab != Some(tab_id) || !show_page {
             self.close_find();
         }
         if self.focus_after_close != Some(tab_id) {
             self.focus_after_close = None;
         }
-        // Background browsers start hidden, so only the old and new views need updating.
+        let other_id = second_pane.map(|(id, _)| id);
         let previous = self
             .active_tab
             .filter(|id| *id != tab_id)
             .and_then(|id| self.tabs.iter().find(|tab| tab.id == id));
+        let auto_source = previous
+            .filter(|previous| {
+                show_page
+                    && second_pane.is_none()
+                    && self.second_pane.is_none()
+                    && self.picture_in_picture_activity.can_start_automatically()
+                    && self
+                        .tabs
+                        .iter()
+                        .any(|next| next.id == tab_id && next.space_id == previous.space_id)
+            })
+            .map(|tab| tab.id);
         let focus_page = previous.is_some_and(BrowserTab::has_page_focus);
-        if let Some(tab) = previous {
-            Self::set_tab_visible(tab, false);
+        for id in [self.active_tab, self.second_pane].into_iter().flatten() {
+            if id != tab_id
+                && Some(id) != other_id
+                && let Some(tab) = self.tabs.iter().find(|tab| tab.id == id)
+            {
+                Self::set_tab_visible(tab, false);
+            }
+        }
+        if let Some((id, visible)) = second_pane
+            && let Some(tab) = self.tabs.iter().find(|tab| tab.id == id)
+        {
+            Self::set_tab_visible(tab, visible && self.peek.is_none());
         }
         if let Some(tab) = self.tabs.iter().find(|tab| tab.id == tab_id) {
-            Self::set_tab_visible(tab, show_page);
+            Self::set_tab_visible(tab, show_page && self.peek.is_none());
             // A cold replacement can be selected before its native view exists.
             let focus_after_close = self.focus_after_close.take().is_some();
             if show_page
@@ -527,11 +825,68 @@ impl RendererHost for CefRendererHost {
             }
         }
         self.active_tab = Some(tab_id);
+        self.second_pane = other_id;
+        if let Some(source) = auto_source {
+            self.run_picture_in_picture(source, Mode::Automatic);
+        }
         if self.address_editing.get()
             && let Some(address) = &self.address_editor
         {
             address.raise();
         }
+    }
+
+    fn focused_second_pane(&self) -> Option<u64> {
+        let id = self.second_pane?;
+        self.tabs
+            .iter()
+            .find(|tab| tab.id == id && tab.has_page_focus())
+            .map(|tab| tab.id)
+    }
+
+    fn hide_tab_for_switcher(&mut self) -> bool {
+        self.close_find();
+        let focused = self
+            .tabs
+            .iter()
+            .find(|tab| Some(tab.id) == self.active_tab)
+            .is_some_and(BrowserTab::has_page_focus);
+        for tab in self
+            .tabs
+            .iter()
+            .filter(|tab| Some(tab.id) == self.active_tab || Some(tab.id) == self.second_pane)
+        {
+            Self::set_tab_visible(tab, false);
+        }
+        focused
+    }
+
+    fn restore_tab_focus(&self) {
+        if let Some(tab) = self.tabs.iter().find(|tab| Some(tab.id) == self.active_tab)
+            && tab.view().is_some_and(|view| !view.isHidden())
+            && let Some(host) = tab.browser.host()
+        {
+            host.set_focus(1);
+        }
+    }
+
+    fn picture_in_picture(&mut self, tab_id: u64, close_only: bool) {
+        let mode = if close_only {
+            Mode::Close
+        } else {
+            Mode::Toggle
+        };
+        self.run_picture_in_picture(tab_id, mode);
+    }
+
+    fn set_automatic_picture_in_picture(&mut self, active: bool) {
+        self.picture_in_picture_activity
+            .automatic_enabled
+            .set(active);
+    }
+
+    fn picture_in_picture_source(&self) -> Option<u64> {
+        self.picture_in_picture_activity.recent_source.get()
     }
 
     fn set_tab_audio_muted(&self, tab_id: u64, muted: bool) -> bool {
@@ -554,6 +909,10 @@ impl RendererHost for CefRendererHost {
         stable_id: &str,
         focus_replacement: Option<u64>,
     ) {
+        self.picture_in_picture_activity.closed(tab_id);
+        if self.picture_in_picture_activity.recent_source.get() == Some(tab_id) {
+            self.picture_in_picture_activity.recent_source.set(None);
+        }
         self.tab_events.borrow_mut().push((
             tab_id,
             TabEvent::Closed {
@@ -561,22 +920,68 @@ impl RendererHost for CefRendererHost {
                 stable_id: stable_id.to_owned(),
             },
         ));
-        let Some(index) = self.tabs.iter().position(|tab| tab.id == tab_id) else {
-            return;
+        self.remove_browser(tab_id, focus_replacement);
+    }
+
+    fn check_tab_activity(&mut self, tab_id: u64, space_id: &str, url: &str) -> TabSuspension {
+        let eligible = self
+            .tabs
+            .iter()
+            .find(|tab| tab.id == tab_id && tab.space_id == space_id)
+            .filter(|tab| {
+                self.active_tab != Some(tab_id)
+                    && self.second_pane != Some(tab_id)
+                    && self.picture_in_picture_source() != Some(tab_id)
+                    && tab.view().is_some_and(|view| view.isHidden())
+                    && !tab.capturing_media.get()
+                    && tab.browser.is_loading() == 0
+                    && tab.browser.can_go_back() == 0
+                    && tab.browser.can_go_forward() == 0
+            });
+        let Some(tab) = eligible else {
+            self.activity_check.take();
+            return TabSuspension::Protected;
         };
-        if self.active_tab == Some(tab_id) {
-            self.close_find();
+        let generation = tab.document_generation.get();
+        if let Some(check) = self.activity_check.as_ref()
+            && check.tab_id == tab_id
+            && check.url == url
+        {
+            let result = if check.document_generation == generation {
+                check.result()
+            } else {
+                ActivityResult::Protected
+            };
+            if matches!(result, ActivityResult::Pending) {
+                return TabSuspension::Checking;
+            }
+            self.activity_check.take();
+            return match result {
+                ActivityResult::Idle(scroll) => TabSuspension::Idle(scroll),
+                _ => TabSuspension::Protected,
+            };
         }
-        let tab = self.tabs.remove(index);
-        if self.active_tab == Some(tab_id) {
-            self.focus_after_close = focus_replacement.filter(|_| tab.has_page_focus());
-            self.active_tab = None;
+        self.activity_check =
+            ActivityCheck::start(&tab.browser, tab_id, url.to_owned(), generation);
+        if self.activity_check.is_some() {
+            TabSuspension::Checking
+        } else {
+            TabSuspension::Protected
         }
-        tab.lifetime.close();
-        close_embedded_browser(&tab.browser);
-        self.runtime_browsers
-            .borrow_mut()
-            .retain(|browser| browser.identifier() != tab.browser.identifier());
+    }
+
+    fn cancel_tab_activity_check(&mut self) {
+        self.activity_check.take();
+    }
+
+    fn suspend_tab(&mut self, tab_id: u64, url: &str) {
+        self.tab_events.borrow_mut().push((
+            tab_id,
+            TabEvent::Suspended {
+                url: url.to_owned(),
+            },
+        ));
+        self.remove_browser(tab_id, None);
     }
 
     fn release_space(&mut self, space_id: &str) {
@@ -614,73 +1019,61 @@ impl RendererHost for CefRendererHost {
         }
     }
 
+    fn sample_page_scroll(&self) {
+        for tab in self.pane_tabs() {
+            if tab.view().is_some_and(|view| !view.isHidden()) {
+                tab.sample_scroll();
+            }
+        }
+    }
+
+    fn page_scroll_pending(&self) -> bool {
+        self.pane_tabs()
+            .filter_map(|tab| tab.scroll.as_ref())
+            .any(|scroll| scroll.sample_pending())
+    }
+
+    fn scroll_position(
+        &self,
+        tab_id: u64,
+        url: &str,
+        saved: Option<ScrollPosition>,
+    ) -> Option<ScrollPosition> {
+        match self.tabs.iter().find(|tab| tab.id == tab_id) {
+            Some(tab) => tab
+                .scroll
+                .as_ref()
+                .and_then(|scroll| scroll.position_for(url)),
+            None => saved,
+        }
+    }
+
     fn sync_layout(&mut self, _: RawWindowHandle, layout: RendererLayout) {
         if let Some(search) = &self.native_find {
-            search.update();
+            search.update(layout.page_top);
         }
         let restore_page_focus = self
             .address_editor
             .as_ref()
             .is_some_and(|address| address.update_layout(layout));
-        let Some(tab) = self
-            .tabs
-            .iter_mut()
-            .find(|tab| Some(tab.id) == self.active_tab)
-        else {
-            return;
-        };
-        let Some(host) = tab.browser.host() else {
-            return;
-        };
-        let view = host.window_handle() as id;
-        if view.is_null() {
-            return;
-        }
-        let native_view = unsafe { &*view.cast::<objc2_app_kit::NSView>() };
-        if restore_page_focus
-            && !native_view.isHidden()
+        let active = self.active_tab;
+        let second_pane = self.second_pane;
+        let restore_focus = restore_page_focus
             && !self
                 .native_find
                 .as_ref()
                 .is_some_and(NativeFind::is_visible)
+            && self.peek.is_none();
+        for tab in self
+            .tabs
+            .iter_mut()
+            .filter(|tab| Some(tab.id) == active || Some(tab.id) == second_pane)
         {
-            host.set_focus(1);
+            Self::resize_browser(tab, layout, false, restore_focus && Some(tab.id) == active);
         }
-        let Some(parent) = (unsafe { native_view.superview() }) else {
-            return;
-        };
-        let bounds = parent.bounds();
-        let page = ChromeLayout::new(bounds.size.width as f32, layout.sidebar_width).page;
-        let y = if parent.isFlipped() {
-            TOOLBAR_HEIGHT
-        } else {
-            PAGE_INSET
-        };
-        let frame = objc2_foundation::NSRect::new(
-            NSPoint::new(
-                bounds.origin.x + f64::from(page.left),
-                bounds.origin.y + f64::from(y),
-            ),
-            NSSize::new(
-                f64::from(page.width),
-                (bounds.size.height - f64::from(TOOLBAR_HEIGHT + PAGE_INSET)).max(1.),
-            ),
-        );
-        if tab.frame == Some(frame) {
-            return;
+        if let Some(peek) = &mut self.peek {
+            Self::resize_browser(peek, layout, true, false);
         }
-        if tab.frame.is_none() {
-            unsafe { view.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable) };
-            native_view.setWantsLayer(true);
-            if let Some(layer) = native_view.layer() {
-                unsafe {
-                    let _: () = objc2::msg_send![&*layer, setCornerRadius: f64::from(PAGE_RADIUS)];
-                }
-                layer.setMasksToBounds(true);
-            }
-        }
-        native_view.setFrame(frame);
-        tab.frame = Some(frame);
     }
 
     fn focus_address(&self, candidates: Vec<AddressCandidate>, tabs_only: bool) {
@@ -697,7 +1090,7 @@ impl RendererHost for CefRendererHost {
             .map_or(0, AddressEditor::extra_rows)
     }
 
-    fn focus_find(&mut self, parent: RawWindowHandle) {
+    fn focus_find(&mut self, parent: RawWindowHandle, page_top: f32) {
         let RawWindowHandle::AppKit(parent) = parent else {
             return;
         };
@@ -713,7 +1106,7 @@ impl RendererHost for CefRendererHost {
                 mtm,
             )
         });
-        search.focus(&tab.browser);
+        search.focus(&tab.browser, page_top);
     }
 
     fn step_find(&self, forward: bool) {
@@ -739,6 +1132,7 @@ impl RendererHost for CefRendererHost {
     }
 
     fn detach_session(&mut self) {
+        self.close_peek(false);
         self.close_find();
         self.native_find.take();
         self.address_editor.take();
@@ -751,6 +1145,7 @@ impl RendererHost for CefRendererHost {
         self.space_contexts.clear();
         self.context_retry_after.clear();
         self.active_tab = None;
+        self.second_pane = None;
         self.focus_after_close = None;
     }
 }

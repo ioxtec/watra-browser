@@ -3,12 +3,12 @@
 
 use super::{BrowserShell, address_display, maximum_sidebar_width};
 use crate::{
-    address_layout::{BAR_HEIGHT, BAR_TOP, ChromeLayout, TOOLBAR_HEIGHT},
+    address_layout::{BAR_HEIGHT, BAR_TOP, ChromeLayout},
     diagnostics,
-    platform::macos::address_editor::reduce_motion,
+    platform::macos::{address_editor::reduce_motion, native_tab_switcher::NativeTabSwitcher},
     session_store::MIN_SIDEBAR_WIDTH,
 };
-use gpui::{App, Timer, WindowHandle};
+use gpui::{App, Timer, WindowHandle, point, px};
 use objc2_app_kit::{NSCursor, NSEvent, NSView};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{cell::Cell, rc::Rc, time::Duration};
@@ -19,6 +19,10 @@ pub(crate) fn spawn(
     quitting: Rc<Cell<bool>>,
 ) {
     cx.spawn(async move |cx| {
+        let tab_switcher = browser_window
+            .update(cx, |_, window, _| NativeTabSwitcher::attach(window))
+            .ok()
+            .flatten();
         let mut was_pressed = false;
         let mut next_motion_check = std::time::Instant::now();
         loop {
@@ -42,6 +46,12 @@ pub(crate) fn spawn(
                     redraw = true;
                 }
 
+                redraw |= shell.update_peek_events();
+                if let Some(switcher) = &tab_switcher {
+                    for action in switcher.drain() {
+                        redraw |= shell.handle_switcher_key(action, window);
+                    }
+                }
                 redraw |= shell.flush_address_action(window);
                 shell.initialize_renderer(window);
                 redraw |= shell.update_space_storage_issue();
@@ -58,10 +68,12 @@ pub(crate) fn spawn(
                 {
                     let view = unsafe { &*handle.ns_view.as_ptr().cast::<NSView>() };
                     if let Some(native_window) = view.window() {
-                        let left_pressed = NSEvent::pressedMouseButtons() & 1 != 0;
+                        let buttons = NSEvent::pressedMouseButtons();
+                        let left_pressed = buttons & 1 != 0;
                         let pressed = left_pressed && !was_pressed;
                         was_pressed = left_pressed;
                         if native_window.isKeyWindow() {
+                            redraw |= shell.activate_focused_split_pane(window);
                             let mouse = native_window.mouseLocationOutsideOfEventStream();
                             let position = view.convertPoint_fromView(
                                 objc2_foundation::NSPoint::new(mouse.x, mouse.y),
@@ -74,6 +86,11 @@ pub(crate) fn spawn(
                             } else {
                                 (bounds.origin.y + bounds.size.height - position.y) as f32
                             };
+                            shell.update_tab_hover(
+                                native_window,
+                                point(px(x), px(y)),
+                                buttons != 0,
+                            );
                             redraw |= track_pointer(
                                 shell,
                                 x,
@@ -84,6 +101,12 @@ pub(crate) fn spawn(
                                 pressed,
                             );
                         } else {
+                            shell.tab_hover.clear();
+                            redraw |= shell.track_split_resize(
+                                0.,
+                                f32::from(window.viewport_size().width),
+                                false,
+                            );
                             redraw |= shell.resizing_sidebar
                                 || shell.divider_hovered
                                 || shell.address_hovered;
@@ -147,7 +170,7 @@ fn update_page_chrome(shell: &mut BrowserShell) -> bool {
             } else {
                 address_display::location_label(&raw)
             };
-            shell.update_active_tab_title(title);
+            shell.update_active_tab_location_title(&raw, title);
             shell.address_url = display_url;
             redraw = true;
         }
@@ -171,9 +194,10 @@ fn track_pointer(
 ) -> bool {
     let sidebar_width = shell.visible_sidebar_width(width);
     let chrome = ChromeLayout::new(width, sidebar_width);
-    let in_bar = (chrome.bar.left..=chrome.bar.right()).contains(&x)
+    let in_bar = !shell.focus_mode
+        && (chrome.bar.left..=chrome.bar.right()).contains(&x)
         && (BAR_TOP..=BAR_TOP + BAR_HEIGHT).contains(&y);
-    let mut redraw = false;
+    let mut redraw = shell.track_split_resize(x, width, left_pressed);
     if shell.address_editing.get() && pressed && !shell.address_focus_pending {
         let editor = chrome.editor(1., shell.renderer.address_extra_rows());
         let in_editor = (editor.horizontal.left..=editor.horizontal.right()).contains(&x)
@@ -196,9 +220,10 @@ fn track_pointer(
     }
 
     let was_resize_cursor = shell.divider_hovered || shell.resizing_sidebar;
-    let hovered = shell.sidebar_open
+    let hovered = !shell.focus_mode
+        && shell.sidebar_open
         && shell.sidebar_progress == 1.
-        && (TOOLBAR_HEIGHT..height).contains(&y)
+        && (shell.page_top()..height).contains(&y)
         && (x - sidebar_width).abs() <= 5.;
     if shell.divider_hovered != hovered {
         shell.divider_hovered = hovered;
