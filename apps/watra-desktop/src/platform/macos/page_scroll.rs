@@ -26,7 +26,6 @@ pub(super) struct PageScroll {
     position: RefCell<Option<(String, ScrollPosition)>>,
     settling_until: Cell<Option<Instant>>,
     pending: RefCell<Option<Sample>>,
-    next_id: Cell<i32>,
     loaded: Cell<bool>,
 }
 
@@ -40,7 +39,6 @@ impl PageScroll {
             position: RefCell::new(None),
             settling_until: Cell::new(None),
             pending: RefCell::new(None),
-            next_id: Cell::new(1),
             loaded: Cell::new(false),
         }
     }
@@ -132,19 +130,15 @@ impl PageScroll {
             };
             let _ = registration.set(observer);
         }
-        let id = self.next_id.get();
-        self.next_id.set(id.checked_add(1).unwrap_or(1));
-        self.pending.replace(Some(Sample {
+        // CEF allocates IDs for all DevTools users of this browser, including other observers.
+        // This is a local call. It does not open a DevTools window or listener.
+        let id =
+            host.execute_dev_tools_method(0, Some(&CefString::from("Page.getLayoutMetrics")), None);
+        self.pending.replace((id != 0).then_some(Sample {
             id,
             url,
             requested_at: now,
         }));
-        // This is a local CEF call. It does not open a DevTools window or listener.
-        if host.execute_dev_tools_method(id, Some(&CefString::from("Page.getLayoutMetrics")), None)
-            == 0
-        {
-            self.pending.take();
-        }
     }
 
     fn observed(&self, browser: &Browser, message_id: i32, result: Option<&[u8]>) {
