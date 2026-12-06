@@ -12,14 +12,16 @@
             font-family: ui-monospace, Menlo, Monaco, Consolas, monospace !important;
             text-shadow: 0 0 .28em #f79b4538 !important;
         }
+        :root :where(dialog, [role="dialog"], [role="alertdialog"], [aria-modal="true"]) {
+            background-color: #1c120a !important;
+        }
         :root :where(a, a *) { color: #ffdf9e !important; }
         :root :where(a[href]) { text-decoration: underline !important; }
         :root :where(button, input, select, textarea) {
             background-color: #24170c !important;
             border-color: #7d5429 !important;
         }
-        :root :where(img) { opacity: 0 !important; }
-        :root :where(svg, canvas, video, iframe) { filter: grayscale(1) sepia(1) !important; }
+        :root :where(img, svg, canvas, video, iframe) { filter: grayscale(1) sepia(.9) !important; }
     `);
 
     const host = document.createElement("div");
@@ -56,12 +58,7 @@
             white-space: pre;
             font: 10px/1.12 ui-monospace, Menlo, Monaco, Consolas, monospace;
         }
-        pre.fallback {
-            white-space: pre-wrap;
-            overflow-wrap: anywhere;
-            font-size: 11px;
-            padding: .3em;
-        }
+        pre[hidden] { display: none; }
     `);
     layer.adoptedStyleSheets = [overlay];
     host.setAttribute("aria-hidden", "true");
@@ -76,6 +73,9 @@
     const canvas = document.createElement("canvas");
     const context = canvas.getContext("2d", { willReadFrequently: true });
     let pending = 0;
+    let capture = null;
+    let captureSequence = 0;
+    let disposed = false;
 
     function schedule() {
         if (!pending) pending = requestAnimationFrame(draw);
@@ -96,13 +96,21 @@
         schedule();
     });
 
+    function isAdFrame(node) {
+        return node instanceof HTMLIFrameElement && (
+            node.id.startsWith("google_ads_iframe_") ||
+            /\b(?:advertisement|reklama)\b/i.test(node.title + " " + (node.getAttribute("aria-label") ?? ""))
+        );
+    }
+
     function visit(node, callback) {
         if (node.nodeType !== Node.ELEMENT_NODE) return;
-        if (node instanceof HTMLImageElement) callback(node);
-        for (const image of node.querySelectorAll("img")) callback(image);
+        if (node.matches("img, iframe")) callback(node);
+        for (const candidate of node.querySelectorAll("img, iframe")) callback(candidate);
     }
 
     function watch(image) {
+        if (image instanceof HTMLIFrameElement && !isAdFrame(image)) return;
         if (!image.isConnected || watched.has(image) || watched.size >= MAX_OBSERVED_IMAGES) return;
         watched.add(image);
         intersection.observe(image);
@@ -119,6 +127,7 @@
         for (const record of records) {
             for (const node of record.removedNodes) visit(node, forget);
             for (const node of record.addedNodes) visit(node, watch);
+            if (record.type === "attributes" && isAdFrame(record.target)) watch(record.target);
         }
         schedule();
     });
@@ -126,20 +135,31 @@
         subtree: true,
         childList: true,
         attributes: true,
-        attributeFilter: ["class", "style", "hidden", "src", "srcset", "sizes", "alt", "width", "height"],
+        attributeFilter: ["class", "style", "hidden", "src", "srcset", "sizes", "alt", "width", "height", "title", "aria-label", "id"],
     });
     visit(document.documentElement, watch);
 
     const events = new AbortController();
     const options = { capture: true, passive: true, signal: events.signal };
-    for (const event of ["scroll", "resize", "load", "error", "transitionend", "animationend"]) {
+    for (const event of ["scroll", "resize", "error", "pointerover", "pointerout", "transitionend", "animationend"]) {
         window.addEventListener(event, schedule, options);
     }
+    window.addEventListener("load", event => {
+        if (isAdFrame(event.target)) {
+            const entry = entries.get(event.target);
+            if (entry) entry.frameRevision = (entry.frameRevision ?? 0) + 1;
+        }
+        schedule();
+    }, options);
 
     return {
         host,
         mode: "ascii",
+        captureRequest,
+        acceptCapture,
         dispose() {
+            disposed = true;
+            capture = null;
             if (pending) cancelAnimationFrame(pending);
             resize.disconnect();
             intersection.disconnect();
@@ -157,13 +177,16 @@
         const active = new Map();
         for (const image of visible) {
             if (active.size >= MAX_VISIBLE_IMAGES) break;
-            if (!image.isConnected || !image.checkVisibility({ visibilityProperty: true })) continue;
+            if (!image.isConnected || !image.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+            if (image instanceof HTMLIFrameElement && !isAdFrame(image)) continue;
             const rect = image.getBoundingClientRect();
-            if (rect.width < 5 || rect.height < 5) continue;
+            if (rect.width < 18 || rect.height < 14) continue;
             const clip = clippedBox(image, rect, viewport);
             if (!clip) continue;
+            const mask = visibleCells(image, rect, clip);
+            if (!mask) continue;
             const { objectFit, objectPosition, borderRadius } = getComputedStyle(image);
-            active.set(image, { rect, clip, objectFit, objectPosition, borderRadius });
+            active.set(image, { rect, clip, mask, objectFit, objectPosition, borderRadius });
         }
         // Read page geometry before changing the shadow overlay.
         for (const [image, geometry] of active) paint(image, viewport, geometry);
@@ -196,43 +219,148 @@
         return [top - rect.top, rect.right - right, rect.bottom - bottom, left - rect.left];
     }
 
+    function visibleCells(image, rect, clip) {
+        const [top, right, bottom, left] = clip;
+        const width = rect.width - left - right;
+        const height = rect.height - top - bottom;
+        const columns = Math.min(12, Math.ceil(width / 28));
+        const rows = Math.min(9, Math.ceil(height / 24));
+        const cells = [];
+        let coverage = "";
+        for (let row = 0; row < rows; row++) {
+            const y = top + row * height / rows;
+            const yEnd = top + (row + 1) * height / rows;
+            for (let column = 0; column < columns; column++) {
+                const x = left + column * width / columns;
+                const xEnd = left + (column + 1) * width / columns;
+                const front = document.elementFromPoint(rect.left + (x + xEnd) / 2, rect.top + (y + yEnd) / 2);
+                // Keep overlaid headlines, menus and other foreground content above the art.
+                const clear = front?.contains(image);
+                coverage += clear ? "1" : "0";
+                if (clear) cells.push([x, y, xEnd, yEnd]);
+            }
+        }
+        if (!cells.length) return null;
+        return { cells, coverage, full: cells.length === rows * columns };
+    }
+
+    function cropBox(rect, [top, right, bottom, left]) {
+        return {
+            left: rect.left + left,
+            top: rect.top + top,
+            width: rect.width - left - right,
+            height: rect.height - top - bottom,
+        };
+    }
+
+    function grid(rect) {
+        const font = Math.max(6, Math.min(20, Math.max(rect.width / 57.6, rect.height / 60.48)));
+        return {
+            font,
+            columns: Math.max(1, Math.min(96, Math.floor(rect.width / (font * .6)))),
+            rows: Math.max(1, Math.min(54, Math.floor(rect.height / (font * 1.12)))),
+        };
+    }
+
     function paint(image, viewport, geometry) {
         const { rect, clip, objectFit, objectPosition, borderRadius } = geometry;
         let entry = entries.get(image);
         if (!entry) {
             const art = document.createElement("pre");
+            art.hidden = true;
             layer.append(art);
             entry = { art };
             entries.set(image, entry);
         }
-        const { art } = entry;
-        const font = Math.max(6, Math.min(20, Math.max(rect.width / 57.6, rect.height / 60.48)));
-        const columns = Math.max(1, Math.min(96, Math.floor(rect.width / (font * .6))));
-        const rows = Math.max(1, Math.min(54, Math.floor(rect.height / (font * 1.12))));
-        const alt = (image.getAttribute("alt") ?? "").trim().slice(0, 250);
         const signature = [
-            image.currentSrc, image.complete, image.naturalWidth, image.naturalHeight,
-            columns, rows, objectFit, objectPosition, rect.width, rect.height, alt,
-        ];
-        if (!entry.signature || signature.some((part, index) => part !== entry.signature[index])) {
+            image.currentSrc ?? image.src, image.complete, image.naturalWidth, image.naturalHeight,
+            objectFit, objectPosition, rect.width, rect.height, entry.frameRevision,
+        ].join("|");
+        if (signature !== entry.signature) {
             entry.signature = signature;
-            const text = imageToAscii(image, geometry, columns, rows);
-            art.textContent = text ?? (alt ? `[ ${alt} ]` : "[ IMG ]");
-            art.classList.toggle("fallback", text === null);
+            entry.local = readImage(image, geometry);
+            entry.remote = null;
         }
+        const region = cropBox(rect, clip);
+        const captureKey = [signature, geometry.mask.coverage, ...clip.map(Math.round)].join("|");
+        entry.geometry = { ...geometry, region, captureKey };
+        const content = entry.local ?? (entry.remote?.key === captureKey ? entry.remote.content : null);
+        const { art } = entry;
+        art.hidden = !content;
+        if (!content) return;
+        const box = entry.local ? rect : region;
+        const offsetX = box.left - rect.left;
+        const offsetY = box.top - rect.top;
+        let path;
+        if (geometry.mask.full) {
+            path = entry.local ? "inset(" + clip.map(value => value + "px").join(" ") + ")" : "inset(0)";
+        } else {
+            const corners = geometry.mask.cells.map(([x, y, xEnd, yEnd]) => {
+                return "M" + (x - offsetX) + " " + (y - offsetY)
+                    + "H" + (xEnd - offsetX) + "V" + (yEnd - offsetY) + "H" + (x - offsetX) + "Z";
+            });
+            path = 'path("' + corners.join("") + '")';
+        }
+        if (art.textContent !== content.text) art.textContent = content.text;
+        art.dataset.terminalImage = entry.local ? "local" : "compositor";
         Object.assign(art.style, {
-            left: `${rect.left - viewport.left}px`,
-            top: `${rect.top - viewport.top}px`,
-            width: `${rect.width}px`,
-            height: `${rect.height}px`,
-            clipPath: `inset(${clip.map(value => `${value}px`).join(" ")})`,
+            left: (box.left - viewport.left) + "px",
+            top: (box.top - viewport.top) + "px",
+            width: box.width + "px",
+            height: box.height + "px",
+            clipPath: path,
             borderRadius,
-            fontSize: art.classList.contains("fallback") ? "" : `${font}px`,
+            fontSize: content.font + "px",
         });
     }
 
-    function imageToAscii(image, geometry, columns, rows) {
-        if (!context || !image.complete || !image.naturalWidth || !image.naturalHeight) return null;
+    function captureRequest() {
+        if (disposed || document.visibilityState !== "visible") return null;
+        const targets = [];
+        for (const [image, entry] of entries) {
+            if (entry.local || (!isAdFrame(image) && (!image.complete || !image.naturalWidth))) continue;
+            const { rect, region, captureKey } = entry.geometry;
+            if (entry.remote?.key === captureKey || region.width < 16 || region.height < 12) continue;
+            targets.push({ image, entry, rect, region, captureKey });
+        }
+        if (!targets.length) return null;
+        const id = ++captureSequence;
+        capture = { id, targets, width: innerWidth, height: innerHeight, x: scrollX, y: scrollY };
+        return id;
+    }
+
+    async function acceptCapture(token, data) {
+        const request = capture;
+        if (disposed || request?.id !== token || document.visibilityState !== "visible") return;
+        capture = null;
+        let bitmap;
+        try {
+            // Decode in the isolated world without creating an image URL or sending any request.
+            const bytes = Uint8Array.fromBase64(data);
+            bitmap = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
+            if (disposed || document.visibilityState !== "visible"
+                || request.width !== innerWidth || request.height !== innerHeight
+                || request.x !== scrollX || request.y !== scrollY) return;
+            const sx = bitmap.width / request.width;
+            const sy = bitmap.height / request.height;
+            for (const { image, entry, rect, region, captureKey } of request.targets) {
+                if (entries.get(image) !== entry || entry.geometry.captureKey !== captureKey) continue;
+                const current = image.getBoundingClientRect();
+                if (Math.abs(current.left - rect.left) > 1 || Math.abs(current.top - rect.top) > 1) continue;
+                const size = grid(region);
+                const content = sample(size, (columns, rows) => {
+                    context.drawImage(bitmap, region.left * sx, region.top * sy, region.width * sx, region.height * sy, 0, 0, columns, rows);
+                });
+                if (content) entry.remote = { key: captureKey, content };
+            }
+            schedule();
+        } finally {
+            bitmap?.close();
+        }
+    }
+
+    function readImage(image, geometry) {
+        if (!image.complete || !image.naturalWidth || !image.naturalHeight) return null;
         const { rect, objectFit, objectPosition } = geometry;
         const scaleX = rect.width / image.naturalWidth;
         const scaleY = rect.height / image.naturalHeight;
@@ -253,12 +381,19 @@
         const x = position(horizontal, rect.width - width);
         const y = position(vertical, rect.height - height);
 
+        return sample(grid(rect), (columns, rows) => {
+            context.drawImage(image, x * columns / rect.width, y * rows / rect.height,
+                width * columns / rect.width, height * rows / rect.height);
+        });
+    }
+
+    function sample({ font, columns, rows }, render) {
+        if (!context) return null;
         // Resetting the canvas also clears any origin taint from the previous image.
         canvas.width = columns;
         canvas.height = rows;
         try {
-            context.drawImage(image, x * columns / rect.width, y * rows / rect.height,
-                width * columns / rect.width, height * rows / rect.height);
+            render(columns, rows);
             const { data } = context.getImageData(0, 0, columns, rows);
             const ramp = " .:-=+*#%@";
             const result = [];
@@ -272,9 +407,9 @@
                 }
                 result.push(line);
             }
-            return result.join("\n");
+            return { text: result.join("\n"), font };
         } catch {
-            // Chromium does not allow reading pixels from an origin-tainted canvas.
+            // An origin-tainted canvas is handled by compositor sampling.
             return null;
         }
     }
