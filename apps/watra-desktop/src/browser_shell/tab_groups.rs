@@ -58,6 +58,7 @@ impl GroupChange {
                     space
                         .recently_closed
                         .iter_mut()
+                        .chain(&mut space.archived_tabs)
                         .map(|tab| &mut tab.group_id),
                 );
                 for group_id in memberships {
@@ -108,6 +109,7 @@ impl BrowserShell {
         let groups = space.tab_groups.clone();
         let memberships: Vec<_> = space.tabs.iter().map(|tab| tab.group_id.clone()).collect();
         let recently_closed = space.recently_closed.clone();
+        let archived_tabs = space.archived_tabs.clone();
         if let Some(store) = &self.session_store
             && let Err(error) = store.write_now(|store| store.save(session))
         {
@@ -118,6 +120,7 @@ impl BrowserShell {
         self.session_save_error = None;
         self.tab_groups = groups;
         self.recently_closed = recently_closed;
+        self.archived_tabs = archived_tabs;
         for (tab, group) in self.tabs.iter_mut().zip(memberships) {
             tab.group_id = group;
         }

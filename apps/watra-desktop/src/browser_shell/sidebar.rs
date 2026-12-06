@@ -11,6 +11,7 @@ use gpui::{prelude::*, *};
 use std::time::Duration;
 
 mod active_tab;
+mod archive;
 pub(super) mod groups;
 mod pinned;
 
@@ -84,18 +85,22 @@ pub(super) fn render(
                                     .py_2(),
                                 )
                             })
-                            .child(div().id("tab-list").flex_1().min_h(px(0.)).when(
-                                !shell.top_tabs,
-                                |list| {
-                                    list.overflow_y_scroll()
-                                        .track_scroll(&shell.tab_list_scroll.handle)
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(3.))
-                                        .children(pinned::render(shell, full_width - 20., cx))
-                                        .children(groups::rows(shell, cx))
-                                },
-                            ))
+                            .child(
+                                div()
+                                    .id("tab-list")
+                                    .flex_1()
+                                    .min_h(px(0.))
+                                    .overflow_y_scroll()
+                                    .track_scroll(&shell.tab_list_scroll.handle)
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(3.))
+                                    .when(!shell.top_tabs, |list| {
+                                        list.children(pinned::render(shell, full_width - 20., cx))
+                                            .children(groups::rows(shell, cx))
+                                    })
+                                    .children(archive::render(shell, cx)),
+                            )
                             .children(
                                 storage_issue
                                     .filter(|_| has_page)

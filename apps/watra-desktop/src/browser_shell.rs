@@ -24,6 +24,7 @@ mod toolbar;
 pub(crate) use page_link::LinkFormat;
 #[cfg(target_os = "macos")]
 pub(crate) use sidebar_tracking::spawn as start_pointer_tracking;
+use tab_closing::TabRestore;
 pub(crate) use tab_order::TabMoveDirection;
 
 use crate::{
@@ -82,6 +83,7 @@ struct BrowserSpace {
     tabs: Vec<BrowserTab>,
     recently_closed: Vec<SavedClosedTab>,
     tab_groups: Vec<SavedTabGroup>,
+    archived_tabs: Vec<SavedClosedTab>,
     tab_list_scroll: sidebar::TabListScroll,
 }
 
@@ -96,6 +98,7 @@ impl From<&SavedSpace> for BrowserSpace {
             tabs: saved.tabs.iter().map(BrowserTab::from).collect(),
             recently_closed: saved.recently_closed.clone(),
             tab_groups: saved.tab_groups.clone(),
+            archived_tabs: saved.archived_tabs.clone(),
             tab_list_scroll: sidebar::TabListScroll::default(),
         }
     }
@@ -207,8 +210,10 @@ pub(crate) struct BrowserShell {
     address_editor_url: String,
     pending_address_action: Rc<RefCell<Option<AddressAction>>>,
     pub(crate) tabs: Vec<BrowserTab>,
+    archive_open: bool,
     recently_closed: Vec<SavedClosedTab>,
     tab_groups: Vec<SavedTabGroup>,
+    archived_tabs: Vec<SavedClosedTab>,
     pub(crate) active_tab: u64,
     peek: Option<peek::Peek>,
     split_view: Option<SplitView>,
@@ -324,6 +329,8 @@ impl BrowserShell {
             tabs,
             recently_closed: space.recently_closed.clone(),
             tab_groups: space.tab_groups.clone(),
+            archived_tabs: space.archived_tabs.clone(),
+            archive_open: false,
             active_tab: space.active_tab_id,
             peek: None,
             split_view: space.split_view,
@@ -766,7 +773,7 @@ impl BrowserShell {
         }
     }
 
-    fn open_tab(&mut self, window: &Window, url: Option<&str>, closed_index: Option<usize>) {
+    fn open_tab(&mut self, window: &Window, url: Option<&str>, restore: Option<TabRestore>) {
         if self.tabs.len() >= MAX_TABS_PER_SPACE {
             crate::diagnostics::event("tab.create.limit_reached");
             return;
@@ -779,7 +786,16 @@ impl BrowserShell {
             crate::diagnostics::event("tab.create.id_exhausted");
             return;
         };
-        let closed = closed_index.map(|index| &self.recently_closed[index]);
+        let closed = match restore {
+            Some(TabRestore::RecentlyClosed(index)) => self.recently_closed.get(index),
+            Some(TabRestore::Archived(index)) => self.archived_tabs.get(index),
+            None => None,
+        };
+        if restore.is_some() && closed.is_none() {
+            return;
+        }
+        let restored_url = closed.map(|tab| tab.url.clone());
+        let url = restored_url.as_deref().or(url);
         let tab = self.new_tab_record(id, url, closed);
         let expanded_group = tab.group_id.as_ref().and_then(|id| {
             self.tab_groups
@@ -806,8 +822,14 @@ impl BrowserShell {
                 space.tabs[current_index].title.clone_from(title);
             }
             space.tabs.insert(insertion_index, tab.clone());
-            if let Some(index) = closed_index {
-                space.recently_closed.remove(index);
+            match restore {
+                Some(TabRestore::RecentlyClosed(index)) => {
+                    space.recently_closed.remove(index);
+                }
+                Some(TabRestore::Archived(index)) => {
+                    space.archived_tabs.remove(index);
+                }
+                None => {}
             }
             if let Some(index) = expanded_group {
                 space.tab_groups[index].collapsed = false;
@@ -828,8 +850,15 @@ impl BrowserShell {
         }
         self.next_tab_id = next_tab_id;
         self.tabs.insert(insertion_index, BrowserTab::from(&tab));
-        if let Some(index) = closed_index {
-            self.recently_closed.remove(index);
+        match restore {
+            Some(TabRestore::RecentlyClosed(index)) => {
+                self.recently_closed.remove(index);
+            }
+            Some(TabRestore::Archived(index)) => {
+                self.archived_tabs.remove(index);
+                self.archive_open = !self.archived_tabs.is_empty();
+            }
+            None => {}
         }
         if let Some(index) = expanded_group {
             self.tab_groups[index].collapsed = false;
@@ -1031,6 +1060,7 @@ impl BrowserShell {
             tabs: vec![self.new_tab_record(id, None, None)],
             recently_closed: Vec::new(),
             tab_groups: Vec::new(),
+            archived_tabs: Vec::new(),
         };
         // A persistent CEF directory must have a Space ID that is already on disk.
         if let Some(store) = &self.session_store
@@ -1152,6 +1182,7 @@ impl BrowserShell {
                     target.recently_closed,
                 ),
                 tab_groups: std::mem::replace(&mut self.tab_groups, target.tab_groups),
+                archived_tabs: std::mem::replace(&mut self.archived_tabs, target.archived_tabs),
                 tab_list_scroll: std::mem::replace(
                     &mut self.tab_list_scroll,
                     target.tab_list_scroll,
@@ -1159,6 +1190,7 @@ impl BrowserShell {
             },
         );
         self.split_drag_origin = None;
+        self.archive_open = false;
         *self.navigation_core.borrow_mut() = self.tabs[tab_index].session.take();
         if self.space_appearance_save_failed() {
             self.session_save_error = None;
@@ -1607,7 +1639,8 @@ impl BrowserShell {
                           split_view: Option<SplitView>,
                           tabs: &[BrowserTab],
                           recently_closed: &[SavedClosedTab],
-                          tab_groups: &[SavedTabGroup]| SavedSpace {
+                          tab_groups: &[SavedTabGroup],
+                          archived_tabs: &[SavedClosedTab]| SavedSpace {
             id: id.to_owned(),
             name: name.to_owned(),
             appearance,
@@ -1643,6 +1676,7 @@ impl BrowserShell {
                 .collect(),
             recently_closed: recently_closed.to_vec(),
             tab_groups: tab_groups.to_vec(),
+            archived_tabs: archived_tabs.to_vec(),
         };
         let spaces = self
             .space_order
@@ -1658,6 +1692,7 @@ impl BrowserShell {
                         &self.tabs,
                         &self.recently_closed,
                         &self.tab_groups,
+                        &self.archived_tabs,
                     ))
                 } else {
                     self.inactive_spaces
@@ -1673,6 +1708,7 @@ impl BrowserShell {
                                 &space.tabs,
                                 &space.recently_closed,
                                 &space.tab_groups,
+                                &space.archived_tabs,
                             )
                         })
                 }

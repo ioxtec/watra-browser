@@ -1,9 +1,48 @@
 use super::{BrowserShell, BrowserTab, is_web_url, new_tab};
-use crate::session_store::{MAX_RECENTLY_CLOSED_TABS, SavedClosedTab};
+use crate::session_store::{MAX_ARCHIVED_TABS, MAX_RECENTLY_CLOSED_TABS, SavedClosedTab};
 use gpui::Window;
 
+#[derive(Clone, Copy)]
+pub(super) enum TabRestore {
+    RecentlyClosed(usize),
+    Archived(usize),
+}
+
 impl BrowserShell {
+    pub(crate) fn archive_active_tab(&mut self, window: &Window) {
+        let Some(tab) = self.tabs.iter().find(|tab| tab.id == self.active_tab) else {
+            return;
+        };
+        if tab.pinned_url.is_some() {
+            self.session_save_error = Some("tab-archive-unpin");
+            return;
+        }
+        let Some(record) = self.closed_tab_record(tab) else {
+            self.session_save_error = Some("tab-archive-page-required");
+            return;
+        };
+        if self.archived_tabs.len() >= MAX_ARCHIVED_TABS {
+            self.session_save_error = Some("tab-archive-full");
+            return;
+        }
+        self.remove_tab(tab.id, window, Some(record));
+    }
+
+    pub(super) fn restore_archived_tab(&mut self, stable_id: &str, window: &Window) {
+        if let Some(index) = self
+            .archived_tabs
+            .iter()
+            .position(|tab| tab.id == stable_id)
+        {
+            self.open_tab(window, None, Some(TabRestore::Archived(index)));
+        }
+    }
+
     pub(crate) fn close_tab(&mut self, tab_id: u64, window: &Window) {
+        self.remove_tab(tab_id, window, None);
+    }
+
+    fn remove_tab(&mut self, tab_id: u64, window: &Window, archived: Option<SavedClosedTab>) {
         self.dismiss_tab_switcher();
         let Some(index) = self.tabs.iter().position(|tab| tab.id == tab_id) else {
             return;
@@ -40,12 +79,16 @@ impl BrowserShell {
         } else {
             self.active_tab
         };
-        let recently_closed = self.closed_tab_record(&self.tabs[index]).map(|closed| {
-            let mut tabs = self.recently_closed.clone();
-            tabs.insert(0, closed);
-            tabs.truncate(MAX_RECENTLY_CLOSED_TABS);
-            tabs
-        });
+        let recently_closed = archived
+            .is_none()
+            .then(|| self.closed_tab_record(&self.tabs[index]))
+            .flatten()
+            .map(|closed| {
+                let mut tabs = self.recently_closed.clone();
+                tabs.insert(0, closed);
+                tabs.truncate(MAX_RECENTLY_CLOSED_TABS);
+                tabs
+            });
         self.session_save_error = None;
         if let Some(store) = &self.session_store {
             let mut session = self.saved_session();
@@ -58,8 +101,15 @@ impl BrowserShell {
             if let Some(tabs) = &recently_closed {
                 space.recently_closed.clone_from(tabs);
             }
+            if let Some(tab) = &archived {
+                space.archived_tabs.insert(0, tab.clone());
+            }
             if let Err(error) = store.write_now(|store| store.save(session)) {
-                self.session_save_error = Some("tab-close-save-failed");
+                self.session_save_error = Some(if archived.is_some() {
+                    "tab-archive-save-failed"
+                } else {
+                    "tab-close-save-failed"
+                });
                 crate::diagnostics::event(&format!("tab.close.save_failed={error}"));
                 return;
             }
@@ -81,6 +131,9 @@ impl BrowserShell {
         self.favicons.borrow_mut().remove(&tab_id);
         if let Some(tabs) = recently_closed {
             self.recently_closed = tabs;
+        }
+        if let Some(tab) = archived {
+            self.archived_tabs.insert(0, tab);
         }
         if let Some(tab) = &replacement {
             self.tabs.push(BrowserTab::from(tab));
@@ -208,8 +261,6 @@ impl BrowserShell {
     }
 
     pub(super) fn reopen_closed_tab(&mut self, index: usize, window: &Window) {
-        if let Some(url) = self.recently_closed.get(index).map(|tab| tab.url.clone()) {
-            self.open_tab(window, Some(&url), Some(index));
-        }
+        self.open_tab(window, None, Some(TabRestore::RecentlyClosed(index)));
     }
 }
