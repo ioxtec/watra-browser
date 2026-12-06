@@ -38,8 +38,8 @@ use crate::{
         MAX_SIDEBAR_WIDTH, MAX_TABS_PER_SPACE, MIN_SIDEBAR_WIDTH, SavedClosedTab, SavedSession,
         SavedSpace, SavedTab, SavedTabGroup, ScrollPosition, SessionPersistence,
     },
-    split_view::SplitView,
     space_appearance::{AccentColor, SpaceAppearance, SpaceIcon, SpaceTheme},
+    split_view::SplitView,
 };
 use gpui::{prelude::*, *};
 use raw_window_handle::HasWindowHandle;
@@ -1699,6 +1699,18 @@ impl BrowserShell {
         {
             crate::diagnostics::event(&format!("{action}.save_failed={error}"));
         }
+    }
+
+    pub(crate) fn download_rows(&self, space: &str) -> Vec<crate::downloads::DownloadRow> {
+        self.renderer.download_rows(space)
+    }
+
+    pub(crate) fn cancel_download(&self, space: &str, id: crate::downloads::DownloadId) {
+        self.renderer.cancel_download(space, id);
+    }
+
+    pub(crate) fn poll_downloads(&mut self, window: &Window) -> bool {
+        self.renderer.poll_downloads(window)
     }
 
     pub(crate) fn sample_session_state(&mut self) -> bool {

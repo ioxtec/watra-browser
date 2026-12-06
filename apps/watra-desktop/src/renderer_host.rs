@@ -1,3 +1,4 @@
+use crate::downloads::{DownloadId, DownloadRow};
 use crate::{
     address_suggestions::AddressCandidate, session_store::ScrollPosition,
     space_appearance::SpaceTheme, split_view::SplitView,
@@ -80,6 +81,9 @@ pub(crate) trait RendererHost {
     fn check_tab_activity(&mut self, tab_id: u64, space_id: &str, url: &str) -> TabSuspension;
     fn cancel_tab_activity_check(&mut self);
     fn suspend_tab(&mut self, tab_id: u64, url: &str);
+    fn download_rows(&self, space: &str) -> Vec<DownloadRow>;
+    fn cancel_download(&self, space: &str, id: DownloadId);
+    fn poll_downloads(&mut self, window: &Window) -> bool;
     fn release_space(&mut self, space_id: &str);
     fn update_new_tab_theme(&self, space_id: &str, theme: SpaceTheme);
     fn space_storage_unavailable(&self, space_id: &str) -> bool;

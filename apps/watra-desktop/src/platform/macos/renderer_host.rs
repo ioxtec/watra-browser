@@ -1,6 +1,7 @@
 // CEF child views are hosted and resized through the AppKit FFI.
 #![allow(unsafe_code)]
 
+use super::downloads::Downloads;
 use super::native_find::{FindLabels, FindSession, NativeFind};
 use super::page_scroll::PageScroll;
 use super::picture_in_picture::{self, Activity, Mode};
@@ -11,6 +12,7 @@ use crate::{
     browser_session::{TabEvent, TabEventQueue},
     browser_shell::{FaviconStore, new_tab},
     diagnostics,
+    downloads::{DownloadId, DownloadRow},
     platform::macos::address_editor::{AddressEditor, AddressLabels},
     renderer_host::TabSuspension,
     renderer_host::{InitialPage, PeekEvent, RendererHost, RendererLayout},
@@ -41,8 +43,8 @@ use std::{
 };
 use watra_engine_api::{BrowserEngine, PageEvent};
 use watra_engine_cef::{
-    BrowserTracker, CefEngine, LinkMenuLabels, LiveCefBrowser, NavigationCallbacks, TabLifetime,
-    create_client, install_peek_gesture,
+    BrowserTracker, CefEngine, ClientInteractions, LinkMenuLabels, LiveCefBrowser,
+    NavigationCallbacks, TabLifetime, create_client, install_peek_gesture,
 };
 
 const SPACE_CONTEXT_RETRY_INTERVAL: Duration = Duration::from_secs(2);
@@ -244,6 +246,9 @@ pub(crate) struct CefRendererHost {
     space_contexts: HashMap<String, SpaceRequestContext>,
     context_retry_after: HashMap<String, Instant>,
     activity_check: Option<ActivityCheck>,
+    downloads: Rc<Downloads>,
+    download_revision: usize,
+    download_browsers: Vec<BrowserTab>,
 }
 
 /// Dependencies shared with the application lifecycle and native address editor.
@@ -288,6 +293,9 @@ impl CefRendererHost {
             space_contexts: HashMap::new(),
             context_retry_after: HashMap::new(),
             activity_check: None,
+            downloads: Rc::default(),
+            download_revision: 0,
+            download_browsers: Vec::new(),
         }
     }
 
@@ -470,7 +478,10 @@ impl CefRendererHost {
                     }
                 }),
             },
-            tab_id.map(|_| self.link_menu_labels.clone()),
+            ClientInteractions {
+                link_menu_labels: tab_id.map(|_| self.link_menu_labels.clone()),
+                downloads: tab_id.map(|id| self.downloads.handler(id, space_id)),
+            },
         );
         let previous_focus = if activate {
             None
@@ -618,12 +629,38 @@ impl CefRendererHost {
         if self.active_tab == Some(tab_id) {
             self.focus_after_close = focus_replacement.filter(|_| tab.has_page_focus());
             self.active_tab = None;
+            self.downloads.set_active(None);
         }
+        self.downloads.abandon_choice(tab_id);
         tab.lifetime.close();
-        close_embedded_browser(&tab.browser);
+        if self.downloads.holds_tab(tab_id) {
+            Self::set_tab_visible(&tab, false);
+            if let Some(host) = tab.browser.host() {
+                host.set_audio_muted(1);
+            }
+            self.download_browsers.push(tab);
+        } else {
+            self.dispose_browser(&tab.browser);
+        }
+    }
+
+    fn dispose_browser(&self, browser: &Browser) {
+        close_embedded_browser(browser);
         self.runtime_browsers
             .borrow_mut()
-            .retain(|browser| browser.identifier() != tab.browser.identifier());
+            .retain(|other| other.identifier() != browser.identifier());
+    }
+
+    fn retire_download_browsers(&mut self) {
+        let mut index = 0;
+        while index < self.download_browsers.len() {
+            if self.downloads.holds_tab(self.download_browsers[index].id) {
+                index += 1;
+            } else {
+                let tab = self.download_browsers.swap_remove(index);
+                self.dispose_browser(&tab.browser);
+            }
+        }
     }
 
     fn pane_tabs(&self) -> impl Iterator<Item = &BrowserTab> {
@@ -723,6 +760,7 @@ impl RendererHost for CefRendererHost {
             scroll_position: None,
         };
         let engine = self.create_browser(&raw, layout, space_id, None, initial, false)?;
+        self.downloads.set_active(None);
         self.close_find();
         for tab in self
             .tabs
@@ -752,6 +790,8 @@ impl RendererHost for CefRendererHost {
             .borrow_mut()
             .retain(|browser| browser.identifier() != peek.browser.identifier());
         self.peek_events.borrow_mut().clear();
+        self.downloads
+            .set_active(self.active_tab.filter(|_| show_source));
         if let Some(source) = self.tabs.iter().find(|tab| Some(tab.id) == self.active_tab) {
             Self::set_tab_visible(source, show_source);
             if show_source
@@ -775,6 +815,8 @@ impl RendererHost for CefRendererHost {
     }
 
     fn activate_tab(&mut self, tab_id: u64, show_page: bool, second_pane: Option<(u64, bool)>) {
+        self.downloads
+            .set_active((show_page && self.peek.is_none()).then_some(tab_id));
         if self.active_tab != Some(tab_id) || !show_page {
             self.close_find();
         }
@@ -933,6 +975,7 @@ impl RendererHost for CefRendererHost {
                     && self.second_pane != Some(tab_id)
                     && self.picture_in_picture_source() != Some(tab_id)
                     && tab.view().is_some_and(|view| view.isHidden())
+                    && !self.downloads.holds_tab(tab_id)
                     && !tab.capturing_media.get()
                     && tab.browser.is_loading() == 0
                     && tab.browser.can_go_back() == 0
@@ -984,7 +1027,28 @@ impl RendererHost for CefRendererHost {
         self.remove_browser(tab_id, None);
     }
 
+    fn download_rows(&self, space: &str) -> Vec<DownloadRow> {
+        self.downloads.rows(space)
+    }
+
+    fn cancel_download(&self, space: &str, id: DownloadId) {
+        self.downloads.cancel(space, id);
+    }
+
+    fn poll_downloads(&mut self, window: &Window) -> bool {
+        self.downloads.present(window);
+        let revision = self.downloads.revision();
+        if revision == self.download_revision {
+            return false;
+        }
+        self.download_revision = revision;
+        self.retire_download_browsers();
+        true
+    }
+
     fn release_space(&mut self, space_id: &str) {
+        self.downloads.remove_space(space_id);
+        self.retire_download_browsers();
         self.space_contexts.remove(space_id);
         self.context_retry_after.remove(space_id);
     }
@@ -1142,6 +1206,8 @@ impl RendererHost for CefRendererHost {
         }
         // The lifecycle task keeps its own browser references until close callbacks finish.
         self.tabs.clear();
+        self.downloads.reset();
+        self.download_browsers.clear();
         self.space_contexts.clear();
         self.context_retry_after.clear();
         self.active_tab = None;

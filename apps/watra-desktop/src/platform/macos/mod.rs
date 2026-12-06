@@ -13,3 +13,5 @@ mod tab_activity;
 pub(crate) mod tab_hover_panel;
 pub(crate) mod text_prompt;
 pub(crate) mod window_chrome;
+
+mod downloads;

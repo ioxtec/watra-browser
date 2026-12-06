@@ -71,6 +71,7 @@ actions!(
         NextTab,
         PreviousTab,
         OpenHistory,
+        OpenDownloads,
         OpenTabHistory,
         OpenBookmarks,
         BookmarkCurrentPage,
@@ -269,6 +270,7 @@ pub(crate) fn run() {
             KeyBinding::new("cmd-d", BookmarkCurrentPage, None),
             KeyBinding::new("cmd-shift-b", OpenBookmarks, None),
             KeyBinding::new("cmd-alt-b", ToggleBookmarkBar, None),
+            KeyBinding::new("cmd-shift-j", OpenDownloads, None),
             KeyBinding::new("cmd-shift-y", OpenTabHistory, None),
             KeyBinding::new("cmd-shift-a", SearchTabs, None),
             KeyBinding::new("cmd-shift-c", CopyPageUrl, None),
@@ -316,6 +318,7 @@ pub(crate) fn run() {
                 MenuItem::action(localization.text("sidebar-toggle"), ToggleSidebar),
                 MenuItem::action(localization.text("toggle-focus-mode"), ToggleFocusMode),
                 MenuItem::action(localization.text("history-menu-open"), OpenHistory),
+                MenuItem::action(localization.text("downloads-title"), OpenDownloads),
                 MenuItem::action(localization.text("history-menu-open-tab"), OpenTabHistory),
                 MenuItem::action(localization.text("menu-close"), CloseTab),
                 MenuItem::action(
@@ -568,7 +571,9 @@ pub(crate) fn run() {
                 if renderer_retry_requested.get()
                     || browser_window
                         .update(cx, |shell, window, cx| {
-                            if shell.retry_pending_renderer(window) {
+                            let renderer_ready = shell.retry_pending_renderer(window);
+                            let downloads_changed = shell.poll_downloads(window);
+                            if renderer_ready || downloads_changed {
                                 cx.notify();
                             }
                         })
@@ -654,6 +659,13 @@ pub(crate) fn run() {
         }));
         cx.on_action(move |_: &OpenSettings, cx| {
             cx.defer(move |cx| settings::open(browser_window, cx));
+        });
+        cx.on_action(move |_: &OpenDownloads, cx| {
+            cx.defer(move |cx| {
+                if front_browser_window(cx) == Some(browser_window) {
+                    crate::downloads::open(browser_window, cx);
+                }
+            });
         });
         cx.on_action(move |_: &OpenHistory, cx| {
             open_history(cx, browser_window, history::Scope::Space);
