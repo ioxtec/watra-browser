@@ -94,6 +94,7 @@ struct BrowserSettingsState {
     active_space_name: String,
     appearance: SpaceAppearance,
     appearance_save_failed: bool,
+    accent_invalid: bool,
 }
 
 /// Settings only calls existing browser actions; the browser owns persisted state.
@@ -136,6 +137,7 @@ impl SettingsView {
                     appearance: active
                         .map_or(SpaceAppearance::default(), |(_, _, theme, _)| *theme),
                     appearance_save_failed: shell.space_appearance_save_failed(),
+                    accent_invalid: shell.space_accent_invalid(),
                 }
             })
             .unwrap_or_default()
@@ -374,6 +376,33 @@ impl SettingsView {
         }
     }
 
+    fn prompt_for_accent(&self, space: &str, color: &str, window: &Window, cx: &mut Context<Self>) {
+        let space = space.to_owned();
+        let browser = self.browser_window;
+        let app = cx.to_async();
+        let executor = cx.foreground_executor().clone();
+        crate::platform::macos::text_prompt::show(
+            window,
+            &self.text("space-custom-accent"),
+            color,
+            Some(&self.text("space-custom-accent-detail")),
+            &self.text("space-rename-save"),
+            &self.text("space-cancel"),
+            move |value| {
+                let mut app = app.clone();
+                let space = space.clone();
+                executor
+                    .spawn(async move {
+                        let _ = browser.update(&mut app, |shell, _, cx| {
+                            shell.set_space_accent(&space, Some(&value));
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+            },
+        );
+    }
+
     fn spaces_content(&self, state: &BrowserSettingsState, cx: &mut Context<Self>) -> Div {
         let browser_window = self.browser_window;
         let mut icons = div().flex().flex_wrap().gap_2();
@@ -458,6 +487,65 @@ impl SettingsView {
                     .child(self.text("space-color")),
             )
             .child(colors)
+            .child(self.accent_controls(state, cx))
+            .when(state.accent_invalid, |section| {
+                section.child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(0xffb7a9))
+                        .child(self.text("space-accent-invalid")),
+                )
+            })
+    }
+
+    fn accent_controls(&self, state: &BrowserSettingsState, cx: &mut Context<Self>) -> Div {
+        let browser = self.browser_window;
+        let current = state.appearance.accent_hex();
+        let space = state.active_space_id.clone();
+        let reset_space = space.clone();
+        let button = |id| {
+            div()
+                .id(id)
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .cursor_pointer()
+                .bg(rgb(0x30353d))
+                .hover(|style| style.bg(rgb(0x383d45)))
+        };
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .size(px(18.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(rgb(0x6b7079))
+                    .bg(rgb(state.appearance.accent())),
+            )
+            .child(div().text_sm().child(current.clone()))
+            .child(
+                button("settings-custom-accent")
+                    .child(self.text("space-custom-accent"))
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.prompt_for_accent(&space, &current, window, cx);
+                    })),
+            )
+            .when(state.appearance.custom_accent.is_some(), |row| {
+                row.child(
+                    button("settings-reset-accent")
+                        .child(self.text("space-reset-accent"))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            let _ = browser.update(cx, |shell, _, cx| {
+                                shell.set_space_accent(&reset_space, None);
+                                cx.notify();
+                            });
+                        })),
+                )
+            })
     }
 }
 

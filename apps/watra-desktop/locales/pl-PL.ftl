@@ -132,3 +132,8 @@ find-count = Liczba wyników
 find-next = Następny wynik
 find-previous = Poprzedni wynik
 find-close = Zamknij wyszukiwanie
+
+space-custom-accent = Własny akcent
+space-custom-accent-detail = Wpisz sześciocyfrowy kolor, np. #A8D8FF.
+space-reset-accent = Użyj akcentu motywu
+space-accent-invalid = Wpisz sześciocyfrowy kolor w formacie szesnastkowym.

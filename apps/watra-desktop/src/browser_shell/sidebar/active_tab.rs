@@ -46,7 +46,7 @@ pub(super) fn button(
         shell.localization.text("reveal-active-tab"),
         tab.title
     );
-    let accent = rgb(shell.appearance.theme.accent());
+    let accent = rgb(shell.appearance.accent());
     let favicon = shell.favicons.borrow().get(&id).cloned();
     let icon = match favicon {
         Some(image) => img(image).size(px(16.)).rounded(px(3.)).into_any_element(),
@@ -61,7 +61,7 @@ pub(super) fn button(
             .items_center()
             .justify_center()
             .rounded(px(7.))
-            .bg(chrome::tint(shell.appearance.theme.accent(), 0.12))
+            .bg(chrome::tint(shell.appearance.accent(), 0.12))
             .hover(|style| style.bg(rgba(chrome::HOVER)))
             .cursor_pointer()
             .tooltip(move |_, cx| cx.new(|_| Tooltip(title.clone())).into())

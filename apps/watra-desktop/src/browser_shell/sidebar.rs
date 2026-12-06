@@ -136,10 +136,7 @@ pub(super) fn render(
                                             .w(px(2.))
                                             .h(px(32.))
                                             .rounded_full()
-                                            .bg(chrome::tint(
-                                                shell.appearance.theme.accent(),
-                                                0.60,
-                                            )),
+                                            .bg(chrome::tint(shell.appearance.accent(), 0.60)),
                                     )
                                 })
                                 .on_mouse_down(
@@ -267,7 +264,7 @@ fn space_header(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl In
                 .items_center()
                 .justify_center()
                 .text_size(px(13.))
-                .text_color(rgb(shell.appearance.theme.accent()))
+                .text_color(rgb(shell.appearance.accent_text()))
                 .child(shell.appearance.icon.glyph()),
         )
         .child(
@@ -356,7 +353,7 @@ fn tab_row(
     let id = tab.id;
     let group = SharedString::from(format!("tab-{id}"));
     let active = id == shell.active_tab;
-    let accent = Hsla::from(rgb(shell.appearance.theme.accent()));
+    let accent = Hsla::from(rgb(shell.appearance.accent()));
     let favicon = shell.favicons.borrow().get(&id).cloned();
     let duration = Duration::from_millis(if shell.reduce_motion { 1 } else { 145 });
 

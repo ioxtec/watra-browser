@@ -132,3 +132,8 @@ find-count = Number of matches
 find-next = Next match
 find-previous = Previous match
 find-close = Close search
+
+space-custom-accent = Custom accent
+space-custom-accent-detail = Enter a six-digit hex color, such as #A8D8FF.
+space-reset-accent = Use theme accent
+space-accent-invalid = Enter a six-digit hex color.
