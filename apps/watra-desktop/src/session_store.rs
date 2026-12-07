@@ -29,7 +29,7 @@ fn default_sidebar_open() -> bool {
     true
 }
 
-fn default_sidebar_width() -> u16 {
+pub(crate) fn default_sidebar_width() -> u16 {
     240
 }
 

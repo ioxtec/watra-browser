@@ -1846,7 +1846,7 @@ impl BrowserShell {
 
     fn set_page_darkening(&mut self, settings: crate::page_darkening::PageDarkening) {
         let previous = std::mem::replace(&mut self.page_darkening, settings);
-        if self.save_chrome_appearance() {
+        if self.save_chrome_appearance(Self::saved_session) {
             self.renderer.set_page_darkening(&self.page_darkening);
         } else {
             self.page_darkening = previous;
@@ -1883,7 +1883,7 @@ impl BrowserShell {
 
     pub(crate) fn set_color_scheme(&mut self, scheme: ColorScheme, window: &Window) {
         let previous = std::mem::replace(&mut self.color_scheme, scheme);
-        if self.save_chrome_appearance() {
+        if self.save_chrome_appearance(Self::saved_session) {
             self.update_chrome_tone(window);
         } else {
             self.color_scheme = previous;
@@ -1909,7 +1909,7 @@ impl BrowserShell {
     fn set_chrome_appearance(&mut self, translucent_chrome: bool, roomy_tabs: bool) {
         let previous = (self.translucent_chrome, self.roomy_tabs);
         (self.translucent_chrome, self.roomy_tabs) = (translucent_chrome, roomy_tabs);
-        if !self.save_chrome_appearance() {
+        if !self.save_chrome_appearance(Self::saved_session) {
             (self.translucent_chrome, self.roomy_tabs) = previous;
         }
     }
@@ -1920,7 +1920,7 @@ impl BrowserShell {
 
     pub(crate) fn set_toolbar_layout(&mut self, layout: ToolbarLayout, window: &Window) {
         let previous = std::mem::replace(&mut self.toolbar_layout, layout);
-        if self.save_chrome_appearance() {
+        if self.save_chrome_appearance(Self::saved_session) {
             self.set_address_hovered(false);
             self.sync_renderer_layout(window);
         } else {
@@ -1928,9 +1928,50 @@ impl BrowserShell {
         }
     }
 
-    fn save_chrome_appearance(&mut self) -> bool {
+    pub(crate) fn browser_layout_is_default(&self) -> bool {
+        self.sidebar_open
+            && self.sidebar_width.round() as u16 == crate::session_store::default_sidebar_width()
+            && !self.top_tabs
+            && !self.translucent_chrome
+            && !self.roomy_tabs
+            && self.toolbar_layout == ToolbarLayout::default()
+    }
+
+    pub(crate) fn reset_browser_layout(&mut self, window: &Window) {
+        if self.browser_layout_is_default() {
+            return;
+        }
+        let sidebar_width = crate::session_store::default_sidebar_width();
+        let toolbar_layout = ToolbarLayout::default();
+        if !self.save_chrome_appearance(|shell| SavedSession {
+            sidebar_open: true,
+            sidebar_width,
+            top_tabs: false,
+            translucent_chrome: false,
+            roomy_tabs: false,
+            toolbar_layout,
+            ..shell.saved_session()
+        }) {
+            return;
+        }
+
+        self.set_sidebar_open(true);
+        self.sidebar_width = f32::from(sidebar_width);
+        self.resizing_sidebar = false;
+        self.divider_hovered = false;
+        self.top_tabs = false;
+        self.tab_group_menu = None;
+        self.tab_strip = Default::default();
+        self.translucent_chrome = false;
+        self.roomy_tabs = false;
+        self.toolbar_layout = toolbar_layout;
+        self.set_address_hovered(false);
+        self.sync_renderer_layout(window);
+    }
+
+    fn save_chrome_appearance(&mut self, snapshot: impl FnOnce(&Self) -> SavedSession) -> bool {
         if let Some(store) = &self.session_store
-            && let Err(error) = store.write_now(|store| store.checkpoint(self.saved_session()))
+            && let Err(error) = store.write_now(|store| store.checkpoint(snapshot(self)))
         {
             self.session_save_error = Some("chrome-appearance-save-failed");
             crate::diagnostics::event(&format!("chrome.appearance.save_failed={error}"));

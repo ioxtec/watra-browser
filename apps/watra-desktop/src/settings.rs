@@ -99,6 +99,7 @@ struct BrowserSettingsState {
     palette: ChromePalette,
     roomy_tabs: bool,
     toolbar_layout: ToolbarLayout,
+    can_reset_browser_layout: bool,
     chrome_appearance_save_failed: bool,
     new_tabs_first: bool,
     tab_suspension: bool,
@@ -161,6 +162,7 @@ impl SettingsView {
                     palette: shell.chrome(),
                     roomy_tabs: shell.roomy_tabs(),
                     toolbar_layout: shell.toolbar_layout(),
+                    can_reset_browser_layout: !shell.browser_layout_is_default(),
                     chrome_appearance_save_failed: shell.chrome_appearance_save_failed(),
                     new_tabs_first: shell.new_tabs_first(),
                     tab_suspension: shell.tab_suspension_enabled(),
@@ -492,6 +494,34 @@ impl SettingsView {
         )
     }
 
+    fn reset_layout_button(&self, enabled: bool, cx: &mut Context<Self>) -> Div {
+        let browser_window = self.browser_window;
+        self.card("settings-reset-layout", "settings-reset-layout-detail")
+            .items_start()
+            .child(
+                div()
+                    .id("settings-reset-layout-button")
+                    .mt_2()
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .bg(rgb(self.palette.control))
+                    .child(self.text("settings-restore-defaults"))
+                    .when(!enabled, |button| button.opacity(0.5))
+                    .when(enabled, |button| {
+                        button
+                            .cursor_pointer()
+                            .hover(|style| style.bg(rgb(self.palette.control_hover)))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                let _ = browser_window.update(cx, |shell, window, cx| {
+                                    shell.reset_browser_layout(window);
+                                    cx.notify();
+                                });
+                            }))
+                    }),
+            )
+    }
+
     fn content(&self, state: &BrowserSettingsState, cx: &mut Context<Self>) -> AnyElement {
         match self.section {
             Section::General => div()
@@ -579,6 +609,7 @@ impl SettingsView {
                     cx,
                 ))
                 .child(self.address_alignment_picker(state.toolbar_layout.address_alignment, cx))
+                .child(self.reset_layout_button(state.can_reset_browser_layout, cx))
                 .when(state.chrome_appearance_save_failed, |section| {
                     section.child(
                         div()
