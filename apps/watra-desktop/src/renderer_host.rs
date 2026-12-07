@@ -81,6 +81,7 @@ pub(crate) trait RendererHost {
     fn picture_in_picture(&mut self, tab_id: u64, close_only: bool);
     fn set_automatic_picture_in_picture(&mut self, active: bool);
     fn picture_in_picture_source(&self) -> Option<u64>;
+    fn set_page_darkening(&mut self, settings: &crate::page_darkening::PageDarkening);
     fn terminal_view(&self, tab_id: u64) -> Option<TerminalPresentation>;
     fn set_terminal_view(&self, tab_id: u64, mode: TerminalPresentation);
     fn set_tab_audio_muted(&self, tab_id: u64, muted: bool) -> bool;

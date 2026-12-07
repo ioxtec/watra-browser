@@ -59,10 +59,12 @@ cef::wrap_find_handler! {
     }
 }
 
+type MainDocumentStarted = dyn Fn(&Browser, &str);
 type MainFrameLoaded = dyn Fn(&cef::Frame, &str, i32);
 
 pub struct NavigationCallbacks {
     pub finished: Rc<dyn Fn()>,
+    pub main_document_started: Rc<MainDocumentStarted>,
     pub main_document_loaded: Rc<dyn Fn(&Browser)>,
     pub find_event: Rc<dyn Fn(FindEvent)>,
     pub main_frame_loaded: Rc<MainFrameLoaded>,
@@ -345,6 +347,7 @@ cef::wrap_load_handler! {
                 (self.navigation.find_event)(FindEvent::DocumentChanged { browser_id: browser.identifier() });
                 self.favicon.generation.set(self.favicon.generation.get().wrapping_add(1));
                 let url = CefString::from(&frame.url()).to_string();
+                (self.navigation.main_document_started)(browser, &url);
                 let origin = favicon_origin(&url);
                 if self.favicon.origin.replace(origin.clone()) != origin {
                     (self.favicon.clear)();

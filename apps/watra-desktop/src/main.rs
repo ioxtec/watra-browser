@@ -12,6 +12,7 @@ mod downloads;
 mod history;
 mod localization;
 mod motion;
+mod page_darkening;
 mod platform;
 mod profile_database;
 mod renderer_host;

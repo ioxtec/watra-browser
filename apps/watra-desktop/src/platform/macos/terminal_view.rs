@@ -22,7 +22,11 @@ pub(super) struct TerminalView {
 
 impl TerminalView {
     pub(super) fn mode(&self, browser: &Browser) -> Option<TerminalPresentation> {
-        web_url(browser).map(|_| self.mode.get())
+        web_url(browser).map(|_| self.presentation())
+    }
+
+    pub(super) fn presentation(&self) -> TerminalPresentation {
+        self.mode.get()
     }
 
     pub(super) fn set_mode(&self, browser: &Browser, mode: TerminalPresentation, label: &str) {

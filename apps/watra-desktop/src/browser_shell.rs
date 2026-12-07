@@ -195,6 +195,7 @@ pub(crate) struct BrowserShell {
     automatic_picture_in_picture: bool,
     translucent_chrome: bool,
     color_scheme: ColorScheme,
+    page_darkening: crate::page_darkening::PageDarkening,
     chrome_tone: ChromeTone,
     roomy_tabs: bool,
     toolbar_visibility: ToolbarVisibility,
@@ -302,6 +303,7 @@ impl BrowserShell {
             space_scroll.scroll_to_item(index);
         }
         renderer.set_automatic_picture_in_picture(saved.automatic_picture_in_picture);
+        renderer.set_page_darkening(&saved.page_darkening);
         Self {
             renderer,
             sidebar_open: saved.sidebar_open,
@@ -318,6 +320,7 @@ impl BrowserShell {
             automatic_picture_in_picture: saved.automatic_picture_in_picture,
             translucent_chrome: saved.translucent_chrome,
             color_scheme: saved.color_scheme,
+            page_darkening: saved.page_darkening.clone(),
             chrome_tone: ChromeTone::default(),
             roomy_tabs: saved.roomy_tabs,
             toolbar_visibility: saved.toolbar_visibility,
@@ -1764,6 +1767,7 @@ impl BrowserShell {
             automatic_picture_in_picture: self.automatic_picture_in_picture,
             translucent_chrome: self.translucent_chrome,
             color_scheme: self.color_scheme,
+            page_darkening: self.page_darkening.clone(),
             roomy_tabs: self.roomy_tabs,
             toolbar_visibility: self.toolbar_visibility,
             active_space_id: self.space_id.clone(),
@@ -1790,6 +1794,37 @@ impl BrowserShell {
 
     pub(crate) fn color_scheme(&self) -> ColorScheme {
         self.color_scheme
+    }
+
+    pub(crate) fn page_darkening(&self) -> &crate::page_darkening::PageDarkening {
+        &self.page_darkening
+    }
+
+    pub(crate) fn toggle_page_darkening(&mut self) {
+        let mut settings = self.page_darkening.clone();
+        settings.enabled = !settings.enabled;
+        self.set_page_darkening(settings);
+    }
+
+    pub(crate) fn set_page_darkening_exception(&mut self, hostname: String, excepted: bool) {
+        let mut settings = self.page_darkening.clone();
+        let changed = if excepted {
+            settings.exceptions.insert(hostname)
+        } else {
+            settings.exceptions.remove(&hostname)
+        };
+        if changed {
+            self.set_page_darkening(settings);
+        }
+    }
+
+    fn set_page_darkening(&mut self, settings: crate::page_darkening::PageDarkening) {
+        let previous = std::mem::replace(&mut self.page_darkening, settings);
+        if self.save_chrome_appearance() {
+            self.renderer.set_page_darkening(&self.page_darkening);
+        } else {
+            self.page_darkening = previous;
+        }
     }
 
     pub(crate) fn chrome(&self) -> ChromePalette {

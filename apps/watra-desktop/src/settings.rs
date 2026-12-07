@@ -94,6 +94,8 @@ struct BrowserSettingsState {
     sidebar_open: bool,
     translucent_chrome: bool,
     color_scheme: ColorScheme,
+    page_darkening: crate::page_darkening::PageDarkening,
+    page_darkening_host: Option<String>,
     palette: ChromePalette,
     roomy_tabs: bool,
     toolbar_visibility: ToolbarVisibility,
@@ -150,6 +152,11 @@ impl SettingsView {
                     sidebar_open: shell.sidebar_open(),
                     translucent_chrome: shell.translucent_chrome(),
                     color_scheme: shell.color_scheme(),
+                    page_darkening: shell.page_darkening().clone(),
+                    page_darkening_host: shell
+                        .current_page_url()
+                        .as_deref()
+                        .and_then(crate::page_darkening::hostname),
                     palette: shell.chrome(),
                     roomy_tabs: shell.roomy_tabs(),
                     toolbar_visibility: shell.toolbar_visibility(),
@@ -364,6 +371,71 @@ impl SettingsView {
             )
     }
 
+    fn darkening_exception_row(
+        &self,
+        hostname: &str,
+        is_exception: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let browser = self.browser_window;
+        let target = hostname.to_owned();
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(div().min_w_0().truncate().child(hostname.to_owned()))
+            .child(
+                div()
+                    .id(ElementId::Name(format!("page-darkening-{hostname}").into()))
+                    .flex_shrink_0()
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .bg(rgb(self.palette.control))
+                    .hover(|style| style.bg(rgb(self.palette.control_hover)))
+                    .child(self.text(if is_exception {
+                        "settings-page-darkening-remove"
+                    } else {
+                        "settings-page-darkening-exclude"
+                    }))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        let _ = browser.update(cx, |shell, _, cx| {
+                            shell.set_page_darkening_exception(target.clone(), !is_exception);
+                            cx.notify();
+                        });
+                    })),
+            )
+    }
+
+    fn darkening_exceptions(&self, state: &BrowserSettingsState, cx: &mut Context<Self>) -> Div {
+        let settings = &state.page_darkening;
+        let current = state
+            .page_darkening_host
+            .as_ref()
+            .filter(|hostname| settings.enabled && !settings.exceptions.contains(*hostname));
+        self.card(
+            "settings-page-darkening-exceptions",
+            "settings-page-darkening-exceptions-detail",
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .when_some(current, |rows, host| {
+                    rows.child(self.darkening_exception_row(host, false, cx))
+                })
+                .children(
+                    settings
+                        .exceptions
+                        .iter()
+                        .map(|host| self.darkening_exception_row(host, true, cx)),
+                ),
+        )
+    }
+
     fn content(&self, state: &BrowserSettingsState, cx: &mut Context<Self>) -> AnyElement {
         match self.section {
             Section::General => div()
@@ -383,6 +455,19 @@ impl SettingsView {
                 .flex_col()
                 .gap_3()
                 .child(self.color_scheme_picker(state.color_scheme, cx))
+                .child(self.tab_toggle(
+                    "settings-page-darkening-toggle",
+                    "settings-page-darkening",
+                    "settings-page-darkening-detail",
+                    state.page_darkening.enabled,
+                    |shell, _| shell.toggle_page_darkening(),
+                    cx,
+                ))
+                .when(
+                    (state.page_darkening.enabled && state.page_darkening_host.is_some())
+                        || !state.page_darkening.exceptions.is_empty(),
+                    |section| section.child(self.darkening_exceptions(state, cx)),
+                )
                 .child(self.tab_toggle(
                     "settings-translucent-chrome-toggle",
                     "settings-translucent-chrome",

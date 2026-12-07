@@ -3,10 +3,12 @@
 
 use super::downloads::Downloads;
 use super::native_find::{FindLabels, FindSession, NativeFind};
+use super::page_darkening::PageDarkeningOverride;
 use super::page_scroll::PageScroll;
 use super::picture_in_picture::{self, Activity, Mode};
 use super::tab_activity::{ActivityCheck, ActivityResult};
 use super::terminal_view::TerminalView;
+use crate::page_darkening::PageDarkening;
 use crate::{
     address_layout::{PAGE_INSET, PAGE_RADIUS, page_bounds},
     address_suggestions::{AddressAction, AddressCandidate},
@@ -63,6 +65,7 @@ struct BrowserTab {
     capturing_media: Rc<Cell<bool>>,
     picture_in_picture: Option<cef::Registration>,
     terminal: Rc<TerminalView>,
+    darkening: Rc<PageDarkeningOverride>,
 }
 
 impl BrowserTab {
@@ -244,6 +247,7 @@ pub(crate) struct CefRendererHost {
     address_labels: AddressLabels,
     link_menu_labels: LinkMenuLabels,
     terminal_view_label: String,
+    page_darkening: Rc<RefCell<PageDarkening>>,
     tab_events: TabEventQueue,
     profile_cache_root: Option<PathBuf>,
     space_contexts: HashMap<String, SpaceRequestContext>,
@@ -293,6 +297,7 @@ impl CefRendererHost {
             address_labels: dependencies.address_labels,
             link_menu_labels: dependencies.link_menu_labels,
             terminal_view_label: dependencies.terminal_view_label,
+            page_darkening: Default::default(),
             tab_events: dependencies.tab_events,
             profile_cache_root: dependencies.profile_cache_root,
             space_contexts: HashMap::new(),
@@ -443,6 +448,11 @@ impl CefRendererHost {
         });
         let terminal = Rc::new(TerminalView::default());
         let terminal_for_load = terminal.clone();
+        let terminal_for_start = terminal.clone();
+        let darkening = Rc::new(PageDarkeningOverride::default());
+        let darkening_for_start = darkening.clone();
+        let darkening_settings = self.page_darkening.clone();
+        let darkening_lifetime = lifetime.clone();
         let terminal_label = self.terminal_view_label.clone();
         let terminal_lifetime = lifetime.clone();
         let mut client = create_client(
@@ -475,6 +485,17 @@ impl CefRendererHost {
             page_event.clone(),
             NavigationCallbacks {
                 media_access_changed: Rc::new(move |active| capture_for_events.set(active)),
+                main_document_started: Rc::new(move |browser, url| {
+                    if darkening_lifetime.is_open() {
+                        darkening_for_start.apply(
+                            browser,
+                            url,
+                            &darkening_settings.borrow(),
+                            terminal_for_start.presentation(),
+                            true,
+                        );
+                    }
+                }),
                 main_document_loaded: Rc::new(move |browser| {
                     if terminal_lifetime.is_open() {
                         terminal_for_load.document_loaded(browser, &terminal_label);
@@ -532,6 +553,7 @@ impl CefRendererHost {
             capturing_media,
             picture_in_picture: None,
             terminal,
+            darkening,
         };
         if !activate {
             Self::set_tab_visible(&tab, false);
@@ -946,6 +968,14 @@ impl RendererHost for CefRendererHost {
         self.picture_in_picture_activity.recent_source.get()
     }
 
+    fn set_page_darkening(&mut self, settings: &PageDarkening) {
+        self.page_darkening.replace(settings.clone());
+        for tab in self.tabs.iter().chain(self.peek.iter()) {
+            tab.darkening
+                .refresh(&tab.browser, settings, tab.terminal.presentation());
+        }
+    }
+
     fn terminal_view(&self, tab_id: u64) -> Option<TerminalPresentation> {
         let tab = self.tabs.iter().find(|tab| tab.id == tab_id)?;
         tab.terminal.mode(&tab.browser)
@@ -957,6 +987,11 @@ impl RendererHost for CefRendererHost {
         {
             tab.terminal
                 .set_mode(&tab.browser, mode, &self.terminal_view_label);
+            tab.darkening.refresh(
+                &tab.browser,
+                &self.page_darkening.borrow(),
+                tab.terminal.presentation(),
+            );
         }
     }
 
