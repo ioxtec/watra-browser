@@ -93,6 +93,19 @@ impl SpaceTheme {
         }
     }
 
+    pub(crate) fn light_background(self) -> u32 {
+        match self {
+            Self::Slate => 0xf0edf0,
+            Self::Rose => 0xf6e8ed,
+            Self::Lavender => 0xeeeaf8,
+            Self::Ocean => 0xe7eff6,
+            Self::Forest => 0xe6f1e9,
+            Self::Amber => 0xf5ebdc,
+            Self::Charcoal => 0xe9ebf0,
+            Self::Clay => 0xf6e9e3,
+        }
+    }
+
     pub(crate) fn css_background(self) -> String {
         format!("#{:06x}", self.background())
     }
@@ -129,6 +142,10 @@ fn luminance(color: u32) -> f64 {
     0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
 }
 
+fn contrast_ratio(foreground: f64, background: f64) -> f64 {
+    (foreground.max(background) + 0.05) / (foreground.min(background) + 0.05)
+}
+
 /// Appearance is stored with each space and defaults safely for old snapshots.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SpaceAppearance {
@@ -145,17 +162,25 @@ impl SpaceAppearance {
     }
 
     pub(crate) fn accent_text(self) -> u32 {
+        self.accent_text_on(self.theme.background())
+    }
+
+    pub(crate) fn accent_text_on(self, background: u32) -> u32 {
+        let background = luminance(background);
         let color = self.accent();
-        if self.custom_accent.is_none() {
+        if contrast_ratio(luminance(color), background) >= 4.5 {
             return color;
         }
-        let background = luminance(self.theme.background());
-        let foreground = luminance(color);
-        let contrast = (foreground.max(background) + 0.05) / (foreground.min(background) + 0.05);
-        if contrast >= 4.5 {
-            color
+
+        let preset = self.theme.accent();
+        if contrast_ratio(luminance(preset), background) >= 4.5 {
+            return preset;
+        }
+
+        if contrast_ratio(0., background) >= contrast_ratio(1., background) {
+            0x000000
         } else {
-            self.theme.accent()
+            0xffffff
         }
     }
 
@@ -175,6 +200,33 @@ impl SpaceAppearance {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accent_text_preserves_readable_custom_colors_on_light_surfaces() {
+        let appearance = SpaceAppearance {
+            custom_accent: AccentColor::parse("#174F92"),
+            ..SpaceAppearance::default()
+        };
+        assert_eq!(appearance.accent_text_on(0xf6f2ee), 0x174f92);
+    }
+
+    #[test]
+    fn accent_text_falls_back_to_readable_text_when_the_selected_accent_blends_in() {
+        for theme in SpaceTheme::ALL {
+            for background in [0xf6f2ee, 0x777777, theme.background()] {
+                let appearance = SpaceAppearance {
+                    theme,
+                    custom_accent: Some(AccentColor(background)),
+                    ..SpaceAppearance::default()
+                };
+                let ratio = contrast_ratio(
+                    luminance(appearance.accent_text_on(background)),
+                    luminance(background),
+                );
+                assert!(ratio >= 4.5, "{theme:?} on #{background:06x}: {ratio}");
+            }
+        }
+    }
 
     #[test]
     fn legacy_appearance_keeps_its_preset_and_custom_accent_round_trips() {

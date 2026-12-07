@@ -1,6 +1,7 @@
 use crate::{
     address_layout::ToolbarVisibility,
     browser_shell::BrowserShell,
+    chrome_theme::{ChromePalette, ColorScheme},
     localization::Localization,
     space_appearance::{SpaceAppearance, SpaceIcon, SpaceTheme},
 };
@@ -92,6 +93,8 @@ impl Section {
 struct BrowserSettingsState {
     sidebar_open: bool,
     translucent_chrome: bool,
+    color_scheme: ColorScheme,
+    palette: ChromePalette,
     roomy_tabs: bool,
     toolbar_visibility: ToolbarVisibility,
     chrome_appearance_save_failed: bool,
@@ -118,6 +121,7 @@ pub(crate) struct SettingsView {
     browser_window: WindowHandle<BrowserShell>,
     localization: Localization,
     section: Section,
+    palette: ChromePalette,
     _browser_subscription: Option<Subscription>,
 }
 
@@ -132,6 +136,7 @@ impl SettingsView {
             browser_window,
             localization: Localization::from_system(),
             section: Section::General,
+            palette: ChromePalette::default(),
             _browser_subscription: browser_subscription,
         }
     }
@@ -144,6 +149,8 @@ impl SettingsView {
                 BrowserSettingsState {
                     sidebar_open: shell.sidebar_open(),
                     translucent_chrome: shell.translucent_chrome(),
+                    color_scheme: shell.color_scheme(),
+                    palette: shell.chrome(),
                     roomy_tabs: shell.roomy_tabs(),
                     toolbar_visibility: shell.toolbar_visibility(),
                     chrome_appearance_save_failed: shell.chrome_appearance_save_failed(),
@@ -185,9 +192,9 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap_1()
-            .bg(rgb(0x242629))
+            .bg(rgb(self.palette.sidebar))
             .border_r_1()
-            .border_color(rgb(0x383b40));
+            .border_color(rgb(self.palette.border));
 
         for section in Section::ALL {
             let selected = self.section == section;
@@ -203,11 +210,15 @@ impl SettingsView {
                     .gap_3()
                     .rounded(px(8.))
                     .cursor_pointer()
-                    .when(selected, |item| item.bg(rgb(0x3f4652)))
+                    .when(selected, |item| item.bg(rgb(self.palette.selected)))
                     .when(!selected, |item| {
-                        item.hover(|style| style.bg(rgb(0x30343a)))
+                        item.hover(|style| style.bg(rgb(self.palette.control_hover)))
                     })
-                    .text_color(rgb(if selected { 0xffffff } else { 0xb8bdc5 }))
+                    .text_color(rgb(if selected {
+                        self.palette.text
+                    } else {
+                        self.palette.muted
+                    }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.section = section;
                         cx.notify();
@@ -223,9 +234,9 @@ impl SettingsView {
         div()
             .p_4()
             .rounded(px(11.))
-            .bg(rgb(0x2b2e33))
+            .bg(rgb(self.palette.panel))
             .border_1()
-            .border_color(rgb(0x393d43))
+            .border_color(rgb(self.palette.border))
             .flex()
             .flex_col()
             .gap_1()
@@ -237,7 +248,7 @@ impl SettingsView {
             .child(
                 div()
                     .text_size(px(13.))
-                    .text_color(rgb(0xaeb5bf))
+                    .text_color(rgb(self.palette.muted))
                     .child(self.text(detail)),
             )
     }
@@ -249,7 +260,7 @@ impl SettingsView {
             .items_center()
             .justify_between()
             .child(self.text(label))
-            .child(div().text_color(rgb(0xaeb5bf)).child(value))
+            .child(div().text_color(rgb(self.palette.muted)).child(value))
     }
 
     fn tab_toggle(
@@ -266,9 +277,9 @@ impl SettingsView {
             .id(id)
             .p_4()
             .rounded(px(11.))
-            .bg(rgb(0x2b2e33))
+            .bg(rgb(self.palette.panel))
             .border_1()
-            .border_color(rgb(0x393d43))
+            .border_color(rgb(self.palette.border))
             .flex()
             .items_center()
             .justify_between()
@@ -290,7 +301,7 @@ impl SettingsView {
                     .child(
                         div()
                             .text_size(px(13.))
-                            .text_color(rgb(0xaeb5bf))
+                            .text_color(rgb(self.palette.muted))
                             .child(self.text(detail)),
                     ),
             )
@@ -307,6 +318,49 @@ impl SettingsView {
                     .when(!on, |track| track.justify_start())
                     .px_1()
                     .child(div().size(px(18.)).rounded_full().bg(rgb(0xffffff))),
+            )
+    }
+
+    fn color_scheme_picker(&self, current: ColorScheme, cx: &mut Context<Self>) -> Div {
+        let browser = self.browser_window;
+        let palette = self.palette;
+        self.card("settings-color-scheme", "settings-color-scheme-detail")
+            .child(
+                div()
+                    .mt_2()
+                    .flex()
+                    .gap_2()
+                    .children(ColorScheme::ALL.into_iter().map(|scheme| {
+                        let chosen = scheme == current;
+                        div()
+                            .id(scheme.key())
+                            .px_3()
+                            .py_2()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(rgb(if chosen {
+                                palette.muted
+                            } else {
+                                palette.border
+                            }))
+                            .bg(rgb(if chosen {
+                                palette.selected
+                            } else {
+                                palette.control
+                            }))
+                            .when(!chosen, |button| {
+                                button
+                                    .cursor_pointer()
+                                    .hover(|style| style.bg(rgb(palette.control_hover)))
+                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                        let _ = browser.update(cx, |shell, window, cx| {
+                                            shell.set_color_scheme(scheme, window);
+                                            cx.notify();
+                                        });
+                                    }))
+                            })
+                            .child(self.text(scheme.key()))
+                    })),
             )
     }
 
@@ -328,6 +382,7 @@ impl SettingsView {
                 .flex()
                 .flex_col()
                 .gap_3()
+                .child(self.color_scheme_picker(state.color_scheme, cx))
                 .child(self.tab_toggle(
                     "settings-translucent-chrome-toggle",
                     "settings-translucent-chrome",
@@ -372,7 +427,7 @@ impl SettingsView {
                     section.child(
                         div()
                             .text_sm()
-                            .text_color(rgb(0xf0b584))
+                            .text_color(rgb(self.palette.warning))
                             .child(self.text("chrome-appearance-save-failed")),
                     )
                 })
@@ -420,7 +475,7 @@ impl SettingsView {
                     section.child(
                         div()
                             .text_sm()
-                            .text_color(rgb(0xffb7a9))
+                            .text_color(rgb(self.palette.warning))
                             .child(self.text("picture-in-picture-setting-save-failed")),
                     )
                 })
@@ -428,7 +483,7 @@ impl SettingsView {
                     section.child(
                         div()
                             .text_sm()
-                            .text_color(rgb(0xffb7a9))
+                            .text_color(rgb(self.palette.warning))
                             .child(self.text("tab-layout-save-failed")),
                     )
                 })
@@ -436,7 +491,7 @@ impl SettingsView {
                     section.child(
                         div()
                             .text_sm()
-                            .text_color(rgb(0xffb7a9))
+                            .text_color(rgb(self.palette.warning))
                             .child(self.text("tab-order-save-failed")),
                     )
                 })
@@ -454,7 +509,7 @@ impl SettingsView {
                     section.child(
                         div()
                             .text_sm()
-                            .text_color(rgb(0xffb7a9))
+                            .text_color(rgb(self.palette.warning))
                             .child(self.text("tab-suspension-save-failed")),
                     )
                 })
@@ -556,10 +611,10 @@ impl SettingsView {
                     .cursor_pointer()
                     .text_size(px(20.))
                     .when(icon == state.appearance.icon, |button| {
-                        button.bg(rgb(0x515c6b))
+                        button.bg(rgb(self.palette.selected))
                     })
                     .when(icon != state.appearance.icon, |button| {
-                        button.hover(|style| style.bg(rgb(0x383d45)))
+                        button.hover(|style| style.bg(rgb(self.palette.control_hover)))
                     })
                     .on_click(cx.listener(move |_, _, _, cx| {
                         let _ = browser_window.update(cx, |shell, _, cx| {
@@ -583,7 +638,7 @@ impl SettingsView {
                     .bg(rgb(theme.accent()))
                     .cursor_pointer()
                     .when(theme == state.appearance.theme, |button| {
-                        button.border_2().border_color(rgb(0xffffff))
+                        button.border_2().border_color(rgb(self.palette.text))
                     })
                     .on_click(cx.listener(move |_, _, _, cx| {
                         let _ = browser_window.update(cx, |shell, _, cx| {
@@ -606,7 +661,7 @@ impl SettingsView {
                 section.child(
                     div()
                         .text_sm()
-                        .text_color(rgb(0xa6abb4))
+                        .text_color(rgb(self.palette.muted))
                         .child(self.text("space-appearance-save-failed")),
                 )
             })
@@ -629,7 +684,7 @@ impl SettingsView {
                 section.child(
                     div()
                         .text_sm()
-                        .text_color(rgb(0xffb7a9))
+                        .text_color(rgb(self.palette.warning))
                         .child(self.text("space-accent-invalid")),
                 )
             })
@@ -647,8 +702,8 @@ impl SettingsView {
                 .py_2()
                 .rounded_md()
                 .cursor_pointer()
-                .bg(rgb(0x30353d))
-                .hover(|style| style.bg(rgb(0x383d45)))
+                .bg(rgb(self.palette.control))
+                .hover(|style| style.bg(rgb(self.palette.control_hover)))
         };
         div()
             .flex()
@@ -660,7 +715,7 @@ impl SettingsView {
                     .size(px(18.))
                     .rounded_full()
                     .border_1()
-                    .border_color(rgb(0x6b7079))
+                    .border_color(rgb(self.palette.border))
                     .bg(rgb(state.appearance.accent())),
             )
             .child(div().text_sm().child(current.clone()))
@@ -689,11 +744,12 @@ impl SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.browser_state(cx);
+        self.palette = state.palette;
         div()
             .size_full()
             .flex()
-            .bg(rgb(0x202226))
-            .text_color(rgb(0xe8eaee))
+            .bg(rgb(self.palette.background))
+            .text_color(rgb(self.palette.text))
             .text_size(px(14.))
             .child(self.navigation(cx))
             .child(

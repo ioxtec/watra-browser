@@ -1,4 +1,4 @@
-use super::{BrowserCore, BrowserShell, chrome};
+use super::{BrowserCore, BrowserShell};
 use crate::{
     address_layout::{HorizontalBounds, PAGE_INSET, PAGE_RADIUS},
     renderer_host::PeekEvent,
@@ -101,6 +101,7 @@ impl BrowserShell {
 }
 
 pub(super) fn render(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> Option<Div> {
+    let palette = shell.chrome();
     let peek = shell.peek.as_ref()?;
     let target = peek.current_url();
     let title = super::address_display::location_label(
@@ -110,7 +111,7 @@ pub(super) fn render(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> Op
     );
     let open = shell.localization.text("peek-open-as-tab");
     let close = shell.localization.text("peek-close");
-    let line = rgba(chrome::LINE);
+    let line = rgba(palette.line);
     Some(
         div()
             .flex_1()
@@ -138,7 +139,7 @@ pub(super) fn render(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> Op
                             .child(title),
                     )
                     .when(target.is_some(), |header| {
-                        header.child(button("peek-open-tab", open).on_click(cx.listener(
+                        header.child(button(palette, "peek-open-tab", open).on_click(cx.listener(
                             |shell, _, window, cx| {
                                 if let Some(url) = shell.peek.as_ref().and_then(Peek::current_url) {
                                     shell.create_tab_at(window, Some(url.as_str()));
@@ -147,13 +148,13 @@ pub(super) fn render(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> Op
                             },
                         )))
                     })
-                    .child(
-                        button("peek-close", close).on_click(cx.listener(|shell, _, _, cx| {
+                    .child(button(palette, "peek-close", close).on_click(cx.listener(
+                        |shell, _, _, cx| {
                             if shell.dismiss_peek() {
                                 cx.notify();
                             }
-                        })),
-                    ),
+                        },
+                    ))),
             )
             .child(
                 div()
@@ -170,19 +171,29 @@ pub(super) fn render(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> Op
                             .gap_2()
                             .child(shell.localization.text("page-renderer-stopped"))
                             .child(
-                                button("peek-reload", shell.localization.text("toolbar-reload"))
-                                    .on_click(cx.listener(|shell, _, _, _| {
+                                button(
+                                    palette,
+                                    "peek-reload",
+                                    shell.localization.text("toolbar-reload"),
+                                )
+                                .on_click(cx.listener(
+                                    |shell, _, _, _| {
                                         if let Some(peek) = &mut shell.peek {
                                             let _ = peek.session.reload();
                                         }
-                                    })),
+                                    },
+                                )),
                             )
                     }),
             ),
     )
 }
 
-fn button(id: &'static str, label: String) -> Stateful<Div> {
+fn button(
+    palette: crate::chrome_theme::ChromePalette,
+    id: &'static str,
+    label: String,
+) -> Stateful<Div> {
     div()
         .id(id)
         .py_1()
@@ -190,8 +201,8 @@ fn button(id: &'static str, label: String) -> Stateful<Div> {
         .text_sm()
         .rounded_md()
         .border_1()
-        .border_color(rgba(chrome::LINE))
-        .hover(|style| style.bg(rgba(chrome::HOVER)))
+        .border_color(rgba(palette.line))
+        .hover(|style| style.bg(rgba(palette.hover)))
         .cursor_pointer()
         .child(label)
 }

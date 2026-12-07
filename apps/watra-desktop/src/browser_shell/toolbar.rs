@@ -15,6 +15,7 @@ pub(super) fn render(
     layout: ChromeLayout,
     cx: &mut Context<BrowserShell>,
 ) -> impl IntoElement {
+    let palette = shell.chrome();
     let (can_go_back, can_go_forward, is_loading) = shell.navigation_controls.unwrap_or_default();
     let (reload_icon, reload_label) = if is_loading {
         (Icon::Close, "toolbar-stop")
@@ -42,7 +43,7 @@ pub(super) fn render(
             .absolute()
             .left(px(address_layout::TOGGLE_LEFT))
             .top(px(address_layout::BAR_TOP))
-            .when(shell.sidebar_open, |button| button.bg(rgba(chrome::HOVER)))
+            .when(shell.sidebar_open, |button| button.bg(rgba(palette.hover)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|shell, _, _, cx| {
@@ -98,6 +99,7 @@ pub(super) fn render(
         })
         .child(
             control(
+                shell.chrome(),
                 "settings-menu",
                 Icon::Menu,
                 shell.localization.text("toolbar-settings"),
@@ -125,6 +127,7 @@ fn terminal_control(
     cx: &mut Context<BrowserShell>,
 ) -> Stateful<Div> {
     control(
+        shell.chrome(),
         "terminal-menu",
         Icon::Terminal,
         shell.localization.text("menu-terminal-view"),
@@ -208,6 +211,7 @@ fn space_switcher(
     left: f32,
     cx: &mut Context<BrowserShell>,
 ) -> impl IntoElement {
+    let palette = shell.chrome();
     let active_name = shell.active_space_name().to_owned();
     let appearance = shell.appearance;
     div()
@@ -219,8 +223,9 @@ fn space_switcher(
         .flex()
         .items_center()
         .rounded(px(8.))
-        .bg(rgba(chrome::HOVER))
+        .bg(rgba(palette.hover))
         .child(space_arrow(
+            palette,
             "toolbar-previous-space",
             Icon::ChevronLeft,
             shell.localization.text("space-previous"),
@@ -235,11 +240,12 @@ fn space_switcher(
                 .items_center()
                 .justify_center()
                 .text_size(px(17.))
-                .text_color(rgb(appearance.accent()))
-                .tooltip(move |_, cx| cx.new(|_| Tooltip(active_name.clone())).into())
+                .text_color(rgb(shell.chrome_accent()))
+                .tooltip(move |_, cx| cx.new(|_| Tooltip(active_name.clone(), palette)).into())
                 .child(appearance.icon.glyph()),
         )
         .child(space_arrow(
+            palette,
             "toolbar-next-space",
             Icon::ChevronRight,
             shell.localization.text("space-next"),
@@ -249,13 +255,14 @@ fn space_switcher(
 }
 
 fn space_arrow(
+    palette: crate::chrome_theme::ChromePalette,
     id: &'static str,
     icon: Icon,
     label: String,
     direction: isize,
     cx: &mut Context<BrowserShell>,
 ) -> Stateful<Div> {
-    control(id, icon, label, true)
+    control(palette, id, icon, label, true)
         .w(px(address_layout::SPACE_SWITCHER_ARROW_WIDTH))
         .on_mouse_down(
             MouseButton::Left,
@@ -267,7 +274,13 @@ fn space_arrow(
         )
 }
 
-fn control(id: &'static str, icon: Icon, label: String, enabled: bool) -> Stateful<Div> {
+fn control(
+    palette: crate::chrome_theme::ChromePalette,
+    id: &'static str,
+    icon: Icon,
+    label: String,
+    enabled: bool,
+) -> Stateful<Div> {
     div()
         .id(id)
         .size(px(address_layout::CONTROL_SIZE))
@@ -279,13 +292,13 @@ fn control(id: &'static str, icon: Icon, label: String, enabled: bool) -> Statef
         .when(enabled, |button| {
             button
                 .cursor_pointer()
-                .hover(|style| style.bg(rgba(chrome::HOVER)))
-                .active(|style| style.bg(rgba(chrome::PRESSED)))
+                .hover(|style| style.bg(rgba(palette.hover)))
+                .active(|style| style.bg(rgba(palette.pressed)))
         })
-        .tooltip(move |_, cx| cx.new(|_| Tooltip(label.clone())).into())
+        .tooltip(move |_, cx| cx.new(|_| Tooltip(label.clone(), palette)).into())
         .child(chrome::icon(
             icon,
-            chrome::tint(chrome::MUTED, if enabled { 1. } else { 0.35 }),
+            chrome::tint(palette.muted, if enabled { 1. } else { 0.35 }),
         ))
 }
 
@@ -301,7 +314,7 @@ fn checkpoint_control(
         label.push('\n');
         label.push_str(&shell.localization.text("session-checkpoint-failed"));
     }
-    control(id, icon, label, true).when(show_warning, |button| {
+    control(shell.chrome(), id, icon, label, true).when(show_warning, |button| {
         button.child(
             div()
                 .absolute()
@@ -329,6 +342,7 @@ pub(super) fn render_focus(
         .on_mouse_down(MouseButton::Left, cx.listener(drag_toolbar))
         .child(
             control(
+                shell.chrome(),
                 "focus-address",
                 Icon::Search,
                 shell.localization.text("address-menu-open"),
@@ -371,7 +385,14 @@ fn navigation(
     shell: &BrowserShell,
     cx: &mut Context<BrowserShell>,
 ) -> Stateful<Div> {
-    control(id, icon, shell.localization.text(label), enabled).on_mouse_down(
+    control(
+        shell.chrome(),
+        id,
+        icon,
+        shell.localization.text(label),
+        enabled,
+    )
+    .on_mouse_down(
         MouseButton::Left,
         cx.listener(move |shell, _, _, cx| {
             cx.stop_propagation();

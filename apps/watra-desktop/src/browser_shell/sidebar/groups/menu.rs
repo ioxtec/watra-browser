@@ -17,6 +17,7 @@ pub(in crate::browser_shell::sidebar) fn render(
     shell: &BrowserShell,
     cx: &mut Context<BrowserShell>,
 ) -> Option<AnyElement> {
+    let palette = shell.chrome();
     let mut menu = div()
         .id("tab-group-menu")
         .occlude()
@@ -32,8 +33,8 @@ pub(in crate::browser_shell::sidebar) fn render(
         .gap_1()
         .rounded(px(9.))
         .border_1()
-        .border_color(rgb(0x505762))
-        .bg(rgb(0x292d33))
+        .border_color(rgb(palette.border))
+        .bg(rgb(palette.panel))
         .shadow_lg()
         .text_sm();
     let (heading, options) = menu_options(shell, shell.tab_group_menu.as_ref()?)?;
@@ -43,16 +44,21 @@ pub(in crate::browser_shell::sidebar) fn render(
         .map(|entry| match entry {
             MenuEntry::Action(option) => {
                 let swatch = option.swatch;
-                option_button(option, space_id, cx)
-                    .when_some(swatch, |row, theme| row.text_color(rgb(theme.accent())))
+                option_button(option, space_id, palette, cx).when_some(swatch, |row, theme| {
+                    row.text_color(rgb(crate::space_appearance::SpaceAppearance {
+                        theme,
+                        ..Default::default()
+                    }
+                    .accent_text_on(palette.panel)))
+                })
             }
-            MenuEntry::Colors(_, palette) => div()
+            MenuEntry::Colors(_, colors) => div()
                 .id("group-colors")
                 .flex()
                 .flex_wrap()
                 .gap_1()
                 .px_2()
-                .children(palette.into_iter().map(|option| {
+                .children(colors.into_iter().map(|option| {
                     let theme = option.swatch.expect("Color entries have a swatch");
                     let label = option.label.clone();
                     let checked = option.checked;
@@ -62,14 +68,19 @@ pub(in crate::browser_shell::sidebar) fn render(
                             ..option
                         },
                         space_id,
+                        palette,
                         cx,
                     )
                     .size(px(17.))
                     .p_0()
                     .rounded_full()
                     .bg(rgb(theme.accent()))
-                    .when(checked, |dot| dot.border_2().border_color(rgb(0xffffff)))
-                    .tooltip(move |_, cx| cx.new(|_| chrome::Tooltip(label.clone())).into())
+                    .when(checked, |dot| {
+                        dot.border_2().border_color(rgb(palette.text))
+                    })
+                    .tooltip(move |_, cx| {
+                        cx.new(|_| chrome::Tooltip(label.clone(), palette)).into()
+                    })
                 })),
         })
         .collect::<Vec<_>>();
@@ -91,6 +102,7 @@ pub(in crate::browser_shell::sidebar) fn render(
             .child(action(
                 "dismiss-tab-group-menu",
                 "×".into(),
+                palette,
                 cx,
                 |shell, _, _| {
                     shell.tab_group_menu = None;
@@ -235,12 +247,19 @@ fn menu_options(shell: &BrowserShell, target: &GroupMenu) -> Option<(String, Vec
 fn option_button(
     option: MenuOption,
     space_id: &str,
+    palette: crate::chrome_theme::ChromePalette,
     cx: &mut Context<BrowserShell>,
 ) -> Stateful<Div> {
     let space_id = space_id.to_owned();
-    action(option.id, option.label, cx, move |shell, window, cx| {
-        run_menu_action(shell, &space_id, option.action.clone(), window, cx);
-    })
+    action(
+        option.id,
+        option.label,
+        palette,
+        cx,
+        move |shell, window, cx| {
+            run_menu_action(shell, &space_id, option.action.clone(), window, cx);
+        },
+    )
 }
 
 fn run_menu_action(
@@ -311,6 +330,7 @@ pub(in crate::browser_shell) fn open_menu(
 fn action(
     id: impl Into<SharedString>,
     label: String,
+    palette: crate::chrome_theme::ChromePalette,
     cx: &mut Context<BrowserShell>,
     run: impl Fn(&mut BrowserShell, &Window, &mut Context<BrowserShell>) + 'static,
 ) -> Stateful<Div> {
@@ -325,7 +345,7 @@ fn action(
         .text_ellipsis()
         .whitespace_nowrap()
         .cursor_pointer()
-        .hover(|style| style.bg(rgba(chrome::HOVER)))
+        .hover(|style| style.bg(rgba(palette.hover)))
         .child(label)
         .on_mouse_down(
             MouseButton::Left,

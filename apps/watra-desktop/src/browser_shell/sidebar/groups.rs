@@ -19,7 +19,7 @@ pub(super) struct TabDrag {
     title: String,
 }
 
-struct DragLabel(String);
+struct DragLabel(String, crate::chrome_theme::ChromePalette);
 
 impl Render for DragLabel {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -28,8 +28,8 @@ impl Render for DragLabel {
             .px_2()
             .py_1()
             .rounded_md()
-            .bg(rgb(0x292d33))
-            .text_color(rgb(chrome::TEXT))
+            .bg(rgb(self.1.panel))
+            .text_color(rgb(self.1.text))
             .text_sm()
             .overflow_hidden()
             .whitespace_nowrap()
@@ -43,6 +43,7 @@ pub(super) fn draggable_tab(
     shell: &BrowserShell,
     tab: &super::super::BrowserTab,
 ) -> Stateful<Div> {
+    let palette = shell.chrome();
     row.on_drag(
         TabDrag {
             space_id: shell.space_id.clone(),
@@ -50,7 +51,7 @@ pub(super) fn draggable_tab(
             group_id: tab.group_id.clone(),
             title: tab.title.clone(),
         },
-        |drag, _, _, cx| cx.new(|_| DragLabel(drag.title.clone())),
+        move |drag, _, _, cx| cx.new(|_| DragLabel(drag.title.clone(), palette)),
     )
 }
 
@@ -128,6 +129,7 @@ pub(in crate::browser_shell) fn header(
     width: Option<Pixels>,
     cx: &mut Context<BrowserShell>,
 ) -> impl IntoElement {
+    let palette = shell.chrome();
     let space_id = shell.space_id.clone();
     let id = group.id.clone();
     let menu_id = id.clone();
@@ -136,7 +138,11 @@ pub(in crate::browser_shell) fn header(
     let highlight_id = id.clone();
     let highlight_space = space_id.clone();
     let highlight = chrome::tint(group.theme.accent(), 0.26);
-    let accent = rgb(group.theme.accent());
+    let accent = rgb(crate::space_appearance::SpaceAppearance {
+        theme: group.theme,
+        ..Default::default()
+    }
+    .accent_text_on(shell.chrome_background()));
     let label = shell.localization.text("tab-group-options");
     let row = div()
         .id(ElementId::Name(format!("tab-group-{id}").into()))
@@ -154,7 +160,7 @@ pub(in crate::browser_shell) fn header(
         .gap_2()
         .items_center()
         .cursor_pointer()
-        .hover(|style| style.bg(rgba(chrome::HOVER)))
+        .hover(|style| style.bg(rgba(palette.hover)))
         .drag_over(move |style, drag: &TabDrag, _, _| {
             if drag.space_id == highlight_space && drag.group_id.as_ref() != Some(&highlight_id) {
                 style.bg(highlight)
@@ -215,8 +221,8 @@ pub(in crate::browser_shell) fn header(
                 .items_center()
                 .justify_center()
                 .rounded_md()
-                .hover(|style| style.bg(rgba(chrome::PRESSED)))
-                .tooltip(move |_, cx| cx.new(|_| chrome::Tooltip(label.clone())).into())
+                .hover(|style| style.bg(rgba(palette.pressed)))
+                .tooltip(move |_, cx| cx.new(|_| chrome::Tooltip(label.clone(), palette)).into())
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
@@ -230,7 +236,7 @@ pub(in crate::browser_shell) fn header(
                         );
                     }),
                 )
-                .child(chrome::icon(chrome::Icon::Menu, rgb(chrome::MUTED))),
+                .child(chrome::icon(chrome::Icon::Menu, rgb(palette.muted))),
         )
         .when(width.is_none() && active && group.collapsed, |row| {
             row.child(shell.tab_list_scroll.measure_active_tab(shell.active_tab))

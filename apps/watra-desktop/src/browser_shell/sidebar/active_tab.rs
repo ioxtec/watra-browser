@@ -36,6 +36,7 @@ pub(super) fn button(
     shell: &BrowserShell,
     cx: &mut Context<BrowserShell>,
 ) -> Option<Stateful<Div>> {
+    let palette = shell.chrome();
     let (id, _) = shell.tab_list_scroll.reveal.get()?;
     if id != shell.active_tab {
         return None;
@@ -46,7 +47,7 @@ pub(super) fn button(
         shell.localization.text("reveal-active-tab"),
         tab.title
     );
-    let accent = rgb(shell.appearance.accent());
+    let accent = rgb(shell.chrome_accent());
     let favicon = shell.favicons.borrow().get(&id).cloned();
     let icon = match favicon {
         Some(image) => img(image).size(px(16.)).rounded(px(3.)).into_any_element(),
@@ -62,9 +63,9 @@ pub(super) fn button(
             .justify_center()
             .rounded(px(7.))
             .bg(chrome::tint(shell.appearance.accent(), 0.12))
-            .hover(|style| style.bg(rgba(chrome::HOVER)))
+            .hover(|style| style.bg(rgba(palette.hover)))
             .cursor_pointer()
-            .tooltip(move |_, cx| cx.new(|_| Tooltip(title.clone())).into())
+            .tooltip(move |_, cx| cx.new(|_| Tooltip(title.clone(), palette)).into())
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |shell, _, _, cx| {

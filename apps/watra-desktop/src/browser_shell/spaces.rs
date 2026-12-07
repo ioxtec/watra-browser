@@ -15,6 +15,7 @@ pub(super) fn dock(
     sidebar_width: f32,
     cx: &mut Context<BrowserShell>,
 ) -> impl IntoElement {
+    let palette = shell.chrome();
     let spaces = shell
         .spaces()
         .into_iter()
@@ -31,7 +32,7 @@ pub(super) fn dock(
         .items_center()
         .gap_1()
         .border_t_1()
-        .border_color(rgba(chrome::LINE))
+        .border_color(rgba(palette.line))
         // Balance the add button so the space icons stay centered in the sidebar.
         .child(div().w(px(32.)).flex_shrink_0())
         .child(
@@ -56,14 +57,14 @@ pub(super) fn dock(
                         .rounded_md()
                         .cursor_pointer()
                         .text_size(px(18.))
-                        .text_color(rgb(appearance.accent_text()))
+                        .text_color(rgb(appearance.accent_text_on(shell.chrome_background())))
                         .when(active, |button| {
                             button.bg(chrome::tint(appearance.accent(), 0.14))
                         })
                         .when(!active, |button| {
-                            button.hover(|style| style.bg(rgba(chrome::HOVER)))
+                            button.hover(|style| style.bg(rgba(palette.hover)))
                         })
-                        .tooltip(move |_, cx| cx.new(|_| Tooltip(name.clone())).into())
+                        .tooltip(move |_, cx| cx.new(|_| Tooltip(name.clone(), palette)).into())
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |shell, _, window, cx| {
@@ -96,9 +97,11 @@ pub(super) fn dock(
                     .rounded_md()
                     .cursor_pointer()
                     .text_size(px(21.))
-                    .text_color(rgb(0xb4bbc4))
-                    .hover(|style| style.bg(rgba(chrome::HOVER)))
-                    .tooltip(move |_, cx| cx.new(|_| Tooltip(new_space_label.clone())).into())
+                    .text_color(rgb(palette.muted))
+                    .hover(|style| style.bg(rgba(palette.hover)))
+                    .tooltip(move |_, cx| {
+                        cx.new(|_| Tooltip(new_space_label.clone(), palette)).into()
+                    })
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|shell, _, window, cx| {
@@ -107,7 +110,7 @@ pub(super) fn dock(
                             cx.notify();
                         }),
                     )
-                    .child(chrome::icon(Icon::Add, rgb(chrome::MUTED))),
+                    .child(chrome::icon(Icon::Add, rgb(palette.muted))),
             )
         })
         .when(!can_add, |dock| {
@@ -117,6 +120,7 @@ pub(super) fn dock(
 
 /// The picker stays inside the sidebar so the native CEF child cannot cover it.
 pub(super) fn picker(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl IntoElement {
+    let palette = shell.chrome();
     let selected_icon = shell.appearance.icon;
     let selected_theme = shell.appearance.theme;
     let heading = shell.localization.text("space-appearance");
@@ -139,8 +143,8 @@ pub(super) fn picker(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
         .p_3()
         .rounded(px(13.))
         .border_1()
-        .border_color(rgb(0x505762))
-        .bg(rgb(0x292d33))
+        .border_color(rgb(palette.border))
+        .bg(rgb(palette.panel))
         .shadow_lg()
         .flex()
         .flex_col()
@@ -155,7 +159,7 @@ pub(super) fn picker(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
                     div()
                         .id("close-space-picker")
                         .cursor_pointer()
-                        .text_color(rgb(0xaeb6c0))
+                        .text_color(rgb(palette.muted))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|shell, _, _, cx| {
@@ -171,7 +175,7 @@ pub(super) fn picker(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
         .child(
             div()
                 .text_sm()
-                .text_color(rgb(0xaeb6c0))
+                .text_color(rgb(palette.muted))
                 .child(icon_heading),
         )
         .child(
@@ -190,8 +194,10 @@ pub(super) fn picker(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
                         .rounded_md()
                         .cursor_pointer()
                         .text_size(px(19.))
-                        .when(icon == selected_icon, |button| button.bg(rgb(0x49515b)))
-                        .hover(|style| style.bg(rgb(0x3b434c)))
+                        .when(icon == selected_icon, |button| {
+                            button.bg(rgb(palette.selected))
+                        })
+                        .hover(|style| style.bg(rgb(palette.control_hover)))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |shell, _, _, cx| {
@@ -206,7 +212,7 @@ pub(super) fn picker(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
         .child(
             div()
                 .text_sm()
-                .text_color(rgb(0xaeb6c0))
+                .text_color(rgb(palette.muted))
                 .child(color_heading),
         )
         .child(
@@ -223,7 +229,7 @@ pub(super) fn picker(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
                         .bg(rgb(theme.accent()))
                         .cursor_pointer()
                         .when(theme == selected_theme, |button| {
-                            button.border_2().border_color(rgb(0xffffff))
+                            button.border_2().border_color(rgb(palette.text))
                         })
                         .on_mouse_down(
                             MouseButton::Left,
@@ -242,7 +248,7 @@ pub(super) fn picker(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
                     .mt_1()
                     .cursor_pointer()
                     .text_sm()
-                    .text_color(rgb(0xf0a7a7))
+                    .text_color(rgb(palette.warning))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |_, _, window, cx| {
@@ -284,6 +290,7 @@ pub(super) fn picker(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
 }
 
 fn name_row(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl IntoElement {
+    let palette = shell.chrome();
     let space_id = shell.space_id.clone();
     div()
         .flex()
@@ -297,7 +304,7 @@ fn name_row(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl IntoEl
                 .text_ellipsis()
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .text_color(rgb(0xaeb6c0))
+                .text_color(rgb(palette.muted))
                 .child(shell.space_name.clone()),
         )
         .child(
@@ -305,7 +312,7 @@ fn name_row(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl IntoEl
                 .id("rename-space")
                 .flex_shrink_0()
                 .cursor_pointer()
-                .text_color(rgb(shell.appearance.accent_text()))
+                .text_color(rgb(shell.chrome_accent()))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |shell, _, window, cx| {

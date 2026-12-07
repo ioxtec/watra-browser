@@ -1,17 +1,11 @@
+use crate::chrome_theme::ChromePalette;
 use gpui::{prelude::*, *};
-
-pub(super) const TEXT: u32 = 0xf1eded;
-pub(super) const MUTED: u32 = 0xbdb7bc;
-pub(super) const DIM: u32 = 0xa09aa2;
-pub(super) const LINE: u32 = 0xffffff12;
-pub(super) const HOVER: u32 = 0xffffff10;
-pub(super) const PRESSED: u32 = 0xffffff20;
 
 pub(super) fn tint(color: u32, opacity: f32) -> Hsla {
     Hsla::from(rgb(color)).opacity(opacity)
 }
 
-pub(super) struct Tooltip(pub(super) String);
+pub(super) struct Tooltip(pub(super) String, pub(super) ChromePalette);
 
 impl Render for Tooltip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -19,11 +13,11 @@ impl Render for Tooltip {
             .px_2()
             .py_1()
             .rounded_md()
-            .bg(rgb(0x302b32))
+            .bg(rgb(self.1.panel))
             .border_1()
-            .border_color(rgba(LINE))
+            .border_color(rgba(self.1.line))
             .text_sm()
-            .text_color(rgb(TEXT))
+            .text_color(rgb(self.1.text))
             .child(self.0.clone())
     }
 }

@@ -96,6 +96,7 @@ pub(super) fn render(
     shell: &BrowserShell,
     cx: &mut Context<BrowserShell>,
 ) -> Option<Stateful<Div>> {
+    let palette = shell.chrome();
     let switcher = shell.tab_switcher.as_ref()?;
     let items = switcher
         .candidates
@@ -106,7 +107,7 @@ pub(super) fn render(
             let selected = switcher.selection == index;
             let id = tab.id;
             let icon = shell.favicons.borrow().get(&id).cloned();
-            let accent = rgb(shell.appearance.accent());
+            let accent = rgb(shell.chrome_accent());
             Some(
                 div()
                     .id(ElementId::Name(format!("recent-tab-{id}").into()))
@@ -117,7 +118,7 @@ pub(super) fn render(
                     .flex()
                     .gap_2()
                     .items_center()
-                    .hover(|style| style.bg(rgba(chrome::HOVER)))
+                    .hover(|style| style.bg(rgba(palette.hover)))
                     .when(selected, |row| {
                         row.bg(chrome::tint(shell.appearance.accent(), 0.26))
                     })
@@ -175,8 +176,8 @@ pub(super) fn render(
                     .gap_1()
                     .rounded_lg()
                     .border_1()
-                    .border_color(rgba(chrome::LINE))
-                    .bg(rgb(shell.appearance.theme.background()))
+                    .border_color(rgba(palette.line))
+                    .bg(rgb(shell.chrome_background()))
                     .shadow_lg()
                     .p_3()
                     .text_sm()
@@ -193,7 +194,7 @@ pub(super) fn render(
                             .px_2()
                             .pt_1()
                             .text_xs()
-                            .text_color(rgb(chrome::MUTED))
+                            .text_color(rgb(palette.muted))
                             .child(shell.localization.text("recent-tabs-controls")),
                     ),
             ),

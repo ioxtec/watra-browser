@@ -21,6 +21,7 @@ pub(crate) struct RendererLayout {
     pub(crate) page_top: f32,
     pub(crate) split_view: Option<SplitView>,
     pub(crate) show_space_switcher: bool,
+    pub(crate) chrome_tone: crate::chrome_theme::ChromeTone,
     pub(crate) toolbar_visibility: ToolbarVisibility,
 }
 

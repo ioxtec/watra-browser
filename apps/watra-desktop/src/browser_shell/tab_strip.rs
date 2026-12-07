@@ -37,6 +37,7 @@ impl BrowserShell {
 }
 
 pub(super) fn render(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl IntoElement {
+    let palette = shell.chrome();
     let pinned = shell
         .tabs
         .iter()
@@ -67,7 +68,7 @@ pub(super) fn render(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
         .items_center()
         .gap_1()
         .border_b_1()
-        .border_color(rgba(chrome::LINE))
+        .border_color(rgba(palette.line))
         .child(
             div()
                 .id("top-tabs")
@@ -109,7 +110,7 @@ pub(super) fn render(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
                         .text_ellipsis()
                         .overflow_hidden()
                         .text_sm()
-                        .text_color(rgb(chrome::MUTED))
+                        .text_color(rgb(palette.muted))
                         .child(shell.localization.text(error)),
                 )
             },

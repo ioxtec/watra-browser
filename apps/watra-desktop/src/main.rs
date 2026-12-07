@@ -6,6 +6,7 @@ mod address_suggestions;
 mod bookmarks;
 mod browser_session;
 mod browser_shell;
+mod chrome_theme;
 mod diagnostics;
 mod downloads;
 mod history;

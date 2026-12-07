@@ -12,14 +12,15 @@ pub(super) fn render(
     bounds: HorizontalBounds,
     cx: &mut Context<BrowserShell>,
 ) -> impl IntoElement {
+    let palette = shell.chrome();
     let blank = shell.address_editor_url.is_empty();
     let insecure = shell.address_editor_url.starts_with("http://");
     let (icon, icon_color) = if blank {
-        (Icon::Search, chrome::DIM)
+        (Icon::Search, palette.dim)
     } else if insecure {
-        (Icon::Insecure, shell.appearance.accent_text())
+        (Icon::Insecure, shell.chrome_accent())
     } else {
-        (Icon::Site, chrome::DIM)
+        (Icon::Site, palette.dim)
     };
     let title = if blank {
         shell.localization.text("address-placeholder")
@@ -40,15 +41,15 @@ pub(super) fn render(
         .pr(px(if show_shortcut { 42. } else { 10. }))
         .rounded(px(9.))
         .border_1()
-        .border_color(chrome::tint(0xffffff, 0.055 + hover * 0.075))
-        .bg(chrome::tint(0xffffff, 0.044 + hover * 0.055))
+        .border_color(chrome::tint(palette.overlay, 0.055 + hover * 0.075))
+        .bg(chrome::tint(palette.overlay, 0.044 + hover * 0.055))
         .flex()
         .items_center()
         .cursor_pointer()
         .when(!blank && !shell.address_editing.get(), |bar| {
             bar.tooltip(move |_, cx| {
                 let label = full_address.chars().take(96).collect::<String>();
-                cx.new(|_| Tooltip(label)).into()
+                cx.new(|_| Tooltip(label, palette)).into()
             })
         })
         .on_mouse_down(
@@ -79,7 +80,7 @@ pub(super) fn render(
                         .whitespace_nowrap()
                         .text_ellipsis()
                         .text_size(px(ADDRESS_FONT_SIZE))
-                        .text_color(rgb(if blank { chrome::MUTED } else { chrome::TEXT }))
+                        .text_color(rgb(if blank { palette.muted } else { palette.text }))
                         .child(title),
                 ),
         )
@@ -90,9 +91,9 @@ pub(super) fn render(
                     .right(px(9.))
                     .px(px(4.))
                     .rounded(px(4.))
-                    .bg(rgba(chrome::HOVER))
+                    .bg(rgba(palette.hover))
                     .text_size(px(10.))
-                    .text_color(rgb(chrome::MUTED))
+                    .text_color(rgb(palette.muted))
                     .child("⌘L"),
             )
         })

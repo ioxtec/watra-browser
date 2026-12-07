@@ -53,6 +53,8 @@ pub(crate) struct SavedSession {
     #[serde(default)]
     pub(crate) translucent_chrome: bool,
     #[serde(default)]
+    pub(crate) color_scheme: crate::chrome_theme::ColorScheme,
+    #[serde(default)]
     pub(crate) roomy_tabs: bool,
     #[serde(default)]
     pub(crate) toolbar_visibility: ToolbarVisibility,
@@ -133,6 +135,7 @@ impl SavedSession {
             top_tabs: false,
             automatic_picture_in_picture: false,
             translucent_chrome: false,
+            color_scheme: Default::default(),
             roomy_tabs: false,
             toolbar_visibility: ToolbarVisibility::default(),
             active_space_id: space_id.clone(),
@@ -713,6 +716,7 @@ mod tests {
             .remove("automatic_picture_in_picture");
         legacy.as_object_mut().unwrap().remove("translucent_chrome");
         legacy.as_object_mut().unwrap().remove("roomy_tabs");
+        legacy.as_object_mut().unwrap().remove("color_scheme");
         legacy.as_object_mut().unwrap().remove("toolbar_visibility");
         let restored: SavedSession = serde_json::from_value(legacy).unwrap();
         assert!(restored.sidebar_open);
@@ -722,6 +726,10 @@ mod tests {
         assert!(!restored.automatic_picture_in_picture);
         assert!(!restored.translucent_chrome);
         assert!(!restored.roomy_tabs);
+        assert_eq!(
+            restored.color_scheme,
+            crate::chrome_theme::ColorScheme::Dark
+        );
         assert_eq!(restored.toolbar_visibility, ToolbarVisibility::default());
 
         session.sidebar_open = false;
@@ -731,6 +739,7 @@ mod tests {
         session.automatic_picture_in_picture = true;
         session.translucent_chrome = true;
         session.roomy_tabs = true;
+        session.color_scheme = crate::chrome_theme::ColorScheme::Light;
         session.toolbar_visibility.hide_navigation = true;
         let restored: SavedSession =
             serde_json::from_str(&serde_json::to_string(&session).unwrap()).unwrap();
@@ -741,6 +750,10 @@ mod tests {
         assert!(restored.automatic_picture_in_picture);
         assert!(restored.translucent_chrome);
         assert!(restored.roomy_tabs);
+        assert_eq!(
+            restored.color_scheme,
+            crate::chrome_theme::ColorScheme::Light
+        );
         assert_eq!(restored.toolbar_visibility, session.toolbar_visibility);
     }
 

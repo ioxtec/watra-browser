@@ -32,6 +32,7 @@ use crate::{
     address_suggestions::{AddressAction, AddressCandidate, TabTarget},
     bookmarks::{BookmarkBar, BookmarkStore},
     browser_session::NavigationCore,
+    chrome_theme::{ChromePalette, ChromeTone, ColorScheme},
     history::{HistoryStore, Visit},
     localization::Localization,
     motion::Transition,
@@ -193,6 +194,8 @@ pub(crate) struct BrowserShell {
     focus_mode: bool,
     automatic_picture_in_picture: bool,
     translucent_chrome: bool,
+    color_scheme: ColorScheme,
+    chrome_tone: ChromeTone,
     roomy_tabs: bool,
     toolbar_visibility: ToolbarVisibility,
     chrome_backdrop: crate::window_chrome::ChromeBackdrop,
@@ -314,6 +317,8 @@ impl BrowserShell {
             focus_mode: false,
             automatic_picture_in_picture: saved.automatic_picture_in_picture,
             translucent_chrome: saved.translucent_chrome,
+            color_scheme: saved.color_scheme,
+            chrome_tone: ChromeTone::default(),
             roomy_tabs: saved.roomy_tabs,
             toolbar_visibility: saved.toolbar_visibility,
             chrome_backdrop: Default::default(),
@@ -582,6 +587,7 @@ impl BrowserShell {
             sidebar_width: self.visible_sidebar_width(f32::from(window.viewport_size().width)),
             split_view: self.split_view,
             show_space_switcher: self.show_toolbar_space_switcher(),
+            chrome_tone: self.chrome_tone,
             toolbar_visibility: self.toolbar_visibility,
         }
     }
@@ -1757,6 +1763,7 @@ impl BrowserShell {
             top_tabs: self.top_tabs,
             automatic_picture_in_picture: self.automatic_picture_in_picture,
             translucent_chrome: self.translucent_chrome,
+            color_scheme: self.color_scheme,
             roomy_tabs: self.roomy_tabs,
             toolbar_visibility: self.toolbar_visibility,
             active_space_id: self.space_id.clone(),
@@ -1779,6 +1786,47 @@ impl BrowserShell {
 
     pub(crate) fn cancel_download(&self, space: &str, id: crate::downloads::DownloadId) {
         self.renderer.cancel_download(space, id);
+    }
+
+    pub(crate) fn color_scheme(&self) -> ColorScheme {
+        self.color_scheme
+    }
+
+    pub(crate) fn chrome(&self) -> ChromePalette {
+        self.chrome_tone.palette()
+    }
+
+    fn chrome_background(&self) -> u32 {
+        match self.chrome_tone {
+            ChromeTone::Light => self.appearance.theme.light_background(),
+            ChromeTone::Dark => self.appearance.theme.background(),
+        }
+    }
+
+    fn chrome_accent(&self) -> u32 {
+        match self.chrome_tone {
+            ChromeTone::Light => self.appearance.accent_text_on(self.chrome_background()),
+            ChromeTone::Dark => self.appearance.accent_text(),
+        }
+    }
+
+    pub(crate) fn update_chrome_tone(&mut self, window: &Window) -> bool {
+        let tone = self.color_scheme.tone(window.appearance());
+        if self.chrome_tone == tone {
+            return false;
+        }
+        self.chrome_tone = tone;
+        self.sync_renderer_layout(window);
+        true
+    }
+
+    pub(crate) fn set_color_scheme(&mut self, scheme: ColorScheme, window: &Window) {
+        let previous = std::mem::replace(&mut self.color_scheme, scheme);
+        if self.save_chrome_appearance() {
+            self.update_chrome_tone(window);
+        } else {
+            self.color_scheme = previous;
+        }
     }
 
     pub(crate) fn translucent_chrome(&self) -> bool {
@@ -1877,7 +1925,9 @@ impl Render for BrowserShell {
         let viewport_width = f32::from(window.viewport_size().width);
         let sidebar_width = self.visible_sidebar_width(viewport_width);
         let layout = self.chrome_layout(viewport_width, sidebar_width);
-        let translucent = self.chrome_backdrop.update(window, self.translucent_chrome);
+        let translucent =
+            self.chrome_backdrop
+                .update(window, self.translucent_chrome, self.chrome_tone);
         let opacity = if translucent { 0.88 } else { 1. };
         div()
             .id("browser-shell")
@@ -1885,9 +1935,9 @@ impl Render for BrowserShell {
             .size_full()
             .flex()
             .flex_col()
-            .bg(chrome::tint(self.appearance.theme.background(), opacity))
+            .bg(chrome::tint(self.chrome_background(), opacity))
             .text_size(px(15.))
-            .text_color(rgb(chrome::TEXT))
+            .text_color(rgb(self.chrome().text))
             .when(self.peek.is_some(), |shell| {
                 shell.on_key_down(cx.listener(|shell, event: &KeyDownEvent, _, cx| {
                     if event.keystroke.key == "escape" && shell.dismiss_peek() {

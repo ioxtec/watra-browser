@@ -1,6 +1,7 @@
 // Window dragging and resize cursors use public AppKit FFI APIs.
 #![allow(unsafe_code)]
 
+use crate::chrome_theme::ChromeTone;
 use gpui::{App, Window, WindowBackgroundAppearance};
 use std::cell::Cell;
 thread_local! { static NATIVE_TRACKING: Cell<bool> = const { Cell::new(false) }; }
@@ -19,6 +20,7 @@ pub(super) fn with_native_tracking<T>(track: impl FnOnce() -> T) -> T {
 
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{
+    NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
     NSApplication, NSAutoresizingMaskOptions, NSView, NSVisualEffectBlendingMode,
     NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow,
     NSWindowOrderingMode, NSWorkspace,
@@ -28,6 +30,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 #[derive(Default)]
 pub(crate) struct ChromeBackdrop {
     effect: Option<Retained<NSVisualEffectView>>,
+    tone: ChromeTone,
 }
 
 impl ChromeBackdrop {
@@ -40,8 +43,14 @@ impl ChromeBackdrop {
         Self::should_show(translucent) != self.effect.is_some()
     }
 
-    pub(crate) fn update(&mut self, window: &Window, translucent: bool) -> bool {
+    pub(crate) fn update(&mut self, window: &Window, translucent: bool, tone: ChromeTone) -> bool {
         let enabled = Self::should_show(translucent);
+        if let Some(effect) = &self.effect
+            && self.tone != tone
+        {
+            effect.setAppearance(native_appearance(tone).as_deref());
+        }
+        self.tone = tone;
         if enabled == self.effect.is_some() {
             return enabled;
         }
@@ -53,6 +62,7 @@ impl ChromeBackdrop {
             };
             let mtm = MainThreadMarker::new().expect("Window chrome requires the main thread");
             let effect = NSVisualEffectView::initWithFrame(mtm.alloc(), content.bounds());
+            effect.setAppearance(native_appearance(tone).as_deref());
             effect.setMaterial(NSVisualEffectMaterial::UnderWindowBackground);
             effect.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
             effect.setState(NSVisualEffectState::FollowsWindowActiveState);
@@ -71,6 +81,14 @@ impl ChromeBackdrop {
 
         enabled
     }
+}
+
+pub(super) fn native_appearance(tone: ChromeTone) -> Option<Retained<NSAppearance>> {
+    let name = match tone {
+        ChromeTone::Light => unsafe { NSAppearanceNameAqua },
+        ChromeTone::Dark => unsafe { NSAppearanceNameDarkAqua },
+    };
+    NSAppearance::appearanceNamed(name)
 }
 
 pub(super) fn native_window(window: &Window) -> Option<Retained<NSWindow>> {

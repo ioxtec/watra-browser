@@ -25,6 +25,7 @@ pub(super) fn render(
     viewport_width: f32,
     cx: &mut Context<BrowserShell>,
 ) -> impl IntoElement {
+    let palette = shell.chrome();
     let full_width = shell.sidebar_full_width(viewport_width);
     let storage_issue = shell.space_storage_issue_name();
     let has_page = shell.navigation_core.borrow().is_some();
@@ -33,6 +34,7 @@ pub(super) fn render(
         .then_some("session-checkpoint-failed"));
     let space_notice = |name: &str| {
         storage_notice(
+            palette,
             name.to_owned(),
             shell.localization.text("space-storage-unavailable"),
         )
@@ -69,13 +71,14 @@ pub(super) fn render(
                                         .mx_2()
                                         .mb_2()
                                         .text_sm()
-                                        .text_color(rgb(chrome::MUTED))
+                                        .text_color(rgb(palette.muted))
                                         .child(shell.localization.text(message)),
                                 )
                             })
                             .when(shell.session_store.is_none(), |sidebar| {
                                 sidebar.child(
                                     storage_notice(
+                                        palette,
                                         shell.localization.text("session-temporary"),
                                         shell.localization.text("session-temporary-explanation"),
                                     )
@@ -219,12 +222,13 @@ pub(super) fn render(
 }
 
 fn page_surface(shell: &BrowserShell, tab_id: u64, cx: &mut Context<BrowserShell>) -> Div {
+    let palette = shell.chrome();
     div()
         .h_full()
         .rounded(px(PAGE_RADIUS))
-        .bg(rgb(shell.appearance.theme.background()))
+        .bg(rgb(shell.chrome_background()))
         .border_1()
-        .border_color(rgba(chrome::LINE))
+        .border_color(rgba(palette.line))
         .shadow_md()
         .when(
             shell
@@ -236,6 +240,7 @@ fn page_surface(shell: &BrowserShell, tab_id: u64, cx: &mut Context<BrowserShell
 }
 
 fn split_divider(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl IntoElement {
+    let palette = shell.chrome();
     let accent = chrome::tint(shell.appearance.accent(), 0.5);
     let label = shell.localization.text("split-view-resize");
     div()
@@ -247,7 +252,7 @@ fn split_divider(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl I
         .items_center()
         .justify_center()
         .cursor(CursorStyle::ResizeLeftRight)
-        .tooltip(move |_, cx| cx.new(|_| Tooltip(label.clone())).into())
+        .tooltip(move |_, cx| cx.new(|_| Tooltip(label.clone(), palette)).into())
         .child(div().w(px(2.)).h(px(32.)).rounded_full().bg(accent))
         .on_mouse_down(
             MouseButton::Left,
@@ -264,6 +269,7 @@ fn renderer_recovery(
     tab_id: u64,
     cx: &mut Context<BrowserShell>,
 ) -> impl IntoElement {
+    let palette = shell.chrome();
     div()
         .size_full()
         .flex()
@@ -278,9 +284,9 @@ fn renderer_recovery(
                 .id(ElementId::Name(format!("recover-page-{tab_id}").into()))
                 .rounded_md()
                 .border_1()
-                .border_color(rgba(chrome::LINE))
-                .bg(rgba(chrome::HOVER))
-                .hover(|style| style.bg(rgba(chrome::PRESSED)))
+                .border_color(rgba(palette.line))
+                .bg(rgba(palette.hover))
+                .hover(|style| style.bg(rgba(palette.pressed)))
                 .cursor_pointer()
                 .px_4()
                 .py_2()
@@ -300,21 +306,26 @@ fn renderer_recovery(
         )
 }
 
-fn storage_notice(heading: String, description: String) -> Div {
+fn storage_notice(
+    palette: crate::chrome_theme::ChromePalette,
+    heading: String,
+    description: String,
+) -> Div {
     div()
         .flex()
         .flex_col()
         .gap_1()
         .rounded_md()
         .border_1()
-        .border_color(rgba(chrome::LINE))
-        .bg(rgba(chrome::HOVER))
+        .border_color(rgba(palette.line))
+        .bg(rgba(palette.hover))
         .text_sm()
         .child(heading)
-        .child(div().text_color(rgb(chrome::MUTED)).child(description))
+        .child(div().text_color(rgb(palette.muted)).child(description))
 }
 
 fn space_header(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl IntoElement {
+    let palette = shell.chrome();
     let id = shell.space_id.clone();
     div()
         .id("sidebar-space")
@@ -327,7 +338,7 @@ fn space_header(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl In
         .gap(px(8.))
         .rounded(px(8.))
         .cursor_pointer()
-        .hover(|style| style.bg(rgba(chrome::HOVER)))
+        .hover(|style| style.bg(rgba(palette.hover)))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |shell, _, window, cx| {
@@ -349,7 +360,7 @@ fn space_header(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl In
                 .items_center()
                 .justify_center()
                 .text_size(px(13.))
-                .text_color(rgb(shell.appearance.accent_text()))
+                .text_color(rgb(shell.chrome_accent()))
                 .child(shell.appearance.icon.glyph()),
         )
         .child(
@@ -361,10 +372,10 @@ fn space_header(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl In
                 .text_ellipsis()
                 .font_weight(FontWeight::MEDIUM)
                 .text_size(px(12.))
-                .text_color(rgb(chrome::MUTED))
+                .text_color(rgb(palette.muted))
                 .child(shell.space_name.clone()),
         )
-        .child(chrome::icon(Icon::Menu, rgb(chrome::DIM)))
+        .child(chrome::icon(Icon::Menu, rgb(palette.dim)))
 }
 
 fn unmute_button(
@@ -372,6 +383,7 @@ fn unmute_button(
     tab_id: u64,
     cx: &mut Context<BrowserShell>,
 ) -> Stateful<Div> {
+    let palette = shell.chrome();
     let label = shell.localization.text("tab-unmute");
     div()
         .id(ElementId::Name(format!("unmute-tab-{tab_id}").into()))
@@ -382,9 +394,9 @@ fn unmute_button(
         .justify_center()
         .rounded_md()
         .cursor_pointer()
-        .hover(|style| style.bg(rgba(chrome::PRESSED)))
-        .tooltip(move |_, cx| cx.new(|_| Tooltip(label.clone())).into())
-        .child(chrome::icon(Icon::AudioMuted, rgb(chrome::MUTED)))
+        .hover(|style| style.bg(rgba(palette.pressed)))
+        .tooltip(move |_, cx| cx.new(|_| Tooltip(label.clone(), palette)).into())
+        .child(chrome::icon(Icon::AudioMuted, rgb(palette.muted)))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |shell, _, _, cx| {
@@ -401,6 +413,7 @@ pub(super) fn new_tab(
     compact: bool,
     cx: &mut Context<BrowserShell>,
 ) -> Stateful<Div> {
+    let palette = shell.chrome();
     let label = shell.localization.text("new-tab");
     let roomy = shell.roomy_tabs && !compact;
     div()
@@ -414,10 +427,10 @@ pub(super) fn new_tab(
         .gap(px(8.))
         .rounded(px(8.))
         .cursor_pointer()
-        .hover(|style| style.bg(rgba(chrome::HOVER)).text_color(rgb(chrome::TEXT)))
-        .active(|style| style.bg(rgba(chrome::PRESSED)))
+        .hover(|style| style.bg(rgba(palette.hover)).text_color(rgb(palette.text)))
+        .active(|style| style.bg(rgba(palette.pressed)))
         .text_size(px(if roomy { 15. } else { 12.5 }))
-        .text_color(rgb(chrome::MUTED))
+        .text_color(rgb(palette.muted))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|shell, _, window, cx| {
@@ -427,13 +440,13 @@ pub(super) fn new_tab(
                 cx.notify();
             }),
         )
-        .child(chrome::icon(Icon::Add, rgb(chrome::MUTED)))
+        .child(chrome::icon(Icon::Add, rgb(palette.muted)))
         .when(compact, |button| {
             button
                 .w(px(34.))
                 .justify_center()
                 .mb(px(0.))
-                .tooltip(move |_, cx| cx.new(|_| Tooltip(label.clone())).into())
+                .tooltip(move |_, cx| cx.new(|_| Tooltip(label.clone(), palette)).into())
         })
         .when(!compact, |button| {
             button
@@ -441,7 +454,7 @@ pub(super) fn new_tab(
                 .child(
                     div()
                         .text_size(px(10.))
-                        .text_color(rgb(chrome::DIM))
+                        .text_color(rgb(palette.dim))
                         .child("⌘T"),
                 )
         })
@@ -453,11 +466,13 @@ pub(super) fn tab_row(
     width: Option<Pixels>,
     cx: &mut Context<BrowserShell>,
 ) -> impl IntoElement + use<> {
+    let palette = shell.chrome();
     let id = tab.id;
     let group = SharedString::from(format!("tab-{id}"));
     let active = id == shell.active_tab;
     let pinned = tab.pinned_url.is_some();
     let accent = Hsla::from(rgb(shell.appearance.accent()));
+    let icon_color = rgb(shell.chrome_accent());
     let favicon = shell.favicons.borrow().get(&id).cloned();
     let duration = Duration::from_millis(if shell.reduce_motion { 1 } else { 145 });
 
@@ -479,9 +494,9 @@ pub(super) fn tab_row(
         .rounded(px(8.))
         .cursor_pointer()
         .when(!active, |row| {
-            row.hover(|style| style.bg(rgba(chrome::HOVER)))
+            row.hover(|style| style.bg(rgba(palette.hover)))
         })
-        .text_color(rgb(if active { chrome::TEXT } else { chrome::MUTED }))
+        .text_color(rgb(if active { palette.text } else { palette.muted }))
         .text_size(px(if shell.roomy_tabs { 15. } else { 12.5 }))
         .on_click(cx.listener(move |shell, _, window, cx| {
             shell.tab_group_menu = None;
@@ -505,10 +520,7 @@ pub(super) fn tab_row(
                 .overflow_hidden()
                 .child(match favicon {
                     Some(icon) => img(icon).size(px(16.)).into_any_element(),
-                    None => {
-                        chrome::icon(Icon::Tab, accent.opacity(if active { 0.85 } else { 0.5 }))
-                            .into_any_element()
-                    }
+                    None => chrome::icon(Icon::Tab, icon_color).into_any_element(),
                 }),
         )
         .child(
@@ -532,6 +544,7 @@ pub(super) fn tab_row(
                 .when(!pinned, |actions| {
                     actions.child(
                         row_action(
+                            palette,
                             "groups",
                             id,
                             group.clone(),
@@ -557,6 +570,7 @@ pub(super) fn tab_row(
                 .when(!active, |actions| {
                     actions.child(
                         row_action(
+                            palette,
                             "split",
                             id,
                             group.clone(),
@@ -578,6 +592,7 @@ pub(super) fn tab_row(
                 })
                 .child(
                     row_action(
+                        palette,
                         "pin",
                         id,
                         group.clone(),
@@ -602,6 +617,7 @@ pub(super) fn tab_row(
                 )
                 .child(
                     row_action(
+                        palette,
                         "close",
                         id,
                         group,
@@ -638,6 +654,7 @@ pub(super) fn tab_row(
 }
 
 fn row_action(
+    palette: crate::chrome_theme::ChromePalette,
     action: &str,
     id: u64,
     group: SharedString,
@@ -657,9 +674,9 @@ fn row_action(
                 .opacity(0.)
                 .group_hover(group, |style| style.opacity(1.))
         })
-        .hover(|style| style.bg(rgba(chrome::PRESSED)))
-        .tooltip(move |_, cx| cx.new(|_| Tooltip(label.clone())).into())
-        .child(chrome::icon(icon, rgb(chrome::MUTED)))
+        .hover(|style| style.bg(rgba(palette.pressed)))
+        .tooltip(move |_, cx| cx.new(|_| Tooltip(label.clone(), palette)).into())
+        .child(chrome::icon(icon, rgb(palette.muted)))
 }
 
 fn ease_out_quadratic(progress: f32) -> f32 {

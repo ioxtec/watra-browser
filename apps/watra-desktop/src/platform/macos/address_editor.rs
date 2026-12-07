@@ -24,11 +24,10 @@ use objc2::{
     sel,
 };
 use objc2_app_kit::{
-    NSAppearance, NSAppearanceCustomization, NSAppearanceNameDarkAqua, NSBox, NSBoxType, NSButton,
-    NSCellImagePosition, NSColor, NSControl, NSControlTextEditingDelegate, NSEvent, NSEventMask,
-    NSEventModifierFlags, NSFocusRingType, NSFont, NSImage, NSImageView, NSLineBreakMode,
-    NSTextAlignment, NSTextField, NSTextFieldDelegate, NSTextInputClient, NSTextView,
-    NSTitlePosition, NSView, NSWorkspace,
+    NSAppearanceCustomization, NSBox, NSBoxType, NSButton, NSCellImagePosition, NSColor, NSControl,
+    NSControlTextEditingDelegate, NSEvent, NSEventMask, NSEventModifierFlags, NSFocusRingType,
+    NSFont, NSImage, NSImageView, NSLineBreakMode, NSTextAlignment, NSTextField,
+    NSTextFieldDelegate, NSTextInputClient, NSTextView, NSTitlePosition, NSView, NSWorkspace,
 };
 use objc2_foundation::{
     NSNotification, NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize, NSString,
@@ -304,9 +303,6 @@ impl AddressEditor {
         let panel = AddressPanel::alloc(mtm).set_ivars(editing.clone());
         let panel: Retained<AddressPanel> =
             unsafe { msg_send![super(panel), initWithFrame: NSRect::default()] };
-        panel.setAppearance(
-            NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua }).as_deref(),
-        );
         panel.setWantsLayer(true);
         panel.setHidden(true);
         if let Some(layer) = panel.layer() {
@@ -317,9 +313,8 @@ impl AddressEditor {
             }
         }
 
-        let background = box_view(mtm, 13., 0x302b33, 1.);
+        let background = box_view(mtm, 13.);
         background.setBorderWidth(1.);
-        background.setBorderColor(&color(0xffffff, 0.13));
         panel.addSubview(&background);
 
         let target = AddressTarget::alloc(mtm).set_ivars(AddressState {
@@ -341,14 +336,12 @@ impl AddressEditor {
         field.setFont(Some(&NSFont::systemFontOfSize(f64::from(
             ADDRESS_FONT_SIZE,
         ))));
-        field.setTextColor(Some(&color(0xf1eded, 1.)));
         unsafe { field.setDelegate(Some(ProtocolObject::from_ref(&*target))) };
 
         let search_image = symbol("magnifyingglass");
         let open_image = symbol("arrow.up.right");
         let glyph = NSImageView::initWithFrame(NSImageView::alloc(mtm), NSRect::default());
         glyph.setImage(search_image.as_deref());
-        glyph.setContentTintColor(Some(&color(0xc6b9c4, 1.)));
         panel.addSubview(&glyph);
 
         let dismiss = button(mtm, "esc", &target, sel!(dismissAddress:));
@@ -357,7 +350,7 @@ impl AddressEditor {
         panel.addSubview(&dismiss);
         panel.addSubview(&field);
 
-        let suggestion_background = box_view(mtm, 8., 0xf3d5b2, 0.115);
+        let suggestion_background = box_view(mtm, 8.);
         panel.addSubview(&suggestion_background);
 
         let suggestion = button(mtm, &labels.search, &target, sel!(submitSuggestion:));
@@ -369,14 +362,13 @@ impl AddressEditor {
 
         let return_key = NSTextField::labelWithString(&NSString::from_str("↵"), mtm);
         return_key.setFont(Some(&NSFont::systemFontOfSize(15.)));
-        return_key.setTextColor(Some(&color(0xc6b9c4, 1.)));
         panel.addSubview(&return_key);
 
         let tab_image = symbol("rectangle.on.rectangle");
         let history_image = symbol("clock");
         let result_rows = (1..=MAX_ADDRESS_MATCHES)
             .map(|index| {
-                let background = box_view(mtm, 8., 0xf3d5b2, 0.115);
+                let background = box_view(mtm, 8.);
                 panel.addSubview(&background);
                 let button = button(mtm, "", &target, sel!(submitResult:));
                 button.setTag(index as isize);
@@ -389,7 +381,6 @@ impl AddressEditor {
                     NSTextField::labelWithString(&NSString::from_str(&labels.switch_tab), mtm);
                 hint.setAlignment(NSTextAlignment::Right);
                 hint.setFont(Some(&NSFont::systemFontOfSize(11.)));
-                hint.setTextColor(Some(&color(0xc6b9c4, 1.)));
                 panel.addSubview(&hint);
                 AddressResultRow {
                     background,
@@ -400,7 +391,7 @@ impl AddressEditor {
             .collect();
 
         overlay_host.add_layer(&panel);
-        Self {
+        let editor = Self {
             _key_monitor: AddressKeyMonitor::new(field.clone(), target.clone()),
             field,
             panel,
@@ -422,11 +413,33 @@ impl AddressEditor {
             tab_image,
             history_image,
             labels,
+        };
+        editor.update_appearance();
+        editor
+    }
+
+    fn update_appearance(&self) {
+        let tone = self.layout.get().chrome_tone;
+        let palette = tone.palette();
+        self.panel
+            .setAppearance(super::window_chrome::native_appearance(tone).as_deref());
+        self.background.setFillColor(&color(palette.panel, 1.));
+        self.background
+            .setBorderColor(&color(palette.overlay, 0.13));
+        self.field.setTextColor(Some(&color(palette.text, 1.)));
+        let muted = color(palette.muted, 1.);
+        self.glyph.setContentTintColor(Some(&muted));
+        self.return_key.setTextColor(Some(&muted));
+        for row in &self.result_rows {
+            row.hint.setTextColor(Some(&muted));
         }
+        self.update_results();
     }
 
     pub(crate) fn update_layout(&self, layout: RendererLayout) -> bool {
-        self.layout.set(layout);
+        if self.layout.replace(layout).chrome_tone != layout.chrome_tone {
+            self.update_appearance();
+        }
         self.update_frame()
     }
 
@@ -583,6 +596,7 @@ impl AddressEditor {
 
     fn update_results(&self) {
         let results = self.target.ivars().suggestions.borrow();
+        let overlay = self.layout.get().chrome_tone.palette().overlay;
         let kind = (!results.tabs_only)
             .then(|| navigation_target(&self.query()))
             .flatten()
@@ -597,8 +611,10 @@ impl AddressEditor {
         self.suggestion.setTitle(&NSString::from_str(label));
         self.suggestion.setImage(image);
         self.suggestion.setEnabled(kind.is_some());
-        self.suggestion_background
-            .setFillColor(&result_color(kind.is_some() && results.selected == 0));
+        self.suggestion_background.setFillColor(&result_color(
+            overlay,
+            kind.is_some() && results.selected == 0,
+        ));
         let quick_switch_row = results.first_open_tab_row();
         for (index, row) in self.result_rows.iter().enumerate() {
             let row_index = index + 1;
@@ -627,7 +643,8 @@ impl AddressEditor {
                     action.clone()
                 };
                 row.hint.setStringValue(&NSString::from_str(&hint));
-                row.background.setFillColor(&result_color(selected));
+                row.background
+                    .setFillColor(&result_color(overlay, selected));
             }
         }
     }
@@ -677,8 +694,8 @@ impl AddressEditor {
     }
 }
 
-fn result_color(selected: bool) -> Retained<NSColor> {
-    color(0xf3d5b2, if selected { 0.15 } else { 0.035 })
+fn result_color(overlay: u32, selected: bool) -> Retained<NSColor> {
+    color(overlay, if selected { 0.15 } else { 0.035 })
 }
 
 fn color(rgb: u32, alpha: f64) -> Retained<NSColor> {
@@ -686,14 +703,13 @@ fn color(rgb: u32, alpha: f64) -> Retained<NSColor> {
     NSColor::colorWithSRGBRed_green_blue_alpha(channel(16), channel(8), channel(0), alpha)
 }
 
-fn box_view(mtm: MainThreadMarker, radius: f64, rgb: u32, alpha: f64) -> Retained<NSBox> {
+fn box_view(mtm: MainThreadMarker, radius: f64) -> Retained<NSBox> {
     let view = NSBox::initWithFrame(NSBox::alloc(mtm), NSRect::default());
     view.setBoxType(NSBoxType::Custom);
     view.setTitlePosition(NSTitlePosition::NoTitle);
     view.setTransparent(false);
     view.setBorderWidth(0.);
     view.setCornerRadius(radius);
-    view.setFillColor(&color(rgb, alpha));
     view
 }
 

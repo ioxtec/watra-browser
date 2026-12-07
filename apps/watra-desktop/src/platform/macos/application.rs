@@ -543,8 +543,8 @@ pub(crate) fn run() {
                     window_min_size: Some(size(px(760.), px(460.))),
                     ..Default::default()
                 },
-                |_, cx| {
-                    cx.new(|_| {
+                |window, cx| {
+                    let shell = cx.new(|_| {
                         BrowserShell::new(
                             renderer,
                             shell_core,
@@ -557,7 +557,19 @@ pub(crate) fn run() {
                             window_localization,
                             profile_for_window,
                         )
-                    })
+                    });
+                    shell.update(cx, |shell, _| shell.update_chrome_tone(window));
+                    let weak_shell = shell.downgrade();
+                    window
+                        .observe_window_appearance(move |window, cx| {
+                            let _ = weak_shell.update(cx, |shell, cx| {
+                                if shell.update_chrome_tone(window) {
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .detach();
+                    shell
                 },
             )
             .expect("Failed to create Watra window");

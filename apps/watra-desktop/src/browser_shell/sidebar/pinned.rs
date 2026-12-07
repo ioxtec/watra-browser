@@ -10,6 +10,7 @@ pub(super) fn render(
     width: f32,
     cx: &mut Context<BrowserShell>,
 ) -> Option<impl IntoElement> {
+    let palette = shell.chrome();
     const GAP: f32 = 5.;
     const MIN_TILE_WIDTH: f32 = 40.;
     let columns = ((width + GAP) / (MIN_TILE_WIDTH + GAP)).floor().max(1.);
@@ -21,6 +22,7 @@ pub(super) fn render(
         .peekable();
     tabs.peek()?;
     let accent = Hsla::from(rgb(shell.appearance.accent()));
+    let icon_color = rgb(shell.chrome_accent());
     let mut grid = div()
         .id("pinned-tabs")
         .flex()
@@ -30,18 +32,18 @@ pub(super) fn render(
         .pb(px(8.))
         .mb(px(4.))
         .border_b_1()
-        .border_color(rgba(chrome::LINE));
+        .border_color(rgba(palette.line));
     for tab in tabs {
         let id = tab.id;
         let active = id == shell.active_tab;
         let can_return = active && shell.pinned_address_to_restore().is_some();
         let icon = if can_return {
-            chrome::icon(Icon::Back, accent).into_any_element()
+            chrome::icon(Icon::Back, icon_color).into_any_element()
         } else {
             let favicon = shell.favicons.borrow().get(&id).cloned();
             match favicon {
                 Some(image) => img(image).size(px(17.)).into_any_element(),
-                None => chrome::icon(Icon::Pin, accent).into_any_element(),
+                None => chrome::icon(Icon::Pin, icon_color).into_any_element(),
             }
         };
         let tile = div()
@@ -57,15 +59,15 @@ pub(super) fn render(
             .border_color(if active {
                 accent.opacity(0.27)
             } else {
-                rgba(chrome::LINE).into()
+                rgba(palette.line).into()
             })
             .bg(if active {
                 accent.opacity(0.155)
             } else {
-                chrome::tint(0xffffff, 0.035)
+                chrome::tint(palette.overlay, 0.035)
             })
-            .hover(|style| style.bg(rgba(chrome::HOVER)))
-            .active(|style| style.bg(rgba(chrome::PRESSED)))
+            .hover(|style| style.bg(rgba(palette.hover)))
+            .active(|style| style.bg(rgba(palette.pressed)))
             .cursor_pointer()
             .on_mouse_down(
                 MouseButton::Left,
@@ -94,7 +96,7 @@ pub(super) fn render(
                         .right(px(1.))
                         .bottom(px(1.))
                         .size(px(19.))
-                        .bg(rgb(shell.appearance.theme.background())),
+                        .bg(rgb(shell.chrome_background())),
                 )
             })
             .when(active, |tile| {

@@ -1,13 +1,11 @@
-use crate::browser_shell::{
-    BrowserShell,
-    chrome::{self, Tooltip},
-};
+use crate::browser_shell::{BrowserShell, chrome::Tooltip};
 use gpui::{prelude::*, *};
 
 pub(super) fn render(
     shell: &BrowserShell,
     cx: &mut Context<BrowserShell>,
 ) -> Option<impl IntoElement + use<>> {
+    let palette = shell.chrome();
     if shell.archived_tabs.is_empty() {
         return None;
     }
@@ -19,11 +17,11 @@ pub(super) fn render(
             .my_1()
             .pt_1()
             .border_t_1()
-            .border_color(rgba(chrome::LINE))
+            .border_color(rgba(palette.line))
             .flex()
             .flex_col()
             .child(
-                row("archive-toggle", shell.roomy_tabs)
+                row(palette, "archive-toggle", shell.roomy_tabs)
                     .child(if shell.archive_open { "▾" } else { "▸" })
                     .child(format!("{heading} ({})", shell.archived_tabs.len()))
                     .on_click(cx.listener(move |shell, _, _, cx| {
@@ -43,9 +41,9 @@ pub(super) fn render(
                         tab.url
                     );
                     let id = SharedString::from(format!("archive-restore-{tab_id}"));
-                    row(id, shell.roomy_tabs)
+                    row(palette, id, shell.roomy_tabs)
                         .pl_4()
-                        .tooltip(move |_, cx| cx.new(|_| Tooltip(tooltip.clone())).into())
+                        .tooltip(move |_, cx| cx.new(|_| Tooltip(tooltip.clone(), palette)).into())
                         .child(
                             div()
                                 .min_w_0()
@@ -65,7 +63,11 @@ pub(super) fn render(
     )
 }
 
-fn row(id: impl Into<ElementId>, roomy: bool) -> Stateful<Div> {
+fn row(
+    palette: crate::chrome_theme::ChromePalette,
+    id: impl Into<ElementId>,
+    roomy: bool,
+) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -76,7 +78,7 @@ fn row(id: impl Into<ElementId>, roomy: bool) -> Stateful<Div> {
         .rounded_md()
         .text_sm()
         .when(roomy, |row| row.text_size(px(16.)))
-        .text_color(rgb(chrome::MUTED))
+        .text_color(rgb(palette.muted))
         .cursor_pointer()
-        .hover(|style| style.bg(rgba(chrome::HOVER)).text_color(rgb(chrome::TEXT)))
+        .hover(|style| style.bg(rgba(palette.hover)).text_color(rgb(palette.text)))
 }

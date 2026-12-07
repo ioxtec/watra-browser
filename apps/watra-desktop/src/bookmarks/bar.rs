@@ -76,6 +76,7 @@ impl BookmarkBar {
         cx: &mut Context<BrowserShell>,
     ) -> Option<Div> {
         let bookmarks = self.entries.as_ref()?;
+        let palette = shell.chrome();
         let store = self.store.clone();
         let sidebar_space = shell.active_space_id().to_owned();
         let browse_label = shell.localization.text("bookmarks-title");
@@ -92,6 +93,7 @@ impl BookmarkBar {
                 let url = bookmark.url.clone();
                 let space = sidebar_space.clone();
                 chip(
+                    palette,
                     ElementId::Name(bookmark.id.clone().into()),
                     bookmark.title.clone(),
                 )
@@ -118,8 +120,8 @@ impl BookmarkBar {
                 .px(px(PAGE_INSET + 3.))
                 .gap_2()
                 .child(
-                    chip("open-bookmark-manager", browse_label)
-                        .bg(rgba(0xffffff12))
+                    chip(palette, "open-bookmark-manager", browse_label)
+                        .bg(rgba(palette.hover))
                         .on_click(move |_, window, cx| {
                             let Some(browser) = window.window_handle().downcast::<BrowserShell>()
                             else {
@@ -148,7 +150,11 @@ fn unfiled(bookmarks: Vec<Bookmark>) -> Vec<Bookmark> {
         .collect()
 }
 
-fn chip(id: impl Into<ElementId>, title: String) -> Stateful<Div> {
+fn chip(
+    palette: crate::chrome_theme::ChromePalette,
+    id: impl Into<ElementId>,
+    title: String,
+) -> Stateful<Div> {
     div()
         .id(id)
         .flex_shrink_0()
@@ -160,6 +166,6 @@ fn chip(id: impl Into<ElementId>, title: String) -> Stateful<Div> {
         .py_1()
         .text_sm()
         .cursor_pointer()
-        .hover(|style| style.bg(rgba(0xffffff19)))
+        .hover(|style| style.bg(rgba(palette.pressed)))
         .child(title)
 }
