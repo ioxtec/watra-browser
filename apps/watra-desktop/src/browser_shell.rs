@@ -28,6 +28,7 @@ use tab_closing::TabRestore;
 pub(crate) use tab_order::TabMoveDirection;
 
 use crate::{
+    address_layout::{ChromeLayout, ToolbarVisibility},
     address_suggestions::{AddressAction, AddressCandidate, TabTarget},
     bookmarks::{BookmarkBar, BookmarkStore},
     browser_session::NavigationCore,
@@ -193,6 +194,7 @@ pub(crate) struct BrowserShell {
     automatic_picture_in_picture: bool,
     translucent_chrome: bool,
     roomy_tabs: bool,
+    toolbar_visibility: ToolbarVisibility,
     chrome_backdrop: crate::window_chrome::ChromeBackdrop,
     sidebar_transition: Transition,
     sidebar_progress: f32,
@@ -313,6 +315,7 @@ impl BrowserShell {
             automatic_picture_in_picture: saved.automatic_picture_in_picture,
             translucent_chrome: saved.translucent_chrome,
             roomy_tabs: saved.roomy_tabs,
+            toolbar_visibility: saved.toolbar_visibility,
             chrome_backdrop: Default::default(),
             sidebar_transition: Transition::new(f32::from(saved.sidebar_open)),
             sidebar_progress: f32::from(saved.sidebar_open),
@@ -562,6 +565,15 @@ impl BrowserShell {
         !self.focus_mode && !self.sidebar_open && self.space_order.len() > 1
     }
 
+    fn chrome_layout(&self, width: f32, sidebar_width: f32) -> ChromeLayout {
+        ChromeLayout::new(
+            width,
+            sidebar_width,
+            self.show_toolbar_space_switcher(),
+            self.toolbar_visibility,
+        )
+    }
+
     fn renderer_layout(&self, window: &Window) -> RendererLayout {
         RendererLayout {
             viewport_width: f32::from(window.viewport_size().width),
@@ -570,6 +582,7 @@ impl BrowserShell {
             sidebar_width: self.visible_sidebar_width(f32::from(window.viewport_size().width)),
             split_view: self.split_view,
             show_space_switcher: self.show_toolbar_space_switcher(),
+            toolbar_visibility: self.toolbar_visibility,
         }
     }
 
@@ -1745,6 +1758,7 @@ impl BrowserShell {
             automatic_picture_in_picture: self.automatic_picture_in_picture,
             translucent_chrome: self.translucent_chrome,
             roomy_tabs: self.roomy_tabs,
+            toolbar_visibility: self.toolbar_visibility,
             active_space_id: self.space_id.clone(),
             spaces,
             next_tab_id: self.next_tab_id,
@@ -1786,14 +1800,41 @@ impl BrowserShell {
     fn set_chrome_appearance(&mut self, translucent_chrome: bool, roomy_tabs: bool) {
         let previous = (self.translucent_chrome, self.roomy_tabs);
         (self.translucent_chrome, self.roomy_tabs) = (translucent_chrome, roomy_tabs);
-        self.session_save_error = None;
+        if !self.save_chrome_appearance() {
+            (self.translucent_chrome, self.roomy_tabs) = previous;
+        }
+    }
+
+    pub(crate) fn toolbar_visibility(&self) -> ToolbarVisibility {
+        self.toolbar_visibility
+    }
+
+    pub(crate) fn set_toolbar_visibility(
+        &mut self,
+        visibility: ToolbarVisibility,
+        window: &Window,
+    ) {
+        let previous = std::mem::replace(&mut self.toolbar_visibility, visibility);
+        if self.save_chrome_appearance() {
+            self.set_address_hovered(false);
+            self.sync_renderer_layout(window);
+        } else {
+            self.toolbar_visibility = previous;
+        }
+    }
+
+    fn save_chrome_appearance(&mut self) -> bool {
         if let Some(store) = &self.session_store
             && let Err(error) = store.write_now(|store| store.checkpoint(self.saved_session()))
         {
-            (self.translucent_chrome, self.roomy_tabs) = previous;
             self.session_save_error = Some("chrome-appearance-save-failed");
             crate::diagnostics::event(&format!("chrome.appearance.save_failed={error}"));
+            return false;
         }
+        if self.chrome_appearance_save_failed() {
+            self.session_save_error = None;
+        }
+        true
     }
 
     pub(crate) fn chrome_appearance_save_failed(&self) -> bool {
@@ -1835,11 +1876,7 @@ impl Render for BrowserShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport_width = f32::from(window.viewport_size().width);
         let sidebar_width = self.visible_sidebar_width(viewport_width);
-        let layout = crate::address_layout::ChromeLayout::new(
-            viewport_width,
-            sidebar_width,
-            self.show_toolbar_space_switcher(),
-        );
+        let layout = self.chrome_layout(viewport_width, sidebar_width);
         let translucent = self.chrome_backdrop.update(window, self.translucent_chrome);
         let opacity = if translucent { 0.88 } else { 1. };
         div()

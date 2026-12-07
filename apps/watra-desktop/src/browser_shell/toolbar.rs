@@ -52,108 +52,50 @@ pub(super) fn render(
                 }),
             ),
         )
-        .child(
-            div()
-                .absolute()
-                .left(px(layout.navigation_left))
-                .top(px(address_layout::BAR_TOP))
-                .flex()
-                .gap(px(address_layout::CONTROL_GAP))
-                .child(navigation(
-                    "back",
-                    Icon::Back,
-                    "toolbar-back",
-                    can_go_back,
-                    BrowserShell::go_back,
-                    shell,
-                    cx,
-                ))
-                .child(navigation(
-                    "forward",
-                    Icon::Forward,
-                    "toolbar-forward",
-                    can_go_forward,
-                    BrowserShell::go_forward,
-                    shell,
-                    cx,
-                ))
-                .child(navigation(
-                    "reload",
-                    reload_icon,
-                    reload_label,
-                    shell.navigation_controls.is_some(),
-                    BrowserShell::reload,
-                    shell,
-                    cx,
-                )),
-        )
+        .when_some(layout.navigation_left, |toolbar, left| {
+            toolbar.child(
+                div()
+                    .absolute()
+                    .left(px(left))
+                    .top(px(address_layout::BAR_TOP))
+                    .flex()
+                    .gap(px(address_layout::CONTROL_GAP))
+                    .child(navigation(
+                        "back",
+                        Icon::Back,
+                        "toolbar-back",
+                        can_go_back,
+                        BrowserShell::go_back,
+                        shell,
+                        cx,
+                    ))
+                    .child(navigation(
+                        "forward",
+                        Icon::Forward,
+                        "toolbar-forward",
+                        can_go_forward,
+                        BrowserShell::go_forward,
+                        shell,
+                        cx,
+                    ))
+                    .child(navigation(
+                        "reload",
+                        reload_icon,
+                        reload_label,
+                        shell.navigation_controls.is_some(),
+                        BrowserShell::reload,
+                        shell,
+                        cx,
+                    )),
+            )
+        })
         .child(address_bar::render(shell, layout.bar, cx))
         .when_some(layout.space_switcher_left, |toolbar, left| {
             toolbar.child(space_switcher(shell, left, cx))
         })
-        .child(
-            control(
-                "terminal-menu",
-                Icon::Terminal,
-                shell.localization.text("menu-terminal-view"),
-                true,
-            )
-            .absolute()
-            .left(px(layout.terminal_left))
-            .top(px(address_layout::BAR_TOP))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |shell, _, window, cx| {
-                    cx.stop_propagation();
-                    let Some(browser_window) = window.window_handle().downcast::<BrowserShell>()
-                    else {
-                        return;
-                    };
-                    let tab_id = shell.active_tab;
-                    let current = shell.renderer.terminal_view(tab_id);
-                    let choices = [
-                        (
-                            TerminalPresentation::Ascii,
-                            shell.localization.text("menu-terminal-view"),
-                        ),
-                        (
-                            TerminalPresentation::Text,
-                            shell.localization.text("toolbar-terminal-text"),
-                        ),
-                        (
-                            TerminalPresentation::Page,
-                            shell.localization.text("toolbar-terminal-exit"),
-                        ),
-                    ];
-                    let entries = choices
-                        .into_iter()
-                        .map(|(action, title)| {
-                            if let Some(current) = current {
-                                context_menu::Entry::Action {
-                                    title,
-                                    checked: current == action,
-                                    action,
-                                }
-                            } else {
-                                context_menu::Entry::Disabled { title }
-                            }
-                        })
-                        .collect();
-                    let anchor = point(
-                        px(layout.terminal_left),
-                        px(address_layout::BAR_TOP + address_layout::CONTROL_SIZE),
-                    );
-                    let mut app = cx.to_async();
-                    context_menu::show(window, anchor, entries, cx, move |mode| {
-                        let _ = browser_window.update(&mut app, |shell, _, _| {
-                            if shell.active_tab == tab_id {
-                                shell.renderer.set_terminal_view(tab_id, mode);
-                            }
-                        });
-                    });
-                }),
-            ),
-        )
+        .when_some(layout.terminal_left, |toolbar, left| {
+            toolbar.child(terminal_control(shell, left, cx))
+        })
         .child(
             control(
                 "settings-menu",
@@ -175,6 +117,73 @@ pub(super) fn render(
                 }),
             ),
         )
+}
+
+fn terminal_control(
+    shell: &BrowserShell,
+    left: f32,
+    cx: &mut Context<BrowserShell>,
+) -> Stateful<Div> {
+    control(
+        "terminal-menu",
+        Icon::Terminal,
+        shell.localization.text("menu-terminal-view"),
+        true,
+    )
+    .absolute()
+    .left(px(left))
+    .top(px(address_layout::BAR_TOP))
+    .on_mouse_down(
+        MouseButton::Left,
+        cx.listener(move |shell, _, window, cx| {
+            cx.stop_propagation();
+            let Some(browser_window) = window.window_handle().downcast::<BrowserShell>() else {
+                return;
+            };
+            let tab_id = shell.active_tab;
+            let current = shell.renderer.terminal_view(tab_id);
+            let choices = [
+                (
+                    TerminalPresentation::Ascii,
+                    shell.localization.text("menu-terminal-view"),
+                ),
+                (
+                    TerminalPresentation::Text,
+                    shell.localization.text("toolbar-terminal-text"),
+                ),
+                (
+                    TerminalPresentation::Page,
+                    shell.localization.text("toolbar-terminal-exit"),
+                ),
+            ];
+            let entries = choices
+                .into_iter()
+                .map(|(action, title)| {
+                    if let Some(current) = current {
+                        context_menu::Entry::Action {
+                            title,
+                            checked: current == action,
+                            action,
+                        }
+                    } else {
+                        context_menu::Entry::Disabled { title }
+                    }
+                })
+                .collect();
+            let anchor = point(
+                px(left),
+                px(address_layout::BAR_TOP + address_layout::CONTROL_SIZE),
+            );
+            let mut app = cx.to_async();
+            context_menu::show(window, anchor, entries, cx, move |mode| {
+                let _ = browser_window.update(&mut app, |shell, _, _| {
+                    if shell.active_tab == tab_id {
+                        shell.renderer.set_terminal_view(tab_id, mode);
+                    }
+                });
+            });
+        }),
+    )
 }
 
 fn drag_toolbar(

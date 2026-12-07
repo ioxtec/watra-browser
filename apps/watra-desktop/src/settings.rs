@@ -1,4 +1,5 @@
 use crate::{
+    address_layout::ToolbarVisibility,
     browser_shell::BrowserShell,
     localization::Localization,
     space_appearance::{SpaceAppearance, SpaceIcon, SpaceTheme},
@@ -92,6 +93,7 @@ struct BrowserSettingsState {
     sidebar_open: bool,
     translucent_chrome: bool,
     roomy_tabs: bool,
+    toolbar_visibility: ToolbarVisibility,
     chrome_appearance_save_failed: bool,
     new_tabs_first: bool,
     tab_suspension: bool,
@@ -143,6 +145,7 @@ impl SettingsView {
                     sidebar_open: shell.sidebar_open(),
                     translucent_chrome: shell.translucent_chrome(),
                     roomy_tabs: shell.roomy_tabs(),
+                    toolbar_visibility: shell.toolbar_visibility(),
                     chrome_appearance_save_failed: shell.chrome_appearance_save_failed(),
                     new_tabs_first: shell.new_tabs_first(),
                     tab_suspension: shell.tab_suspension_enabled(),
@@ -255,7 +258,7 @@ impl SettingsView {
         title: &str,
         detail: &str,
         on: bool,
-        toggle: fn(&mut BrowserShell),
+        toggle: fn(&mut BrowserShell, &Window),
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let browser_window = self.browser_window;
@@ -272,8 +275,8 @@ impl SettingsView {
             .gap_3()
             .cursor_pointer()
             .on_click(cx.listener(move |_, _, _, cx| {
-                let _ = browser_window.update(cx, |shell, _, cx| {
-                    toggle(shell);
+                let _ = browser_window.update(cx, |shell, window, cx| {
+                    toggle(shell, window);
                     cx.notify();
                 });
                 cx.notify();
@@ -330,7 +333,7 @@ impl SettingsView {
                     "settings-translucent-chrome",
                     "settings-translucent-chrome-detail",
                     state.translucent_chrome,
-                    BrowserShell::toggle_translucent_chrome,
+                    |shell, _| shell.toggle_translucent_chrome(),
                     cx,
                 ))
                 .child(self.tab_toggle(
@@ -338,7 +341,31 @@ impl SettingsView {
                     "settings-roomy-tabs",
                     "settings-roomy-tabs-detail",
                     state.roomy_tabs,
-                    BrowserShell::toggle_roomy_tabs,
+                    |shell, _| shell.toggle_roomy_tabs(),
+                    cx,
+                ))
+                .child(self.tab_toggle(
+                    "settings-navigation-controls-toggle",
+                    "settings-navigation-controls",
+                    "settings-navigation-controls-detail",
+                    !state.toolbar_visibility.hide_navigation,
+                    |shell, window| {
+                        let mut visibility = shell.toolbar_visibility();
+                        visibility.hide_navigation = !visibility.hide_navigation;
+                        shell.set_toolbar_visibility(visibility, window);
+                    },
+                    cx,
+                ))
+                .child(self.tab_toggle(
+                    "settings-terminal-button-toggle",
+                    "settings-terminal-button",
+                    "settings-terminal-button-detail",
+                    !state.toolbar_visibility.hide_terminal,
+                    |shell, window| {
+                        let mut visibility = shell.toolbar_visibility();
+                        visibility.hide_terminal = !visibility.hide_terminal;
+                        shell.set_toolbar_visibility(visibility, window);
+                    },
                     cx,
                 ))
                 .when(state.chrome_appearance_save_failed, |section| {
@@ -359,7 +386,7 @@ impl SettingsView {
                     "settings-show-sidebar",
                     "settings-show-sidebar-detail",
                     state.sidebar_open,
-                    |shell| shell.set_sidebar_open(!shell.sidebar_open()),
+                    |shell, _| shell.set_sidebar_open(!shell.sidebar_open()),
                     cx,
                 ))
                 .child(self.tab_toggle(
@@ -367,7 +394,7 @@ impl SettingsView {
                     "settings-new-tabs-first",
                     "settings-new-tabs-first-detail",
                     state.new_tabs_first,
-                    |shell| shell.set_new_tabs_first(!shell.new_tabs_first()),
+                    |shell, _| shell.set_new_tabs_first(!shell.new_tabs_first()),
                     cx,
                 ))
                 .child(self.tab_toggle(
@@ -375,7 +402,7 @@ impl SettingsView {
                     "settings-top-tabs",
                     "settings-top-tabs-detail",
                     state.top_tabs,
-                    BrowserShell::toggle_top_tabs,
+                    |shell, _| shell.toggle_top_tabs(),
                     cx,
                 ))
                 .child(self.tab_toggle(
@@ -383,7 +410,7 @@ impl SettingsView {
                     "settings-automatic-picture-in-picture",
                     "settings-automatic-picture-in-picture-detail",
                     state.automatic_picture_in_picture,
-                    |shell| {
+                    |shell, _| {
                         shell
                             .set_automatic_picture_in_picture(!shell.automatic_picture_in_picture())
                     },
@@ -419,7 +446,7 @@ impl SettingsView {
                         "settings-tab-suspension",
                         "settings-tab-suspension-detail",
                         state.tab_suspension,
-                        |shell| shell.set_tab_suspension(!shell.tab_suspension_enabled()),
+                        |shell, _| shell.set_tab_suspension(!shell.tab_suspension_enabled()),
                         cx,
                     ))
                 })

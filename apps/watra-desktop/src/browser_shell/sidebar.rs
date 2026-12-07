@@ -4,7 +4,7 @@ use super::{
     spaces,
 };
 use crate::{
-    address_layout::{ChromeLayout, PAGE_INSET, PAGE_RADIUS},
+    address_layout::{PAGE_INSET, PAGE_RADIUS, page_bounds},
     split_view::DIVIDER_WIDTH,
 };
 use gpui::{prelude::*, *};
@@ -180,14 +180,8 @@ pub(super) fn render(
                                 .flex()
                                 .map(|page| {
                                     if let Some(split) = shell.split_view {
-                                        let (left, _) = split.panes(
-                                            ChromeLayout::new(
-                                                viewport_width,
-                                                sidebar_width,
-                                                shell.show_toolbar_space_switcher(),
-                                            )
-                                            .page,
-                                        );
+                                        let (left, _) =
+                                            split.panes(page_bounds(viewport_width, sidebar_width));
                                         page.child(
                                             page_surface(shell, split.left, cx).w(px(left.width)),
                                         )

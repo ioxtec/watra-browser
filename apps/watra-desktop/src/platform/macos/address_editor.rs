@@ -483,6 +483,7 @@ impl AddressEditor {
             bounds.size.width as f32,
             renderer_layout.sidebar_width,
             renderer_layout.show_space_switcher,
+            renderer_layout.toolbar_visibility,
         );
         if open && state.results_dirty.replace(false) {
             self.target.update_query(&self.query());

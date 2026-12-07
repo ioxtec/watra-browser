@@ -1,5 +1,5 @@
-use crate::space_appearance::SpaceAppearance;
 use crate::split_view::SplitView;
+use crate::{address_layout::ToolbarVisibility, space_appearance::SpaceAppearance};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashSet, VecDeque},
@@ -54,6 +54,8 @@ pub(crate) struct SavedSession {
     pub(crate) translucent_chrome: bool,
     #[serde(default)]
     pub(crate) roomy_tabs: bool,
+    #[serde(default)]
+    pub(crate) toolbar_visibility: ToolbarVisibility,
     pub(crate) active_space_id: String,
     pub(crate) spaces: Vec<SavedSpace>,
     pub(crate) next_tab_id: u64,
@@ -132,6 +134,7 @@ impl SavedSession {
             automatic_picture_in_picture: false,
             translucent_chrome: false,
             roomy_tabs: false,
+            toolbar_visibility: ToolbarVisibility::default(),
             active_space_id: space_id.clone(),
             spaces: vec![SavedSpace {
                 id: space_id,
@@ -710,6 +713,7 @@ mod tests {
             .remove("automatic_picture_in_picture");
         legacy.as_object_mut().unwrap().remove("translucent_chrome");
         legacy.as_object_mut().unwrap().remove("roomy_tabs");
+        legacy.as_object_mut().unwrap().remove("toolbar_visibility");
         let restored: SavedSession = serde_json::from_value(legacy).unwrap();
         assert!(restored.sidebar_open);
         assert_eq!(restored.sidebar_width, 240);
@@ -718,6 +722,7 @@ mod tests {
         assert!(!restored.automatic_picture_in_picture);
         assert!(!restored.translucent_chrome);
         assert!(!restored.roomy_tabs);
+        assert_eq!(restored.toolbar_visibility, ToolbarVisibility::default());
 
         session.sidebar_open = false;
         session.sidebar_width = 325;
@@ -726,6 +731,7 @@ mod tests {
         session.automatic_picture_in_picture = true;
         session.translucent_chrome = true;
         session.roomy_tabs = true;
+        session.toolbar_visibility.hide_navigation = true;
         let restored: SavedSession =
             serde_json::from_str(&serde_json::to_string(&session).unwrap()).unwrap();
         assert!(!restored.sidebar_open);
@@ -735,6 +741,7 @@ mod tests {
         assert!(restored.automatic_picture_in_picture);
         assert!(restored.translucent_chrome);
         assert!(restored.roomy_tabs);
+        assert_eq!(restored.toolbar_visibility, session.toolbar_visibility);
     }
 
     #[test]

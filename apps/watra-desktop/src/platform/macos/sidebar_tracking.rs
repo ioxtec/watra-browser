@@ -3,7 +3,7 @@
 
 use super::{BrowserShell, address_display, maximum_sidebar_width};
 use crate::{
-    address_layout::{BAR_HEIGHT, BAR_TOP, ChromeLayout},
+    address_layout::{BAR_HEIGHT, BAR_TOP},
     diagnostics,
     platform::macos::{address_editor::reduce_motion, native_tab_switcher::NativeTabSwitcher},
     session_store::MIN_SIDEBAR_WIDTH,
@@ -193,7 +193,7 @@ fn track_pointer(
     pressed: bool,
 ) -> bool {
     let sidebar_width = shell.visible_sidebar_width(width);
-    let chrome = ChromeLayout::new(width, sidebar_width, shell.show_toolbar_space_switcher());
+    let chrome = shell.chrome_layout(width, sidebar_width);
     let in_bar = !shell.focus_mode
         && (chrome.bar.left..=chrome.bar.right()).contains(&x)
         && (BAR_TOP..=BAR_TOP + BAR_HEIGHT).contains(&y);

@@ -1,6 +1,6 @@
 use super::{BrowserShell, new_tab};
 use crate::{
-    address_layout::ChromeLayout, diagnostics, renderer_host::InitialPage, split_view::SplitView,
+    address_layout::page_bounds, diagnostics, renderer_host::InitialPage, split_view::SplitView,
 };
 use gpui::Window;
 use raw_window_handle::HasWindowHandle;
@@ -113,12 +113,7 @@ impl BrowserShell {
         let Some(origin) = self.split_drag_origin else {
             return false;
         };
-        let page = ChromeLayout::new(
-            viewport_width,
-            self.visible_sidebar_width(viewport_width),
-            self.show_toolbar_space_switcher(),
-        )
-        .page;
+        let page = page_bounds(viewport_width, self.visible_sidebar_width(viewport_width));
         let Some(split) = &mut self.split_view else {
             self.split_drag_origin = None;
             return false;

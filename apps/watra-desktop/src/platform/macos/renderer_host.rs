@@ -8,7 +8,7 @@ use super::picture_in_picture::{self, Activity, Mode};
 use super::tab_activity::{ActivityCheck, ActivityResult};
 use super::terminal_view::TerminalView;
 use crate::{
-    address_layout::{ChromeLayout, PAGE_INSET, PAGE_RADIUS},
+    address_layout::{PAGE_INSET, PAGE_RADIUS, page_bounds},
     address_suggestions::{AddressAction, AddressCandidate},
     browser_session::{TabEvent, TabEventQueue},
     browser_shell::{FaviconStore, new_tab},
@@ -564,7 +564,7 @@ impl CefRendererHost {
         layout: RendererLayout,
         tab_id: Option<u64>,
     ) -> (crate::address_layout::HorizontalBounds, f32, f32) {
-        let page = ChromeLayout::new(width, layout.sidebar_width, layout.show_space_switcher).page;
+        let page = page_bounds(width, layout.sidebar_width);
         if let Some(tab_id) = tab_id {
             let pane = layout
                 .split_view
