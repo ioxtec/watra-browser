@@ -239,3 +239,9 @@ tab-archive-full = Archiwum tej Przestrzeni jest pełne. Przywróć kartę, aby 
 tab-archive-save-failed = Nie udało się zapisać archiwum. Karta pozostała otwarta.
 menu-terminal-view = Widok terminalowy
 menu-terminal-text = Widok terminalowy — sam tekst
+
+media-play = Wznów odtwarzanie
+media-pause = Wstrzymaj odtwarzanie
+media-seek = Ustaw pozycję odtwarzania
+media-volume-down = Zmniejsz głośność odtwarzania
+media-volume-up = Zwiększ głośność odtwarzania

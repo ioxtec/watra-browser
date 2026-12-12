@@ -3,6 +3,7 @@ pub(crate) mod application;
 pub(crate) mod cef_application;
 pub(crate) mod cef_pump;
 pub(crate) mod context_menu;
+mod media_playback;
 pub(crate) mod native_find;
 pub(crate) mod native_overlay;
 pub(crate) mod native_tab_switcher;

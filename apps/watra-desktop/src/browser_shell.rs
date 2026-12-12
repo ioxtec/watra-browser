@@ -1759,6 +1759,10 @@ impl BrowserShell {
         self.renderer.cancel_download(space, id);
     }
 
+    pub(crate) fn poll_media(&mut self) -> bool {
+        self.renderer.poll_media(&self.space_id) && self.sidebar_open && !self.focus_mode
+    }
+
     pub(crate) fn poll_downloads(&mut self, window: &Window) -> bool {
         self.renderer.poll_downloads(window)
     }

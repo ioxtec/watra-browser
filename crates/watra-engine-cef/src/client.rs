@@ -1,3 +1,4 @@
+mod isolated_script;
 mod lifetime;
 mod link_menu;
 mod page_keyboard;
@@ -21,6 +22,7 @@ use std::{
 };
 use watra_engine_api::PageEvent;
 
+pub use isolated_script::install_isolated_document_binding;
 pub use lifetime::{BrowserTracker, TabLifetime};
 pub use link_menu::LinkMenuLabels;
 pub use peek_gesture::install_peek_gesture;

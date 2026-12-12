@@ -583,7 +583,8 @@ pub(crate) fn run() {
                         .update(cx, |shell, window, cx| {
                             let renderer_ready = shell.retry_pending_renderer(window);
                             let downloads_changed = shell.poll_downloads(window);
-                            if renderer_ready || downloads_changed {
+                            let media_changed = shell.poll_media();
+                            if renderer_ready || downloads_changed || media_changed {
                                 cx.notify();
                             }
                         })

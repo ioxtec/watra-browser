@@ -1,7 +1,10 @@
 use crate::downloads::{DownloadId, DownloadRow};
 use crate::{
-    address_suggestions::AddressCandidate, session_store::ScrollPosition,
-    space_appearance::SpaceTheme, split_view::SplitView,
+    address_suggestions::AddressCandidate,
+    media_playback::{MediaAction, MediaCard},
+    session_store::ScrollPosition,
+    space_appearance::SpaceTheme,
+    split_view::SplitView,
 };
 use gpui::{App, Window};
 use raw_window_handle::RawWindowHandle;
@@ -95,6 +98,9 @@ pub(crate) trait RendererHost {
     fn download_rows(&self, space: &str) -> Vec<DownloadRow>;
     fn cancel_download(&self, space: &str, id: DownloadId);
     fn poll_downloads(&mut self, window: &Window) -> bool;
+    fn media_cards(&self, space: &str) -> Vec<(u64, MediaCard)>;
+    fn control_media(&self, tab_id: u64, document: &str, player: u32, action: MediaAction);
+    fn poll_media(&mut self, space: &str) -> bool;
     fn release_space(&mut self, space_id: &str);
     fn update_new_tab_theme(&self, space_id: &str, theme: SpaceTheme);
     fn space_storage_unavailable(&self, space_id: &str) -> bool;

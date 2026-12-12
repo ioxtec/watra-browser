@@ -239,3 +239,9 @@ tab-archive-full = This Space’s archive is full. Restore a tab to make room.
 tab-archive-save-failed = Could not save the archive. The tab is still open.
 menu-terminal-view = Terminal View
 menu-terminal-text = Terminal View — Text Only
+
+media-play = Play media
+media-pause = Pause media
+media-seek = Seek in the media
+media-volume-down = Lower media volume
+media-volume-up = Raise media volume

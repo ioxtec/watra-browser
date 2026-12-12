@@ -2,6 +2,7 @@
 #![allow(unsafe_code)]
 
 use super::downloads::Downloads;
+use super::media_playback::MediaMonitor;
 use super::native_find::{FindLabels, FindSession, NativeFind};
 use super::page_scroll::PageScroll;
 use super::picture_in_picture::{self, Activity, Mode};
@@ -14,6 +15,7 @@ use crate::{
     browser_shell::{FaviconStore, new_tab},
     diagnostics,
     downloads::{DownloadId, DownloadRow},
+    media_playback::{MediaAction, MediaCard},
     platform::macos::address_editor::{AddressEditor, AddressLabels},
     renderer_host::TabSuspension,
     renderer_host::{InitialPage, PeekEvent, RendererHost, RendererLayout, TerminalPresentation},
@@ -63,6 +65,7 @@ struct BrowserTab {
     capturing_media: Rc<Cell<bool>>,
     picture_in_picture: Option<cef::Registration>,
     terminal: Rc<TerminalView>,
+    media_monitor: Option<MediaMonitor>,
 }
 
 impl BrowserTab {
@@ -251,6 +254,7 @@ pub(crate) struct CefRendererHost {
     activity_check: Option<ActivityCheck>,
     downloads: Rc<Downloads>,
     download_revision: usize,
+    media_changes: HashMap<String, Rc<Cell<bool>>>,
     download_browsers: Vec<BrowserTab>,
 }
 
@@ -300,6 +304,7 @@ impl CefRendererHost {
             activity_check: None,
             downloads: Rc::default(),
             download_revision: 0,
+            media_changes: HashMap::new(),
             download_browsers: Vec::new(),
         }
     }
@@ -532,6 +537,10 @@ impl CefRendererHost {
             capturing_media,
             picture_in_picture: None,
             terminal,
+            media_monitor: tab_id.and_then(|_| {
+                let dirty = self.media_changes.entry(space_id.to_owned()).or_default();
+                MediaMonitor::start(&browser, dirty.clone())
+            }),
         };
         if !activate {
             Self::set_tab_visible(&tab, false);
@@ -1079,11 +1088,34 @@ impl RendererHost for CefRendererHost {
         true
     }
 
+    fn media_cards(&self, space: &str) -> Vec<(u64, MediaCard)> {
+        self.tabs
+            .iter()
+            .filter(|tab| tab.space_id == space)
+            .filter_map(|tab| Some((tab.id, tab.media_monitor.as_ref()?.snapshot()?)))
+            .collect()
+    }
+
+    fn control_media(&self, tab_id: u64, document: &str, player: u32, action: MediaAction) {
+        if let Some(tab) = self.tabs.iter().find(|tab| tab.id == tab_id)
+            && let Some(monitor) = &tab.media_monitor
+        {
+            monitor.control(&tab.browser, document, player, action);
+        }
+    }
+
+    fn poll_media(&mut self, space: &str) -> bool {
+        self.media_changes
+            .get(space)
+            .is_some_and(|dirty| dirty.replace(false))
+    }
+
     fn release_space(&mut self, space_id: &str) {
         self.downloads.remove_space(space_id);
         self.retire_download_browsers();
         self.space_contexts.remove(space_id);
         self.context_retry_after.remove(space_id);
+        self.media_changes.remove(space_id);
     }
 
     fn update_new_tab_theme(&self, space_id: &str, theme: SpaceTheme) {

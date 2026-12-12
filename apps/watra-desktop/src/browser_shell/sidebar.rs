@@ -13,6 +13,7 @@ use std::time::Duration;
 mod active_tab;
 mod archive;
 pub(super) mod groups;
+mod media;
 mod pinned;
 
 pub(super) use groups::GroupMenu;
@@ -95,6 +96,7 @@ pub(super) fn render(
                                     .flex()
                                     .flex_col()
                                     .gap(px(3.))
+                                    .children(media::render(shell, cx))
                                     .when(!shell.top_tabs, |list| {
                                         list.children(pinned::render(shell, full_width - 20., cx))
                                             .children(groups::rows(shell, cx))
