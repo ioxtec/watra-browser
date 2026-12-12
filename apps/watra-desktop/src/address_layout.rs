@@ -46,9 +46,19 @@ impl HorizontalBounds {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub(crate) struct ToolbarVisibility {
+pub(crate) struct ToolbarLayout {
     pub(crate) hide_navigation: bool,
     pub(crate) hide_terminal: bool,
+    pub(crate) address_alignment: AddressAlignment,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AddressAlignment {
+    Left,
+    #[default]
+    Center,
+    Right,
 }
 
 pub(crate) fn page_bounds(viewport_width: f32, sidebar_width: f32) -> HorizontalBounds {
@@ -66,6 +76,7 @@ pub(crate) struct ChromeLayout {
     pub(crate) space_switcher_left: Option<f32>,
     pub(crate) bar: HorizontalBounds,
     viewport_width: f32,
+    address_alignment: AddressAlignment,
 }
 
 impl ChromeLayout {
@@ -73,13 +84,13 @@ impl ChromeLayout {
         viewport_width: f32,
         sidebar_width: f32,
         show_space_switcher: bool,
-        visibility: ToolbarVisibility,
+        options: ToolbarLayout,
     ) -> Self {
         let page = page_bounds(viewport_width, sidebar_width);
         let navigation_start = (page.left + PAGE_INSET).max(NAV_MIN_LEFT);
-        let navigation_left = (!visibility.hide_navigation).then_some(navigation_start);
+        let navigation_left = (!options.hide_navigation).then_some(navigation_start);
         let menu_left = viewport_width - PAGE_INSET - PAGE_INSET - CONTROL_SIZE;
-        let terminal_left = (!visibility.hide_terminal).then_some(menu_left - CONTROL_STEP);
+        let terminal_left = (!options.hide_terminal).then_some(menu_left - CONTROL_STEP);
         let right_controls_start = terminal_left.unwrap_or(menu_left);
         let space_switcher_left = show_space_switcher
             .then_some(right_controls_start - TOOLBAR_SECTION_GAP - SPACE_SWITCHER_WIDTH);
@@ -89,11 +100,16 @@ impl ChromeLayout {
         let width = (page.width * 0.54)
             .clamp(240., 520.)
             .min((max_right - min_left).max(1.));
-        let center = page.left + page.width / 2.;
-        let bar = HorizontalBounds {
-            left: (center - width / 2.).clamp(min_left, (max_right - width).max(min_left)),
-            width,
+        let max_left = (max_right - width).max(min_left);
+        let left = match options.address_alignment {
+            AddressAlignment::Left => min_left,
+            AddressAlignment::Center => {
+                let center = page.left + page.width / 2.;
+                (center - width / 2.).clamp(min_left, max_left)
+            }
+            AddressAlignment::Right => max_left,
         };
+        let bar = HorizontalBounds { left, width };
         Self {
             navigation_left,
             terminal_left,
@@ -101,6 +117,7 @@ impl ChromeLayout {
             space_switcher_left,
             bar,
             viewport_width,
+            address_alignment: options.address_alignment,
         }
     }
 
@@ -108,15 +125,20 @@ impl ChromeLayout {
         let expanded_width = (self.bar.width + 104.)
             .max(420.)
             .min(self.viewport_width - 2. * PAGE_INSET);
-        let center = self.bar.left + self.bar.width / 2.;
-        let expanded_left = (center - expanded_width / 2.).clamp(
+        let extra_width = expanded_width - self.bar.width;
+        let expanded_left = match self.address_alignment {
+            AddressAlignment::Left => self.bar.left,
+            AddressAlignment::Center => self.bar.left - extra_width / 2.,
+            AddressAlignment::Right => self.bar.left - extra_width,
+        }
+        .clamp(
             PAGE_INSET,
             self.viewport_width - PAGE_INSET - expanded_width,
         );
         EditorBounds {
             horizontal: HorizontalBounds {
                 left: self.bar.left + (expanded_left - self.bar.left) * progress,
-                width: self.bar.width + (expanded_width - self.bar.width) * progress,
+                width: self.bar.width + extra_width * progress,
             },
             top: BAR_TOP,
             height: BAR_HEIGHT + (70. + ADDRESS_RESULT_STEP * extra_rows as f32) * progress,
@@ -147,8 +169,7 @@ mod tests {
     fn toolbar_controls_do_not_overlap_at_supported_window_and_sidebar_sizes() {
         for viewport in [760., 1100., 1800.] {
             for sidebar in [0., 42., 240., 360.] {
-                let layout =
-                    ChromeLayout::new(viewport, sidebar, false, ToolbarVisibility::default());
+                let layout = ChromeLayout::new(viewport, sidebar, false, ToolbarLayout::default());
                 assert!(layout.bar.left > layout.navigation_left.unwrap() + 3. * CONTROL_STEP);
                 assert!(layout.bar.right() < layout.terminal_left.unwrap());
                 assert!(layout.terminal_left.unwrap() + CONTROL_SIZE < layout.menu_left);
@@ -165,8 +186,7 @@ mod tests {
     fn the_space_switcher_fits_between_the_address_and_terminal_controls() {
         for viewport in [760., 1100., 1800.] {
             for sidebar in [0., 42., 240., 360.] {
-                let layout =
-                    ChromeLayout::new(viewport, sidebar, true, ToolbarVisibility::default());
+                let layout = ChromeLayout::new(viewport, sidebar, true, ToolbarLayout::default());
                 let left = layout.space_switcher_left.unwrap();
                 assert!(layout.bar.left > layout.navigation_left.unwrap() + 3. * CONTROL_STEP);
                 assert!(layout.bar.right() < left);
@@ -178,14 +198,15 @@ mod tests {
 
     #[test]
     fn hidden_controls_release_address_space_without_moving_the_page() {
-        let default = ChromeLayout::new(760., 360., true, ToolbarVisibility::default());
+        let default = ChromeLayout::new(760., 360., true, ToolbarLayout::default());
         let layout = ChromeLayout::new(
             760.,
             360.,
             true,
-            ToolbarVisibility {
+            ToolbarLayout {
                 hide_navigation: true,
                 hide_terminal: true,
+                ..ToolbarLayout::default()
             },
         );
         assert!(layout.navigation_left.is_none());
@@ -202,8 +223,73 @@ mod tests {
     }
 
     #[test]
+    fn address_alignment_moves_the_bar_and_keeps_the_editor_anchored() {
+        let layout = |address_alignment| {
+            ChromeLayout::new(
+                1800.,
+                240.,
+                false,
+                ToolbarLayout {
+                    address_alignment,
+                    ..ToolbarLayout::default()
+                },
+            )
+        };
+        let left = layout(AddressAlignment::Left);
+        let center = layout(AddressAlignment::Center);
+        let right = layout(AddressAlignment::Right);
+        assert!(left.bar.left < center.bar.left);
+        assert!(center.bar.left < right.bar.left);
+        assert_eq!(left.bar.width, center.bar.width);
+        assert_eq!(right.bar.width, center.bar.width);
+        assert_eq!(left.editor(1., 0).horizontal.left, left.bar.left);
+        assert_eq!(right.editor(1., 0).horizontal.right(), right.bar.right());
+    }
+
+    #[test]
+    fn all_address_alignments_fit_beside_visible_controls() {
+        for viewport in [760., 1100., 1800.] {
+            for sidebar in [0., 42., 240., 360.] {
+                for collapsed_switcher in [false, true] {
+                    for hide_terminal in [false, true] {
+                        for hide_navigation in [false, true] {
+                            for address_alignment in [
+                                AddressAlignment::Left,
+                                AddressAlignment::Center,
+                                AddressAlignment::Right,
+                            ] {
+                                let layout = ChromeLayout::new(
+                                    viewport,
+                                    sidebar,
+                                    collapsed_switcher,
+                                    ToolbarLayout {
+                                        address_alignment,
+                                        hide_navigation,
+                                        hide_terminal,
+                                    },
+                                );
+                                if let Some(nav) = layout.navigation_left {
+                                    assert!(nav + 3. * CONTROL_STEP < layout.bar.left);
+                                }
+                                let next_control = layout
+                                    .space_switcher_left
+                                    .or(layout.terminal_left)
+                                    .unwrap_or(layout.menu_left);
+                                assert!(layout.bar.right() < next_control);
+                                let expanded = layout.editor(1., 0).horizontal;
+                                assert!(expanded.left >= PAGE_INSET);
+                                assert!(expanded.right() <= viewport - PAGE_INSET);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn editor_expands_from_the_bar_without_leaving_the_window() {
-        let layout = ChromeLayout::new(760., 360., false, ToolbarVisibility::default());
+        let layout = ChromeLayout::new(760., 360., false, ToolbarLayout::default());
         assert_eq!(layout.editor(0., 0).horizontal.left, layout.bar.left);
         assert_eq!(layout.editor(0., 0).horizontal.width, layout.bar.width);
         let expanded = layout.editor(1., 0);

@@ -28,7 +28,7 @@ use tab_closing::TabRestore;
 pub(crate) use tab_order::TabMoveDirection;
 
 use crate::{
-    address_layout::{ChromeLayout, ToolbarVisibility},
+    address_layout::{ChromeLayout, ToolbarLayout},
     address_suggestions::{AddressAction, AddressCandidate, TabTarget},
     bookmarks::{BookmarkBar, BookmarkStore},
     browser_session::NavigationCore,
@@ -198,7 +198,7 @@ pub(crate) struct BrowserShell {
     page_darkening: crate::page_darkening::PageDarkening,
     chrome_tone: ChromeTone,
     roomy_tabs: bool,
-    toolbar_visibility: ToolbarVisibility,
+    toolbar_layout: ToolbarLayout,
     chrome_backdrop: crate::window_chrome::ChromeBackdrop,
     sidebar_transition: Transition,
     sidebar_progress: f32,
@@ -323,7 +323,7 @@ impl BrowserShell {
             page_darkening: saved.page_darkening.clone(),
             chrome_tone: ChromeTone::default(),
             roomy_tabs: saved.roomy_tabs,
-            toolbar_visibility: saved.toolbar_visibility,
+            toolbar_layout: saved.toolbar_layout,
             chrome_backdrop: Default::default(),
             sidebar_transition: Transition::new(f32::from(saved.sidebar_open)),
             sidebar_progress: f32::from(saved.sidebar_open),
@@ -578,7 +578,7 @@ impl BrowserShell {
             width,
             sidebar_width,
             self.show_toolbar_space_switcher(),
-            self.toolbar_visibility,
+            self.toolbar_layout,
         )
     }
 
@@ -591,7 +591,7 @@ impl BrowserShell {
             split_view: self.split_view,
             show_space_switcher: self.show_toolbar_space_switcher(),
             chrome_tone: self.chrome_tone,
-            toolbar_visibility: self.toolbar_visibility,
+            toolbar_layout: self.toolbar_layout,
         }
     }
 
@@ -1795,7 +1795,7 @@ impl BrowserShell {
             color_scheme: self.color_scheme,
             page_darkening: self.page_darkening.clone(),
             roomy_tabs: self.roomy_tabs,
-            toolbar_visibility: self.toolbar_visibility,
+            toolbar_layout: self.toolbar_layout,
             active_space_id: self.space_id.clone(),
             spaces,
             next_tab_id: self.next_tab_id,
@@ -1914,21 +1914,17 @@ impl BrowserShell {
         }
     }
 
-    pub(crate) fn toolbar_visibility(&self) -> ToolbarVisibility {
-        self.toolbar_visibility
+    pub(crate) fn toolbar_layout(&self) -> ToolbarLayout {
+        self.toolbar_layout
     }
 
-    pub(crate) fn set_toolbar_visibility(
-        &mut self,
-        visibility: ToolbarVisibility,
-        window: &Window,
-    ) {
-        let previous = std::mem::replace(&mut self.toolbar_visibility, visibility);
+    pub(crate) fn set_toolbar_layout(&mut self, layout: ToolbarLayout, window: &Window) {
+        let previous = std::mem::replace(&mut self.toolbar_layout, layout);
         if self.save_chrome_appearance() {
             self.set_address_hovered(false);
             self.sync_renderer_layout(window);
         } else {
-            self.toolbar_visibility = previous;
+            self.toolbar_layout = previous;
         }
     }
 
