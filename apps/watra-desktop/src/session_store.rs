@@ -1,3 +1,4 @@
+use crate::content_blocking::SiteExceptions;
 use crate::space_appearance::SpaceAppearance;
 use crate::split_view::SplitView;
 use serde::{Deserialize, Serialize};
@@ -57,6 +58,8 @@ pub(crate) struct SavedSession {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SavedSpace {
+    #[serde(default, skip_serializing_if = "SiteExceptions::is_empty")]
+    pub(crate) ad_block_exceptions: SiteExceptions,
     pub(crate) id: String,
     pub(crate) name: String,
     #[serde(default)]
@@ -131,6 +134,7 @@ impl SavedSession {
                 id: space_id,
                 name: "Default".into(),
                 appearance: SpaceAppearance::default(),
+                ad_block_exceptions: Default::default(),
                 active_tab_id: 1,
                 split_view: None,
                 tabs: vec![SavedTab {
@@ -908,6 +912,7 @@ mod tests {
             id: Uuid::new_v4().to_string(),
             name: "Work".into(),
             appearance: SpaceAppearance::default(),
+            ad_block_exceptions: Default::default(),
             active_tab_id: 2,
             split_view: None,
             tabs: vec![SavedTab {

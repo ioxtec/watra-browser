@@ -41,6 +41,7 @@ pub(super) enum Icon {
     Terminal,
     Search,
     Site,
+    AdBlock { allowed: bool },
     Insecure,
     Tab,
     Split,
@@ -133,6 +134,23 @@ pub(super) fn icon(icon: Icon, color: impl Into<Hsla>) -> impl IntoElement {
                     path.move_to(p(8., 2.5));
                     path.cubic_bezier_to(p(8., 13.5), p(4.3, 5.5), p(4.3, 10.5));
                     path.cubic_bezier_to(p(8., 2.5), p(11.7, 10.5), p(11.7, 5.5));
+                }
+                Icon::AdBlock { allowed } => {
+                    path.move_to(p(8., 2.));
+                    path.line_to(p(13., 4.));
+                    path.line_to(p(13., 8.));
+                    path.curve_to(p(8., 14.), p(13., 11.));
+                    path.curve_to(p(3., 8.), p(3., 11.));
+                    path.line_to(p(3., 4.));
+                    path.close();
+                    if allowed {
+                        path.move_to(p(2., 14.));
+                        path.line_to(p(14., 2.));
+                    } else {
+                        path.move_to(p(5.5, 8.));
+                        path.line_to(p(7.25, 9.75));
+                        path.line_to(p(10.5, 6.25));
+                    }
                 }
                 Icon::Insecure => {
                     path.move_to(p(8., 2.2));

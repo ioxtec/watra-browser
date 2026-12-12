@@ -239,3 +239,7 @@ tab-archive-full = Archiwum tej Przestrzeni jest pełne. Przywróć kartę, aby 
 tab-archive-save-failed = Nie udało się zapisać archiwum. Karta pozostała otwarta.
 menu-terminal-view = Widok terminalowy
 menu-terminal-text = Widok terminalowy — sam tekst
+
+ad-block-enable-site = Zablokuj reklamy tej witryny w tej Przestrzeni i odśwież stronę
+ad-block-disable-site = Zezwól na reklamy tej witryny w tej Przestrzeni i odśwież stronę
+ad-block-save-failed = Watra nie mogła zapisać wyjątku w blokowaniu reklam.

@@ -1,6 +1,7 @@
 // CEF child views are hosted and resized through the AppKit FFI.
 #![allow(unsafe_code)]
 
+use super::content_blocking::{SharedSiteExceptions, blocked_resource};
 use super::downloads::Downloads;
 use super::native_find::{FindLabels, FindSession, NativeFind};
 use super::page_scroll::PageScroll;
@@ -12,6 +13,7 @@ use crate::{
     address_suggestions::{AddressAction, AddressCandidate},
     browser_session::{TabEvent, TabEventQueue},
     browser_shell::{FaviconStore, new_tab},
+    content_blocking::SiteExceptions,
     diagnostics,
     downloads::{DownloadId, DownloadRow},
     platform::macos::address_editor::{AddressEditor, AddressLabels},
@@ -40,6 +42,10 @@ use std::{
     io,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 use watra_engine_api::{BrowserEngine, PageEvent};
@@ -102,7 +108,7 @@ pub(super) fn close_embedded_browser(browser: &Browser) {
 
 struct SpaceRequestContext {
     context: cef::RequestContext,
-    ready: Rc<Cell<bool>>,
+    ready: Arc<AtomicBool>,
     expected_cache_path: Option<PathBuf>,
     verified: Cell<Option<bool>>,
     cookie_checkpoint: CookieCheckpoint,
@@ -138,7 +144,7 @@ impl CookieCheckpoint {
 }
 
 impl SpaceRequestContext {
-    fn start(cache_path: Option<PathBuf>) -> io::Result<Self> {
+    fn start(cache_path: Option<PathBuf>, exceptions: SharedSiteExceptions) -> io::Result<Self> {
         let settings = cef::RequestContextSettings {
             cache_path: cache_path
                 .as_deref()
@@ -147,8 +153,8 @@ impl SpaceRequestContext {
             persist_session_cookies: i32::from(cache_path.is_some()),
             ..Default::default()
         };
-        let ready = Rc::new(Cell::new(false));
-        let mut handler = SpaceContextHandler::new(ready.clone());
+        let ready = Arc::new(AtomicBool::new(false));
+        let mut handler = SpaceContextHandler::new(ready.clone(), exceptions);
         let context = cef::request_context_create_context(Some(&settings), Some(&mut handler))
             .ok_or_else(|| io::Error::other("CEF rejected the Space request context"))?;
         Ok(Self {
@@ -165,7 +171,7 @@ impl SpaceRequestContext {
         space_id: &str,
         peers: impl Iterator<Item = &'a SpaceRequestContext>,
     ) -> Option<cef::RequestContext> {
-        if !self.ready.get() {
+        if !self.ready.load(Ordering::Acquire) {
             return None;
         }
         let valid = self.verified.get().unwrap_or_else(|| {
@@ -213,12 +219,26 @@ fn matches_cache_path(expected: Option<&Path>, actual: &str) -> bool {
 
 cef::wrap_request_context_handler! {
     struct SpaceContextHandler {
-        ready: Rc<Cell<bool>>,
+        ready: Arc<AtomicBool>,
+        ad_block_exceptions: SharedSiteExceptions,
     }
 
     impl RequestContextHandler {
         fn on_request_context_initialized(&self, _context: Option<&mut cef::RequestContext>) {
-            self.ready.set(true);
+            self.ready.store(true, Ordering::Release);
+        }
+
+        fn resource_request_handler(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut cef::Frame>,
+            request: Option<&mut cef::Request>,
+            is_navigation: i32,
+            is_download: i32,
+            _request_initiator: Option<&CefString>,
+            _disable_default_handling: Option<&mut i32>,
+        ) -> Option<cef::ResourceRequestHandler> {
+            blocked_resource(&self.ad_block_exceptions, browser?, request?, is_navigation != 0, is_download != 0)
         }
     }
 }
@@ -247,6 +267,7 @@ pub(crate) struct CefRendererHost {
     tab_events: TabEventQueue,
     profile_cache_root: Option<PathBuf>,
     space_contexts: HashMap<String, SpaceRequestContext>,
+    ad_block_exceptions: HashMap<String, SharedSiteExceptions>,
     context_retry_after: HashMap<String, Instant>,
     activity_check: Option<ActivityCheck>,
     downloads: Rc<Downloads>,
@@ -296,6 +317,7 @@ impl CefRendererHost {
             tab_events: dependencies.tab_events,
             profile_cache_root: dependencies.profile_cache_root,
             space_contexts: HashMap::new(),
+            ad_block_exceptions: HashMap::new(),
             context_retry_after: HashMap::new(),
             activity_check: None,
             downloads: Rc::default(),
@@ -342,8 +364,13 @@ impl CefRendererHost {
             .as_deref()
             .map(|root| SessionStore::space_cache_path(root, space_id))
             .transpose()
-            .and_then(SpaceRequestContext::start)
-        {
+            .and_then(|path| {
+                let exceptions = self
+                    .ad_block_exceptions
+                    .entry(space_id.to_owned())
+                    .or_default();
+                SpaceRequestContext::start(path, exceptions.clone())
+            }) {
             Ok(context) => context,
             Err(error) => {
                 // The shell polls for readiness frequently, even while the cache is unavailable.
@@ -1079,11 +1106,22 @@ impl RendererHost for CefRendererHost {
         true
     }
 
+    fn set_ad_block_exceptions(&mut self, space_id: &str, exceptions: &SiteExceptions) {
+        let shared = self
+            .ad_block_exceptions
+            .entry(space_id.to_owned())
+            .or_default();
+        *shared
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = exceptions.clone();
+    }
+
     fn release_space(&mut self, space_id: &str) {
         self.downloads.remove_space(space_id);
         self.retire_download_browsers();
         self.space_contexts.remove(space_id);
         self.context_retry_after.remove(space_id);
+        self.ad_block_exceptions.remove(space_id);
     }
 
     fn update_new_tab_theme(&self, space_id: &str, theme: SpaceTheme) {

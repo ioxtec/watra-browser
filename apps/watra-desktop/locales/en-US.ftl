@@ -239,3 +239,7 @@ tab-archive-full = This Space’s archive is full. Restore a tab to make room.
 tab-archive-save-failed = Could not save the archive. The tab is still open.
 menu-terminal-view = Terminal View
 menu-terminal-text = Terminal View — Text Only
+
+ad-block-enable-site = Block ads on this site in this Space and reload
+ad-block-disable-site = Allow ads on this site in this Space and reload
+ad-block-save-failed = Watra could not save the ad blocking exception.
