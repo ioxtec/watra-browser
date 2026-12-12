@@ -1,5 +1,5 @@
 use crate::split_view::SplitView;
-use crate::{address_layout::ToolbarVisibility, space_appearance::SpaceAppearance};
+use crate::{address_layout::ToolbarLayout, space_appearance::SpaceAppearance};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashSet, VecDeque},
@@ -54,8 +54,8 @@ pub(crate) struct SavedSession {
     pub(crate) translucent_chrome: bool,
     #[serde(default)]
     pub(crate) roomy_tabs: bool,
-    #[serde(default)]
-    pub(crate) toolbar_visibility: ToolbarVisibility,
+    #[serde(default, rename = "toolbar_visibility")]
+    pub(crate) toolbar_layout: ToolbarLayout,
     pub(crate) active_space_id: String,
     pub(crate) spaces: Vec<SavedSpace>,
     pub(crate) next_tab_id: u64,
@@ -134,7 +134,7 @@ impl SavedSession {
             automatic_picture_in_picture: false,
             translucent_chrome: false,
             roomy_tabs: false,
-            toolbar_visibility: ToolbarVisibility::default(),
+            toolbar_layout: ToolbarLayout::default(),
             active_space_id: space_id.clone(),
             spaces: vec![SavedSpace {
                 id: space_id,
@@ -722,7 +722,7 @@ mod tests {
         assert!(!restored.automatic_picture_in_picture);
         assert!(!restored.translucent_chrome);
         assert!(!restored.roomy_tabs);
-        assert_eq!(restored.toolbar_visibility, ToolbarVisibility::default());
+        assert_eq!(restored.toolbar_layout, ToolbarLayout::default());
 
         session.sidebar_open = false;
         session.sidebar_width = 325;
@@ -731,7 +731,8 @@ mod tests {
         session.automatic_picture_in_picture = true;
         session.translucent_chrome = true;
         session.roomy_tabs = true;
-        session.toolbar_visibility.hide_navigation = true;
+        session.toolbar_layout.hide_navigation = true;
+        session.toolbar_layout.address_alignment = crate::address_layout::AddressAlignment::Right;
         let restored: SavedSession =
             serde_json::from_str(&serde_json::to_string(&session).unwrap()).unwrap();
         assert!(!restored.sidebar_open);
@@ -741,7 +742,25 @@ mod tests {
         assert!(restored.automatic_picture_in_picture);
         assert!(restored.translucent_chrome);
         assert!(restored.roomy_tabs);
-        assert_eq!(restored.toolbar_visibility, session.toolbar_visibility);
+        assert_eq!(restored.toolbar_layout, session.toolbar_layout);
+    }
+
+    #[test]
+    fn older_toolbar_preferences_keep_their_visibility_and_center_the_address() {
+        let mut legacy = serde_json::to_value(SavedSession::fresh()).unwrap();
+        legacy["toolbar_visibility"] = serde_json::json!({
+            "hide_navigation": true,
+            "hide_terminal": true
+        });
+        let restored: SavedSession = serde_json::from_value(legacy).unwrap();
+        assert_eq!(
+            restored.toolbar_layout,
+            ToolbarLayout {
+                hide_navigation: true,
+                hide_terminal: true,
+                ..ToolbarLayout::default()
+            }
+        );
     }
 
     #[test]

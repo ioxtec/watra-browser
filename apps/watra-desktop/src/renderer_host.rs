@@ -1,6 +1,6 @@
 use crate::downloads::{DownloadId, DownloadRow};
 use crate::{
-    address_layout::ToolbarVisibility, address_suggestions::AddressCandidate,
+    address_layout::ToolbarLayout, address_suggestions::AddressCandidate,
     session_store::ScrollPosition, space_appearance::SpaceTheme, split_view::SplitView,
 };
 use gpui::{App, Window};
@@ -21,7 +21,7 @@ pub(crate) struct RendererLayout {
     pub(crate) page_top: f32,
     pub(crate) split_view: Option<SplitView>,
     pub(crate) show_space_switcher: bool,
-    pub(crate) toolbar_visibility: ToolbarVisibility,
+    pub(crate) toolbar_layout: ToolbarLayout,
 }
 
 pub(crate) struct InitialPage<'a> {

@@ -1,5 +1,5 @@
 use crate::{
-    address_layout::ToolbarVisibility,
+    address_layout::{AddressAlignment, ToolbarLayout},
     browser_shell::BrowserShell,
     localization::Localization,
     space_appearance::{SpaceAppearance, SpaceIcon, SpaceTheme},
@@ -93,7 +93,7 @@ struct BrowserSettingsState {
     sidebar_open: bool,
     translucent_chrome: bool,
     roomy_tabs: bool,
-    toolbar_visibility: ToolbarVisibility,
+    toolbar_layout: ToolbarLayout,
     chrome_appearance_save_failed: bool,
     new_tabs_first: bool,
     tab_suspension: bool,
@@ -145,7 +145,7 @@ impl SettingsView {
                     sidebar_open: shell.sidebar_open(),
                     translucent_chrome: shell.translucent_chrome(),
                     roomy_tabs: shell.roomy_tabs(),
-                    toolbar_visibility: shell.toolbar_visibility(),
+                    toolbar_layout: shell.toolbar_layout(),
                     chrome_appearance_save_failed: shell.chrome_appearance_save_failed(),
                     new_tabs_first: shell.new_tabs_first(),
                     tab_suspension: shell.tab_suspension_enabled(),
@@ -310,6 +310,52 @@ impl SettingsView {
             )
     }
 
+    fn address_alignment_picker(&self, current: AddressAlignment, cx: &mut Context<Self>) -> Div {
+        let browser = self.browser_window;
+        let choices = [
+            (AddressAlignment::Left, "settings-address-left"),
+            (AddressAlignment::Center, "settings-address-center"),
+            (AddressAlignment::Right, "settings-address-right"),
+        ];
+        self.card(
+            "settings-address-alignment",
+            "settings-address-alignment-detail",
+        )
+        .child(
+            div()
+                .mt_2()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .children(choices.map(|(alignment, label)| {
+                    let selected = alignment == current;
+                    div()
+                        .id(label)
+                        .px_3()
+                        .py_2()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(rgb(if selected { 0x8292a8 } else { 0x4a505b }))
+                        .bg(rgb(if selected { 0x3f4652 } else { 0x30343a }))
+                        .when(!selected, |button| {
+                            button
+                                .cursor_pointer()
+                                .hover(|style| style.bg(rgb(0x3f4652)))
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    let _ = browser.update(cx, |shell, window, cx| {
+                                        let mut layout = shell.toolbar_layout();
+                                        layout.address_alignment = alignment;
+                                        shell.set_toolbar_layout(layout, window);
+                                        cx.notify();
+                                    });
+                                    cx.notify();
+                                }))
+                        })
+                        .child(self.text(label))
+                })),
+        )
+    }
+
     fn content(&self, state: &BrowserSettingsState, cx: &mut Context<Self>) -> AnyElement {
         match self.section {
             Section::General => div()
@@ -348,11 +394,11 @@ impl SettingsView {
                     "settings-navigation-controls-toggle",
                     "settings-navigation-controls",
                     "settings-navigation-controls-detail",
-                    !state.toolbar_visibility.hide_navigation,
+                    !state.toolbar_layout.hide_navigation,
                     |shell, window| {
-                        let mut visibility = shell.toolbar_visibility();
-                        visibility.hide_navigation = !visibility.hide_navigation;
-                        shell.set_toolbar_visibility(visibility, window);
+                        let mut layout = shell.toolbar_layout();
+                        layout.hide_navigation = !layout.hide_navigation;
+                        shell.set_toolbar_layout(layout, window);
                     },
                     cx,
                 ))
@@ -360,14 +406,15 @@ impl SettingsView {
                     "settings-terminal-button-toggle",
                     "settings-terminal-button",
                     "settings-terminal-button-detail",
-                    !state.toolbar_visibility.hide_terminal,
+                    !state.toolbar_layout.hide_terminal,
                     |shell, window| {
-                        let mut visibility = shell.toolbar_visibility();
-                        visibility.hide_terminal = !visibility.hide_terminal;
-                        shell.set_toolbar_visibility(visibility, window);
+                        let mut layout = shell.toolbar_layout();
+                        layout.hide_terminal = !layout.hide_terminal;
+                        shell.set_toolbar_layout(layout, window);
                     },
                     cx,
                 ))
+                .child(self.address_alignment_picker(state.toolbar_layout.address_alignment, cx))
                 .when(state.chrome_appearance_save_failed, |section| {
                     section.child(
                         div()
