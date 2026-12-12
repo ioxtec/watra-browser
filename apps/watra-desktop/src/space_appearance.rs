@@ -1,4 +1,6 @@
-use serde::{Deserialize, Serialize};
+use gpui::SharedString;
+use serde::{Deserialize, Deserializer, Serialize};
+use unicode_width::UnicodeWidthChar;
 
 /// Built-in icons keep saved spaces independent of installed icon fonts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,16 +148,52 @@ fn contrast_ratio(foreground: f64, background: f64) -> f64 {
     (foreground.max(background) + 0.05) / (foreground.min(background) + 0.05)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub(crate) struct CustomSpaceIcon(char);
+
+impl CustomSpaceIcon {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let mut characters = text.trim().chars();
+        let symbol = characters.next()?;
+        if characters.next().is_some() || !matches!(symbol.width(), Some(1 | 2)) {
+            return None;
+        }
+        Some(Self(symbol))
+    }
+}
+
+fn deserialize_custom_icon<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<CustomSpaceIcon>, D::Error> {
+    Ok(Option::<String>::deserialize(deserializer)?
+        .as_deref()
+        .and_then(CustomSpaceIcon::parse))
+}
+
 /// Appearance is stored with each space and defaults safely for old snapshots.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SpaceAppearance {
     pub(crate) icon: SpaceIcon,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_custom_icon",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) custom_icon: Option<CustomSpaceIcon>,
     pub(crate) theme: SpaceTheme,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) custom_accent: Option<AccentColor>,
 }
 
 impl SpaceAppearance {
+    pub(crate) fn icon_glyph(self) -> SharedString {
+        self.custom_icon.map_or_else(
+            || self.icon.glyph().into(),
+            |icon| icon.0.to_string().into(),
+        )
+    }
+
     pub(crate) fn accent(self) -> u32 {
         self.custom_accent
             .map_or(self.theme.accent(), AccentColor::rgb)
@@ -191,6 +229,7 @@ impl SpaceAppearance {
     pub(crate) fn for_new_space(index: usize) -> Self {
         Self {
             icon: SpaceIcon::ALL[index % SpaceIcon::ALL.len()],
+            custom_icon: None,
             theme: SpaceTheme::ALL[index % SpaceTheme::ALL.len()],
             custom_accent: None,
         }
@@ -226,6 +265,38 @@ mod tests {
                 assert!(ratio >= 4.5, "{theme:?} on #{background:06x}: {ratio}");
             }
         }
+    }
+
+    #[test]
+    fn custom_icons_accept_one_visible_symbol() {
+        for symbol in ["🧭", "星", "  ✦  "] {
+            assert!(CustomSpaceIcon::parse(symbol).is_some());
+        }
+        for invalid in ["", "  ", "AB", "\n", "\u{301}", "\u{200d}", "\u{202e}"] {
+            assert_eq!(CustomSpaceIcon::parse(invalid), None);
+        }
+    }
+
+    #[test]
+    fn custom_icons_round_trip_with_a_preset_fallback() {
+        let mut appearance = SpaceAppearance {
+            icon: SpaceIcon::Book,
+            custom_icon: CustomSpaceIcon::parse("🧭"),
+            ..Default::default()
+        };
+        let mut snapshot = serde_json::to_value(appearance).unwrap();
+        assert_eq!(
+            serde_json::from_value::<SpaceAppearance>(snapshot.clone()).unwrap(),
+            appearance
+        );
+        assert_eq!(appearance.icon_glyph().as_ref(), "🧭");
+        appearance.custom_icon = None;
+        snapshot["custom_icon"] = serde_json::json!("two words");
+        assert_eq!(
+            serde_json::from_value::<SpaceAppearance>(snapshot).unwrap(),
+            appearance
+        );
+        assert_eq!(appearance.icon_glyph().as_ref(), SpaceIcon::Book.glyph());
     }
 
     #[test]

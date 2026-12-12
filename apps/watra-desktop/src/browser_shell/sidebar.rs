@@ -361,7 +361,7 @@ fn space_header(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl In
                 .justify_center()
                 .text_size(px(13.))
                 .text_color(rgb(shell.chrome_accent()))
-                .child(shell.appearance.icon.glyph()),
+                .child(shell.appearance.icon_glyph()),
         )
         .child(
             div()
