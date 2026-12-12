@@ -6324,6 +6324,7 @@ dependencies = [
  "serde_json",
  "sys-locale",
  "unic-langid",
+ "unicode-width",
  "url",
  "uuid",
  "watra-core",

@@ -81,7 +81,7 @@ pub(super) fn dock(
                                 cx.notify();
                             }),
                         )
-                        .child(appearance.icon.glyph())
+                        .child(appearance.icon_glyph())
                 })),
         )
         .when(can_add, |dock| {
@@ -117,7 +117,11 @@ pub(super) fn dock(
 
 /// The picker stays inside the sidebar so the native CEF child cannot cover it.
 pub(super) fn picker(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> impl IntoElement {
-    let selected_icon = shell.appearance.icon;
+    let selected_icon = shell
+        .appearance
+        .custom_icon
+        .is_none()
+        .then_some(shell.appearance.icon);
     let selected_theme = shell.appearance.theme;
     let heading = shell.localization.text("space-appearance");
     let icon_heading = shell.localization.text("space-icon");
@@ -190,7 +194,9 @@ pub(super) fn picker(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
                         .rounded_md()
                         .cursor_pointer()
                         .text_size(px(19.))
-                        .when(icon == selected_icon, |button| button.bg(rgb(0x49515b)))
+                        .when(Some(icon) == selected_icon, |button| {
+                            button.bg(rgb(0x49515b))
+                        })
                         .hover(|style| style.bg(rgb(0x3b434c)))
                         .on_mouse_down(
                             MouseButton::Left,

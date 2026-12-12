@@ -39,7 +39,7 @@ use crate::{
         MAX_SIDEBAR_WIDTH, MAX_TABS_PER_SPACE, MIN_SIDEBAR_WIDTH, SavedClosedTab, SavedSession,
         SavedSpace, SavedTab, SavedTabGroup, ScrollPosition, SessionPersistence,
     },
-    space_appearance::{AccentColor, SpaceAppearance, SpaceIcon, SpaceTheme},
+    space_appearance::{AccentColor, CustomSpaceIcon, SpaceAppearance, SpaceIcon, SpaceTheme},
     split_view::SplitView,
 };
 use gpui::{prelude::*, *};
@@ -974,13 +974,39 @@ impl BrowserShell {
     }
 
     pub(crate) fn set_space_icon(&mut self, space_id: &str, icon: SpaceIcon) {
+        if space_id == self.space_id && self.space_icon_invalid() {
+            self.session_save_error = None;
+        }
         self.set_space_appearance(
             space_id,
             SpaceAppearance {
                 icon,
+                custom_icon: None,
                 ..self.appearance
             },
         );
+    }
+
+    pub(crate) fn set_custom_space_icon(&mut self, space_id: &str, value: &str) {
+        if space_id != self.space_id {
+            return;
+        }
+        let Some(icon) = CustomSpaceIcon::parse(value) else {
+            self.session_save_error = Some("space-icon-invalid");
+            return;
+        };
+        self.session_save_error = None;
+        self.set_space_appearance(
+            space_id,
+            SpaceAppearance {
+                custom_icon: Some(icon),
+                ..self.appearance
+            },
+        );
+    }
+
+    pub(crate) fn space_icon_invalid(&self) -> bool {
+        self.session_save_error == Some("space-icon-invalid")
     }
 
     pub(crate) fn set_space_theme(&mut self, space_id: &str, theme: SpaceTheme) {

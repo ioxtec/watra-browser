@@ -228,7 +228,7 @@ fn space_switcher(
                 .text_size(px(17.))
                 .text_color(rgb(appearance.accent()))
                 .tooltip(move |_, cx| cx.new(|_| Tooltip(active_name.clone())).into())
-                .child(appearance.icon.glyph()),
+                .child(appearance.icon_glyph()),
         )
         .child(space_arrow(
             "toolbar-next-space",

@@ -102,6 +102,7 @@ struct BrowserSettingsState {
     appearance: SpaceAppearance,
     appearance_save_failed: bool,
     accent_invalid: bool,
+    icon_invalid: bool,
 }
 
 /// Settings only calls existing browser actions; the browser owns persisted state.
@@ -153,6 +154,7 @@ impl SettingsView {
                         .map_or(SpaceAppearance::default(), |(_, _, theme, _)| *theme),
                     appearance_save_failed: shell.space_appearance_save_failed(),
                     accent_invalid: shell.space_accent_invalid(),
+                    icon_invalid: shell.space_icon_invalid(),
                 }
             })
             .unwrap_or_default()
@@ -447,16 +449,24 @@ impl SettingsView {
         }
     }
 
-    fn prompt_for_accent(&self, space: &str, color: &str, window: &Window, cx: &mut Context<Self>) {
+    fn prompt_for_space_appearance(
+        &self,
+        space: &str,
+        current: &str,
+        (title, detail): (&str, &str),
+        apply: fn(&mut BrowserShell, &str, &str),
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let space = space.to_owned();
         let browser = self.browser_window;
         let app = cx.to_async();
         let executor = cx.foreground_executor().clone();
         crate::platform::macos::text_prompt::show(
             window,
-            &self.text("space-custom-accent"),
-            color,
-            Some(&self.text("space-custom-accent-detail")),
+            &self.text(title),
+            current,
+            Some(&self.text(detail)),
             &self.text("space-rename-save"),
             &self.text("space-cancel"),
             move |value| {
@@ -465,7 +475,7 @@ impl SettingsView {
                 executor
                     .spawn(async move {
                         let _ = browser.update(&mut app, |shell, _, cx| {
-                            shell.set_space_accent(&space, Some(&value));
+                            apply(shell, &space, &value);
                             cx.notify();
                         });
                     })
@@ -476,9 +486,10 @@ impl SettingsView {
 
     fn spaces_content(&self, state: &BrowserSettingsState, cx: &mut Context<Self>) -> Div {
         let browser_window = self.browser_window;
-        let mut icons = div().flex().flex_wrap().gap_2();
+        let mut icons = div().flex().flex_wrap().items_center().gap_2();
         for icon in SpaceIcon::ALL {
             let space_id = state.active_space_id.clone();
+            let selected = state.appearance.custom_icon.is_none() && icon == state.appearance.icon;
             icons = icons.child(
                 div()
                     .id(ElementId::Name(format!("settings-icon-{icon:?}").into()))
@@ -489,10 +500,8 @@ impl SettingsView {
                     .rounded(px(8.))
                     .cursor_pointer()
                     .text_size(px(20.))
-                    .when(icon == state.appearance.icon, |button| {
-                        button.bg(rgb(0x515c6b))
-                    })
-                    .when(icon != state.appearance.icon, |button| {
+                    .when(selected, |button| button.bg(rgb(0x515c6b)))
+                    .when(!selected, |button| {
                         button.hover(|style| style.bg(rgb(0x383d45)))
                     })
                     .on_click(cx.listener(move |_, _, _, cx| {
@@ -505,6 +514,37 @@ impl SettingsView {
                     .child(icon.glyph()),
             );
         }
+
+        let space_id = state.active_space_id.clone();
+        let customized = state.appearance.custom_icon.is_some();
+        let current = state.appearance.icon_glyph();
+        let icons = icons.child(
+            div()
+                .id("settings-custom-space-icon")
+                .h(px(42.))
+                .px_3()
+                .flex()
+                .items_center()
+                .gap_2()
+                .rounded(px(8.))
+                .cursor_pointer()
+                .bg(rgb(if customized { 0x515c6b } else { 0x30353d }))
+                .hover(|style| style.bg(rgb(0x383d45)))
+                .when(customized, |button| {
+                    button.child(div().text_size(px(20.)).child(current.clone()))
+                })
+                .child(self.text("space-custom-icon"))
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.prompt_for_space_appearance(
+                        &space_id,
+                        if customized { &current } else { "" },
+                        ("space-custom-icon", "space-custom-icon-detail"),
+                        BrowserShell::set_custom_space_icon,
+                        window,
+                        cx,
+                    );
+                })),
+        );
 
         let mut colors = div().flex().flex_wrap().gap_2();
         for theme in SpaceTheme::ALL {
@@ -551,6 +591,14 @@ impl SettingsView {
                     .child(self.text("space-icon")),
             )
             .child(icons)
+            .when(state.icon_invalid, |section| {
+                section.child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(0xffb7a9))
+                        .child(self.text("space-icon-invalid")),
+                )
+            })
             .child(
                 div()
                     .mt_3()
@@ -602,7 +650,14 @@ impl SettingsView {
                 button("settings-custom-accent")
                     .child(self.text("space-custom-accent"))
                     .on_click(cx.listener(move |view, _, window, cx| {
-                        view.prompt_for_accent(&space, &current, window, cx);
+                        view.prompt_for_space_appearance(
+                            &space,
+                            &current,
+                            ("space-custom-accent", "space-custom-accent-detail"),
+                            |shell, space, value| shell.set_space_accent(space, Some(value)),
+                            window,
+                            cx,
+                        );
                     })),
             )
             .when(state.appearance.custom_accent.is_some(), |row| {
