@@ -1,5 +1,5 @@
 (() => {
-    if (window !== window.top || !["http:", "https:"].includes(location.protocol)) return;
+    if (!["http:", "https:"].includes(location.protocol)) return;
     if (globalThis.watraControlMedia) return;
 
     const signal = globalThis.watraMediaPlayback;

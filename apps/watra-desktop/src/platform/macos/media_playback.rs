@@ -1,23 +1,152 @@
 use crate::media_playback::{MediaAction, MediaCard, MediaPlayback};
 use cef::rc::Rc as _;
 use cef::{
-    Browser, CefString, DevToolsMessageObserver, DictionaryValue, ImplBrowser, ImplBrowserHost,
-    ImplDevToolsMessageObserver, ImplDictionaryValue, Registration, WrapDevToolsMessageObserver,
+    Browser, DevToolsMessageObserver, ImplBrowser, ImplBrowserHost, ImplDevToolsMessageObserver,
+    Registration, WrapDevToolsMessageObserver,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     rc::Rc,
+    sync::atomic::{AtomicU32, Ordering},
 };
 
 const WORLD: &str = "watra-media-playback";
 const BINDING: &str = "watraMediaPlayback";
+const SCRIPT: &str = include_str!("media_playback.js");
 
 #[derive(Default)]
 struct PlayerState {
-    contexts: HashMap<i64, String>,
-    player: Option<(i64, MediaPlayback)>,
+    root: Target,
+    frames: HashMap<String, Target>,
+    next_order: u64,
+}
+
+#[derive(Default)]
+struct Target {
+    parent: Option<String>,
+    contexts: HashMap<i64, Context>,
+}
+
+struct Context {
+    unique_id: String,
+    player: Option<Player>,
+}
+
+#[derive(Clone, Copy)]
+struct Player {
+    playback: MediaPlayback,
+    order: u64,
+}
+
+impl PlayerState {
+    fn target_mut(&mut self, session: Option<&str>) -> Option<&mut Target> {
+        match session {
+            Some(session) => self.frames.get_mut(session),
+            None => Some(&mut self.root),
+        }
+    }
+
+    fn selected(&self) -> Option<(Option<&str>, &str, Player)> {
+        std::iter::once((None, &self.root))
+            .chain(
+                self.frames
+                    .iter()
+                    .map(|(id, target)| (Some(id.as_str()), target)),
+            )
+            .flat_map(|(session, target)| {
+                target.contexts.values().filter_map(move |context| {
+                    Some((session, context.unique_id.as_str(), context.player?))
+                })
+            })
+            .max_by_key(|(_, _, player)| (player.playback.playing, player.order))
+    }
+
+    fn visible(&self) -> Option<(u64, MediaPlayback)> {
+        self.selected()
+            .map(|(_, _, player)| (player.order, player.playback))
+    }
+
+    fn detach(&mut self, parent: Option<&str>, session: &str) {
+        if self
+            .frames
+            .get(session)
+            .is_none_or(|target| target.parent.as_deref() != parent)
+        {
+            return;
+        }
+        let mut detached = vec![session.to_owned()];
+        while let Some(session) = detached.pop() {
+            self.frames.remove(&session);
+            detached.extend(
+                self.frames
+                    .iter()
+                    .filter(|(_, target)| target.parent.as_deref() == Some(&session))
+                    .map(|(id, _)| id.clone()),
+            );
+        }
+    }
+
+    fn runtime_event(&mut self, session: Option<&str>, method: &str, params: &Value) -> Option<()> {
+        match method {
+            "Runtime.executionContextCreated" => {
+                let context = &params["context"];
+                if context["name"].as_str()? == WORLD
+                    && context["auxData"]["isDefault"].as_bool() == Some(false)
+                {
+                    self.target_mut(session)?.contexts.insert(
+                        context["id"].as_i64()?,
+                        Context {
+                            unique_id: context["uniqueId"].as_str()?.to_owned(),
+                            player: None,
+                        },
+                    );
+                }
+            }
+            "Runtime.executionContextDestroyed" => {
+                let id = params["executionContextId"].as_i64()?;
+                let target = self.target_mut(session)?;
+                if let Some(unique) = params["executionContextUniqueId"].as_str()
+                    && target.contexts.get(&id)?.unique_id != unique
+                {
+                    return None;
+                }
+                target.contexts.remove(&id);
+            }
+            "Runtime.executionContextsCleared" => self.target_mut(session)?.contexts.clear(),
+            "Runtime.bindingCalled" => {
+                if params["name"].as_str()? != BINDING {
+                    return None;
+                }
+                let id = params["executionContextId"].as_i64()?;
+                let media: Option<MediaPlayback> =
+                    serde_json::from_str(params["payload"].as_str()?).ok()?;
+                if media.is_some_and(|media| media.volume > 100) {
+                    return None;
+                }
+                let previous = self.target_mut(session)?.contexts.get(&id)?.player;
+                let player = media.map(|playback| {
+                    let order = match previous {
+                        Some(old)
+                            if old.playback.player == playback.player
+                                && (old.playback.playing || !playback.playing) =>
+                        {
+                            old.order
+                        }
+                        _ => {
+                            self.next_order += 1;
+                            self.next_order
+                        }
+                    };
+                    Player { playback, order }
+                });
+                self.target_mut(session)?.contexts.get_mut(&id)?.player = player;
+            }
+            _ => {}
+        }
+        Some(())
+    }
 }
 
 pub(super) struct MediaMonitor {
@@ -34,8 +163,9 @@ impl MediaMonitor {
             &mut observer,
             WORLD,
             BINDING,
-            include_str!("media_playback.js"),
+            SCRIPT,
         )?;
+        attach_frames(browser, None);
         Some(Self {
             state,
             _registration: registration,
@@ -44,10 +174,10 @@ impl MediaMonitor {
 
     pub(super) fn snapshot(&self) -> Option<MediaCard> {
         let state = self.state.borrow();
-        let (id, playback) = state.player?;
+        let (_, document, player) = state.selected()?;
         Some(MediaCard {
-            context: state.contexts.get(&id)?.clone(),
-            playback,
+            context: document.to_owned(),
+            playback: player.playback,
         })
     }
 
@@ -59,37 +189,29 @@ impl MediaMonitor {
         action: MediaAction,
     ) -> Option<()> {
         let state = self.state.borrow();
-        let (context, media) = state.player?;
-        if player != media.player {
+        let (session, selected, current) = state.selected()?;
+        let media = current.playback;
+        if document != selected || player != media.player {
             return None;
         }
-        if state.contexts.get(&context)?.as_str() != document {
-            return None;
-        }
+        let session = session.map(str::to_owned);
         drop(state);
         let (action, value) = match action {
             MediaAction::PlayPause => ("play-pause", 0),
             MediaAction::Seek(second) => ("seek", second.min(media.duration?) as i64),
             MediaAction::VolumeStep(delta) => ("volume", i64::from(delta)),
         };
-        let mut params = cef::dictionary_value_create()?;
-        set_string(&mut params, "uniqueContextId", document);
-        set_string(
-            &mut params,
-            "expression",
-            &format!("globalThis.watraControlMedia({player}, '{action}', {value})"),
-        );
-        params.set_bool(
-            Some(&CefString::from("userGesture")),
-            i32::from(action == "play-pause"),
-        );
-        params.set_bool(Some(&CefString::from("silent")), 1);
-        let id = browser.host()?.execute_dev_tools_method(
-            0,
-            Some(&CefString::from("Runtime.evaluate")),
-            Some(&mut params),
-        );
-        (id != 0).then_some(())
+        send(
+            browser,
+            session.as_deref(),
+            "Runtime.evaluate",
+            json!({
+                "uniqueContextId": document,
+                "expression": format!("globalThis.watraControlMedia({player}, '{action}', {value})"),
+                "userGesture": action == "play-pause",
+                "silent": true
+            }),
+        )
     }
 }
 
@@ -99,93 +221,199 @@ cef::wrap_dev_tools_message_observer! {
         dirty: Rc<Cell<bool>>,
     }
     impl DevToolsMessageObserver {
-        fn on_dev_tools_event(
-            &self,
-            _browser: Option<&mut Browser>,
-            method: Option<&CefString>,
-            params: Option<&[u8]>,
-        ) {
-            let Some(method) = method.map(ToString::to_string) else {
-                return;
-            };
-            if method == "Runtime.executionContextsCleared" {
-                self.reset();
-                return;
+        fn on_dev_tools_message(&self, browser: Option<&mut Browser>, message: Option<&[u8]>) -> i32 {
+            if let (Some(browser), Some(message)) = (browser, message)
+                && message.len() <= 8192
+                && let Ok(event) = serde_json::from_slice::<Value>(message)
+            {
+                self.handle_event(browser, &event);
             }
-            if !matches!(
-                method.as_str(),
-                "Runtime.executionContextCreated" | "Runtime.executionContextDestroyed" | "Runtime.bindingCalled"
-            ) {
-                return;
-            }
-            let Some(value) = params.filter(|params| params.len() <= 8192)
-                .and_then(|params| serde_json::from_slice::<Value>(params).ok()) else {
-                return;
-            };
-            self.handle_event(&method, &value);
+            0
         }
 
         fn on_dev_tools_agent_detached(&self, _browser: Option<&mut Browser>) {
-            self.reset();
+            let mut state = self.state.borrow_mut();
+            if state.visible().is_some() {
+                self.dirty.set(true);
+            }
+            *state = PlayerState::default();
         }
     }
 }
 
 impl MediaObserver {
-    fn handle_event(&self, method: &str, value: &Value) -> Option<()> {
+    fn handle_event(&self, browser: &Browser, event: &Value) -> Option<()> {
+        let method = event["method"].as_str()?;
+        let session = event["sessionId"].as_str();
+        let params = &event["params"];
         let mut state = self.state.borrow_mut();
         match method {
-            "Runtime.executionContextCreated" => {
-                let context = &value["context"];
-                if context["name"].as_str()? == WORLD
-                    && context["auxData"]["isDefault"].as_bool() == Some(false)
-                {
-                    state.contexts.insert(
-                        context["id"].as_i64()?,
-                        context["uniqueId"].as_str()?.to_owned(),
-                    );
-                }
-            }
-            "Runtime.executionContextDestroyed" => {
-                let id = value["executionContextId"].as_i64()?;
-                state.contexts.remove(&id);
-                if state.player.is_some_and(|(context, _)| context == id) {
-                    self.update(&mut state, None);
-                }
-            }
-            "Runtime.bindingCalled" => {
-                let id = value["executionContextId"].as_i64()?;
-                if value["name"].as_str()? != BINDING || !state.contexts.contains_key(&id) {
+            "Target.attachedToTarget"
+                if params["targetInfo"]["type"].as_str() == Some("iframe") =>
+            {
+                state.target_mut(session)?;
+                let child = params["sessionId"].as_str()?;
+                if state.frames.contains_key(child) {
                     return None;
                 }
-                let media: Option<MediaPlayback> =
-                    serde_json::from_str(value["payload"].as_str()?).ok()?;
-                if let Some(media) = media.filter(|media| media.volume <= 100) {
-                    self.update(&mut state, Some((id, media)));
-                } else if media.is_none() && state.player.is_some_and(|(context, _)| context == id)
-                {
-                    self.update(&mut state, None);
-                }
+                state.frames.insert(
+                    child.to_owned(),
+                    Target {
+                        parent: session.map(str::to_owned),
+                        ..Target::default()
+                    },
+                );
+                drop(state);
+                install_frame_binding(browser, child);
+            }
+            "Target.detachedFromTarget" => {
+                let before = state.visible();
+                state.detach(session, params["sessionId"].as_str()?);
+                self.dirty
+                    .set(self.dirty.get() || before != state.visible());
+            }
+            "Runtime.executionContextCreated"
+            | "Runtime.executionContextDestroyed"
+            | "Runtime.executionContextsCleared"
+            | "Runtime.bindingCalled" => {
+                let before = state.visible();
+                state.runtime_event(session, method, params)?;
+                self.dirty
+                    .set(self.dirty.get() || before != state.visible());
             }
             _ => {}
         }
         Some(())
     }
-
-    fn reset(&self) {
-        let mut state = self.state.borrow_mut();
-        state.contexts.clear();
-        self.update(&mut state, None);
-    }
-
-    fn update(&self, state: &mut PlayerState, player: Option<(i64, MediaPlayback)>) {
-        if state.player != player {
-            state.player = player;
-            self.dirty.set(true);
-        }
-    }
 }
 
-fn set_string(params: &mut DictionaryValue, key: &str, value: &str) {
-    params.set_string(Some(&CefString::from(key)), Some(&CefString::from(value)));
+fn install_frame_binding(browser: &Browser, session: &str) {
+    for (method, params) in [
+        ("Page.enable", json!({})),
+        ("Runtime.enable", json!({})),
+        (
+            "Runtime.addBinding",
+            json!({"name": BINDING, "executionContextName": WORLD}),
+        ),
+        (
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({"worldName": WORLD, "runImmediately": true, "source": SCRIPT}),
+        ),
+    ] {
+        send(browser, Some(session), method, params);
+    }
+    attach_frames(browser, Some(session));
+}
+
+fn attach_frames(browser: &Browser, session: Option<&str>) {
+    send(
+        browser,
+        session,
+        "Target.setAutoAttach",
+        json!({
+            "autoAttach": true,
+            "waitForDebuggerOnStart": false,
+            "flatten": true,
+            "filter": [{"type": "iframe"}, {"exclude": true}]
+        }),
+    );
+}
+
+fn send(browser: &Browser, session: Option<&str>, method: &str, params: Value) -> Option<()> {
+    // Flattened frame sessions require the raw message API. Reserve a high ID range
+    // for these messages so CEF's automatic root command IDs remain independent.
+    static NEXT_ID: AtomicU32 = AtomicU32::new(1_000_000_000);
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let mut message = json!({"id": id, "method": method, "params": params});
+    if let Some(session) = session {
+        message["sessionId"] = json!(session);
+    }
+    (browser
+        .host()?
+        .send_dev_tools_message(Some(message.to_string().as_bytes()))
+        != 0)
+        .then_some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn context(state: &mut PlayerState, session: Option<&str>, unique: &str) {
+        state.runtime_event(session, "Runtime.executionContextCreated", &json!({
+            "context": {"id": 1, "uniqueId": unique, "name": WORLD, "auxData": {"isDefault": false}}
+        })).unwrap();
+    }
+
+    fn playback(state: &mut PlayerState, session: Option<&str>, playing: bool, elapsed: u64) {
+        let payload = json!({
+            "player": 1, "playing": playing, "elapsed": elapsed, "duration": 30, "volume": 80
+        });
+        state
+            .runtime_event(
+                session,
+                "Runtime.bindingCalled",
+                &json!({
+                    "name": BINDING, "executionContextId": 1, "payload": payload.to_string()
+                }),
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn selects_playing_document_without_crossing_target_contexts() {
+        let mut state = PlayerState::default();
+        state.frames.insert("frame".into(), Target::default());
+        context(&mut state, None, "main-document");
+        context(&mut state, Some("frame"), "frame-document");
+        playback(&mut state, None, true, 0);
+        playback(&mut state, Some("frame"), true, 0);
+        playback(&mut state, None, true, 1);
+        let (session, unique, _) = state.selected().unwrap();
+        assert_eq!((session, unique), (Some("frame"), "frame-document"));
+
+        playback(&mut state, Some("frame"), false, 2);
+        let (session, unique, player) = state.selected().unwrap();
+        assert_eq!(
+            (session, unique, player.playback.elapsed),
+            (None, "main-document", 1)
+        );
+
+        state
+            .runtime_event(None, "Runtime.executionContextsCleared", &Value::Null)
+            .unwrap();
+        assert_eq!(state.selected().unwrap().1, "frame-document");
+        state.detach(None, "frame");
+        assert!(state.selected().is_none());
+    }
+
+    #[test]
+    fn ignores_old_context_destruction_and_retires_nested_sessions() {
+        let mut state = PlayerState::default();
+        state.frames.insert("frame".into(), Target::default());
+        state.frames.insert(
+            "nested".into(),
+            Target {
+                parent: Some("frame".into()),
+                ..Target::default()
+            },
+        );
+        let nested = Some("nested");
+        context(&mut state, nested, "old-document");
+        context(&mut state, nested, "new-document");
+        playback(&mut state, nested, true, 0);
+        state.runtime_event(
+            nested,
+            "Runtime.executionContextDestroyed",
+            &json!({
+                "executionContextId": 1, "executionContextUniqueId": "old-document"
+            }),
+        );
+        assert_eq!(state.selected().unwrap().1, "new-document");
+        state.detach(None, "nested");
+        assert_eq!(state.selected().unwrap().1, "new-document");
+        state.detach(None, "frame");
+        assert!(state.frames.is_empty());
+        assert!(state.selected().is_none());
+    }
 }
