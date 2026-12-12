@@ -3,6 +3,8 @@ use serde::Deserialize;
 pub(crate) struct MediaCard {
     pub(crate) context: String,
     pub(crate) playback: MediaPlayback,
+    pub(crate) title: Option<String>,
+    pub(crate) artist: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]

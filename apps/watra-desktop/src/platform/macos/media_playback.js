@@ -15,13 +15,18 @@
     function publish() {
         const media = current;
         const finite = value => Number.isFinite(value) && value >= 0;
-        const state = media && media.isConnected ? {
+        const connected = media?.isConnected;
+        const metadata = connected ? navigator.mediaSession?.metadata : null;
+        const label = value => value?.slice(0, 256).toWellFormed() || null;
+        const state = connected ? {
             player,
             playing: !media.paused && !media.ended,
             elapsed: finite(media.currentTime) ? Math.floor(media.currentTime) : 0,
             duration: finite(media.duration) && media.duration >= 1 && media.seekable.length
                 ? Math.floor(media.duration) : null,
             volume: media.muted ? 0 : Math.round(media.volume * 100),
+            title: label(metadata?.title),
+            artist: label(metadata?.artist),
         } : null;
         const payload = JSON.stringify(state);
         if (payload === previous) return;

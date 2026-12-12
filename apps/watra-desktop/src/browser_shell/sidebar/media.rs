@@ -38,7 +38,12 @@ pub(super) fn render(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> Ve
 fn render_card(
     shell: &BrowserShell,
     tab: &super::super::BrowserTab,
-    MediaCard { context, playback }: MediaCard,
+    MediaCard {
+        context,
+        playback,
+        title,
+        artist,
+    }: MediaCard,
     cx: &mut Context<BrowserShell>,
 ) -> Stateful<Div> {
     let player = Player {
@@ -71,8 +76,19 @@ fn render_card(
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .overflow_hidden()
-                .child(tab.title.clone()),
+                .child(title.unwrap_or_else(|| tab.title.clone())),
         )
+        .when_some(artist, |card, artist| {
+            card.child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(rgb(chrome::MUTED))
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .overflow_hidden()
+                    .child(artist),
+            )
+        })
         .child(progress(shell, playback, &player, cx))
         .child(
             div()

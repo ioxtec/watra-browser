@@ -4,6 +4,7 @@ use cef::{
     Browser, DevToolsMessageObserver, ImplBrowser, ImplBrowserHost, ImplDevToolsMessageObserver,
     Registration, WrapDevToolsMessageObserver,
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
@@ -34,10 +35,45 @@ struct Context {
     player: Option<Player>,
 }
 
-#[derive(Clone, Copy)]
 struct Player {
-    playback: MediaPlayback,
+    report: Rc<MediaReport>,
     order: u64,
+}
+
+#[derive(Deserialize, Eq, PartialEq)]
+struct MediaReport {
+    #[serde(flatten)]
+    playback: MediaPlayback,
+    title: Option<String>,
+    artist: Option<String>,
+}
+
+impl MediaReport {
+    fn sanitize_labels(&mut self) {
+        self.title = label(self.title.take(), 120);
+        self.artist = label(self.artist.take(), 80);
+    }
+}
+
+fn label(value: Option<String>, max_chars: usize) -> Option<String> {
+    let value = value?;
+    let text: String = value
+        .trim()
+        .chars()
+        .filter_map(|character| match character {
+            whitespace if whitespace.is_whitespace() => Some(' '),
+            '\u{061c}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}' => None,
+            control if control.is_control() => None,
+            visible => Some(visible),
+        })
+        .take(max_chars)
+        .collect();
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
 impl PlayerState {
@@ -48,7 +84,7 @@ impl PlayerState {
         }
     }
 
-    fn selected(&self) -> Option<(Option<&str>, &str, Player)> {
+    fn selected(&self) -> Option<(Option<&str>, &str, &Player)> {
         std::iter::once((None, &self.root))
             .chain(
                 self.frames
@@ -57,15 +93,19 @@ impl PlayerState {
             )
             .flat_map(|(session, target)| {
                 target.contexts.values().filter_map(move |context| {
-                    Some((session, context.unique_id.as_str(), context.player?))
+                    Some((
+                        session,
+                        context.unique_id.as_str(),
+                        context.player.as_ref()?,
+                    ))
                 })
             })
-            .max_by_key(|(_, _, player)| (player.playback.playing, player.order))
+            .max_by_key(|(_, _, player)| (player.report.playback.playing, player.order))
     }
 
-    fn visible(&self) -> Option<(u64, MediaPlayback)> {
+    fn visible(&self) -> Option<(u64, Rc<MediaReport>)> {
         self.selected()
-            .map(|(_, _, player)| (player.order, player.playback))
+            .map(|(_, _, player)| (player.order, player.report.clone()))
     }
 
     fn detach(&mut self, parent: Option<&str>, session: &str) {
@@ -120,26 +160,39 @@ impl PlayerState {
                     return None;
                 }
                 let id = params["executionContextId"].as_i64()?;
-                let media: Option<MediaPlayback> =
+                let mut report: Option<MediaReport> =
                     serde_json::from_str(params["payload"].as_str()?).ok()?;
-                if media.is_some_and(|media| media.volume > 100) {
-                    return None;
+                if let Some(report) = &mut report {
+                    if report.playback.volume > 100 {
+                        return None;
+                    }
+                    report.sanitize_labels();
                 }
-                let previous = self.target_mut(session)?.contexts.get(&id)?.player;
-                let player = media.map(|playback| {
+                let previous = self
+                    .target_mut(session)?
+                    .contexts
+                    .get(&id)?
+                    .player
+                    .as_ref()
+                    .map(|old| (old.order, old.report.playback));
+                let player = report.map(|report| {
+                    let playback = report.playback;
                     let order = match previous {
-                        Some(old)
-                            if old.playback.player == playback.player
-                                && (old.playback.playing || !playback.playing) =>
+                        Some((order, old))
+                            if old.player == playback.player
+                                && (old.playing || !playback.playing) =>
                         {
-                            old.order
+                            order
                         }
                         _ => {
                             self.next_order += 1;
                             self.next_order
                         }
                     };
-                    Player { playback, order }
+                    Player {
+                        report: Rc::new(report),
+                        order,
+                    }
                 });
                 self.target_mut(session)?.contexts.get_mut(&id)?.player = player;
             }
@@ -177,7 +230,9 @@ impl MediaMonitor {
         let (_, document, player) = state.selected()?;
         Some(MediaCard {
             context: document.to_owned(),
-            playback: player.playback,
+            playback: player.report.playback,
+            title: player.report.title.clone(),
+            artist: player.report.artist.clone(),
         })
     }
 
@@ -190,7 +245,7 @@ impl MediaMonitor {
     ) -> Option<()> {
         let state = self.state.borrow();
         let (session, selected, current) = state.selected()?;
-        let media = current.playback;
+        let media = current.report.playback;
         if document != selected || player != media.player {
             return None;
         }
@@ -375,7 +430,7 @@ mod tests {
         playback(&mut state, Some("frame"), false, 2);
         let (session, unique, player) = state.selected().unwrap();
         assert_eq!(
-            (session, unique, player.playback.elapsed),
+            (session, unique, player.report.playback.elapsed),
             (None, "main-document", 1)
         );
 
