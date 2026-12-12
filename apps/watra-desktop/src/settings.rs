@@ -402,6 +402,20 @@ impl SettingsView {
                     },
                     cx,
                 ))
+                .when(!state.toolbar_layout.hide_navigation, |section| {
+                    section.child(self.tab_toggle(
+                        "settings-navigation-position-toggle",
+                        "settings-navigation-position",
+                        "settings-navigation-position-detail",
+                        state.toolbar_layout.navigation_on_right,
+                        |shell, window| {
+                            let mut layout = shell.toolbar_layout();
+                            layout.navigation_on_right = !layout.navigation_on_right;
+                            shell.set_toolbar_layout(layout, window);
+                        },
+                        cx,
+                    ))
+                })
                 .child(self.tab_toggle(
                     "settings-terminal-button-toggle",
                     "settings-terminal-button",
