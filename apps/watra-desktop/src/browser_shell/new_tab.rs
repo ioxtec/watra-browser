@@ -1,5 +1,4 @@
 use crate::localization::Localization;
-use crate::space_appearance::SpaceTheme;
 
 const URL_PREFIX: &str = "data:text/html;charset=utf-8;watra-new-tab=1,";
 
@@ -68,10 +67,10 @@ p { margin: 0 0 28px; color: #bdb7bc }
 </body>
 </html>"##;
 
-pub(super) fn url(localization: &Localization, theme: SpaceTheme) -> String {
+pub(super) fn url(localization: &Localization, background: u32) -> String {
     // Keep the generated page self-contained while sourcing visible copy from Fluent.
     let html = HTML
-        .replace("{{theme-background}}", &theme.css_background())
+        .replace("{{theme-background}}", &format!("#{background:06x}"))
         .replace("{{new-tab}}", &escape_html(&localization.text("new-tab")))
         .replace(
             "{{new-tab-subtitle}}",
@@ -97,8 +96,8 @@ pub(crate) fn is_new_tab_url(url: &str) -> bool {
     url.starts_with(URL_PREFIX)
 }
 
-pub(crate) fn theme_update_script(theme: SpaceTheme) -> String {
-    let background = theme.css_background();
+pub(crate) fn background_update_script(background: u32) -> String {
+    let background = format!("#{background:06x}");
     // The frame can navigate before CEF runs the script, so check the document again there.
     format!(
         r#"(() => {{
@@ -130,7 +129,7 @@ mod tests {
     #[test]
     fn embeds_the_new_tab_page_as_a_safe_data_url() {
         let localization = Localization::for_locale(LanguageIdentifier::from_str("en-US").unwrap());
-        let page_url = url(&localization, SpaceTheme::Slate);
+        let page_url = url(&localization, SpaceTheme::Slate.background());
 
         assert!(is_new_tab_url(&page_url));
         assert!(page_url.contains("%3C%21doctype%20html%3E"));

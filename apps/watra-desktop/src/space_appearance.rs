@@ -107,17 +107,13 @@ impl SpaceTheme {
             Self::Clay => 0xf6e9e3,
         }
     }
-
-    pub(crate) fn css_background(self) -> String {
-        format!("#{:06x}", self.background())
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
-pub(crate) struct AccentColor(u32);
+pub(crate) struct RgbColor(u32);
 
-impl AccentColor {
+impl RgbColor {
     pub(crate) fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
         let hex = text.strip_prefix('#').unwrap_or(text);
@@ -132,6 +128,14 @@ impl AccentColor {
     }
 }
 
+pub(crate) const DARK_CHROME_DIM: u32 = 0xa09aa2;
+
+fn contrast_ratio(first: u32, second: u32) -> f64 {
+    let first = luminance(first);
+    let second = luminance(second);
+    (first.max(second) + 0.05) / (first.min(second) + 0.05)
+}
+
 fn luminance(color: u32) -> f64 {
     let channel = |shift: u32| {
         let value = f64::from((color >> shift) & 255) / 255.0;
@@ -144,8 +148,24 @@ fn luminance(color: u32) -> f64 {
     0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
 }
 
-fn contrast_ratio(foreground: f64, background: f64) -> f64 {
-    (foreground.max(background) + 0.05) / (foreground.min(background) + 0.05)
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub(crate) struct SpaceBackground(RgbColor);
+
+impl SpaceBackground {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        RgbColor::parse(text).and_then(Self::new)
+    }
+
+    fn new(color: RgbColor) -> Option<Self> {
+        (contrast_ratio(color.rgb(), DARK_CHROME_DIM) >= 4.5).then_some(Self(color))
+    }
+}
+
+fn deserialize_custom_background<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<SpaceBackground>, D::Error> {
+    Ok(Option::<RgbColor>::deserialize(deserializer)?.and_then(SpaceBackground::new))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -182,8 +202,14 @@ pub(crate) struct SpaceAppearance {
     )]
     pub(crate) custom_icon: Option<CustomSpaceIcon>,
     pub(crate) theme: SpaceTheme,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_custom_background",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) custom_background: Option<SpaceBackground>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) custom_accent: Option<AccentColor>,
+    pub(crate) custom_accent: Option<RgbColor>,
 }
 
 impl SpaceAppearance {
@@ -194,28 +220,48 @@ impl SpaceAppearance {
         )
     }
 
+    pub(crate) fn background(self) -> u32 {
+        self.custom_background
+            .map_or_else(|| self.theme.background(), |background| background.0.rgb())
+    }
+
+    pub(crate) fn light_background(self) -> u32 {
+        self.custom_background.map_or_else(
+            || self.theme.light_background(),
+            |background| {
+                let base = background.0.rgb();
+                // A light tint keeps the Space hue and enough contrast for muted text.
+                let channel = |shift: u32| (((base >> shift) & 0xff) + 9 * 255_u32) / 10;
+                (channel(16) << 16) | (channel(8) << 8) | channel(0)
+            },
+        )
+    }
+
+    pub(crate) fn background_hex(self) -> String {
+        format!("#{:06X}", self.background())
+    }
+
     pub(crate) fn accent(self) -> u32 {
         self.custom_accent
-            .map_or(self.theme.accent(), AccentColor::rgb)
+            .map_or(self.theme.accent(), RgbColor::rgb)
     }
 
     pub(crate) fn accent_text(self) -> u32 {
-        self.accent_text_on(self.theme.background())
+        self.accent_text_on(self.background())
     }
 
     pub(crate) fn accent_text_on(self, background: u32) -> u32 {
-        let background = luminance(background);
         let color = self.accent();
-        if contrast_ratio(luminance(color), background) >= 4.5 {
+        if contrast_ratio(color, background) >= 4.5 {
             return color;
         }
 
         let preset = self.theme.accent();
-        if contrast_ratio(luminance(preset), background) >= 4.5 {
+        if contrast_ratio(preset, background) >= 4.5 {
             return preset;
         }
 
-        if contrast_ratio(0., background) >= contrast_ratio(1., background) {
+        if contrast_ratio(0, background) >= contrast_ratio(0xff_ff_ff, background) {
             0x000000
         } else {
             0xffffff
@@ -231,6 +277,7 @@ impl SpaceAppearance {
             icon: SpaceIcon::ALL[index % SpaceIcon::ALL.len()],
             custom_icon: None,
             theme: SpaceTheme::ALL[index % SpaceTheme::ALL.len()],
+            custom_background: None,
             custom_accent: None,
         }
     }
@@ -243,7 +290,7 @@ mod tests {
     #[test]
     fn accent_text_preserves_readable_custom_colors_on_light_surfaces() {
         let appearance = SpaceAppearance {
-            custom_accent: AccentColor::parse("#174F92"),
+            custom_accent: RgbColor::parse("#174F92"),
             ..SpaceAppearance::default()
         };
         assert_eq!(appearance.accent_text_on(0xf6f2ee), 0x174f92);
@@ -255,13 +302,10 @@ mod tests {
             for background in [0xf6f2ee, 0x777777, theme.background()] {
                 let appearance = SpaceAppearance {
                     theme,
-                    custom_accent: Some(AccentColor(background)),
+                    custom_accent: Some(RgbColor(background)),
                     ..SpaceAppearance::default()
                 };
-                let ratio = contrast_ratio(
-                    luminance(appearance.accent_text_on(background)),
-                    luminance(background),
-                );
+                let ratio = contrast_ratio(appearance.accent_text_on(background), background);
                 assert!(ratio >= 4.5, "{theme:?} on #{background:06x}: {ratio}");
             }
         }
@@ -307,7 +351,7 @@ mod tests {
         assert_eq!(legacy.custom_accent, None);
 
         let custom = SpaceAppearance {
-            custom_accent: AccentColor::parse("  #a8D8ff "),
+            custom_accent: RgbColor::parse("  #a8D8ff "),
             ..legacy
         };
         let restored: SpaceAppearance =
@@ -318,12 +362,35 @@ mod tests {
     }
 
     #[test]
+    fn custom_backgrounds_round_trip_and_keep_muted_text_legible() {
+        let appearance = SpaceAppearance {
+            custom_background: SpaceBackground::parse("#142540"),
+            custom_accent: RgbColor::parse("#132631"),
+            ..Default::default()
+        };
+        let mut snapshot = serde_json::to_value(appearance).unwrap();
+        let restored: SpaceAppearance = serde_json::from_value(snapshot.clone()).unwrap();
+        assert_eq!(restored, appearance);
+        assert_eq!(restored.background_hex(), "#142540");
+        assert!(contrast_ratio(restored.background(), DARK_CHROME_DIM) >= 4.5);
+        assert!(contrast_ratio(restored.background(), restored.accent_text()) >= 4.5);
+        assert_eq!(SpaceBackground::parse("#FFFFFF"), None);
+        let light = restored.light_background();
+        assert_ne!(light, restored.theme.light_background());
+        assert!(contrast_ratio(light, crate::chrome_theme::ChromeTone::Light.palette().dim) >= 4.5);
+        assert!(contrast_ratio(light, restored.accent_text_on(light)) >= 4.5);
+        snapshot["custom_background"] = serde_json::json!(0xff_ff_ff);
+        let restored: SpaceAppearance = serde_json::from_value(snapshot).unwrap();
+        assert_eq!(restored.background(), SpaceTheme::Slate.background());
+    }
+
+    #[test]
     fn invalid_hex_is_rejected_and_dark_accents_preserve_foreground_legibility() {
         for value in ["", "#123", "#12345678", "gg1122", "0x123456"] {
-            assert_eq!(AccentColor::parse(value), None);
+            assert_eq!(RgbColor::parse(value), None);
         }
         let appearance = SpaceAppearance {
-            custom_accent: AccentColor::parse("000000"),
+            custom_accent: RgbColor::parse("000000"),
             ..SpaceAppearance::default()
         };
         assert_eq!(appearance.accent_hex(), "#000000");

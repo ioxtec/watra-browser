@@ -82,7 +82,7 @@ impl ChromeTone {
             Self::Dark => ChromePalette {
                 text: 0xf1eded,
                 muted: 0xbdb7bc,
-                dim: 0xa09aa2,
+                dim: crate::space_appearance::DARK_CHROME_DIM,
                 overlay: 0xffffff,
                 line: 0xffffff12,
                 hover: 0xffffff10,

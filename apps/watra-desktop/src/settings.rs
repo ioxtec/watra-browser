@@ -118,6 +118,7 @@ struct BrowserSettingsState {
     appearance_save_failed: bool,
     accent_invalid: bool,
     icon_invalid: bool,
+    background_invalid: bool,
 }
 
 /// Settings only calls existing browser actions; the browser owns persisted state.
@@ -184,6 +185,7 @@ impl SettingsView {
                     appearance_save_failed: shell.space_appearance_save_failed(),
                     accent_invalid: shell.space_accent_invalid(),
                     icon_invalid: shell.space_icon_invalid(),
+                    background_invalid: shell.space_background_invalid(),
                 }
             })
             .unwrap_or_default()
@@ -866,9 +868,11 @@ impl SettingsView {
                     .rounded_full()
                     .bg(rgb(theme.accent()))
                     .cursor_pointer()
-                    .when(theme == state.appearance.theme, |button| {
-                        button.border_2().border_color(rgb(self.palette.text))
-                    })
+                    .when(
+                        theme == state.appearance.theme
+                            && state.appearance.custom_background.is_none(),
+                        |button| button.border_2().border_color(rgb(self.palette.text)),
+                    )
                     .on_click(cx.listener(move |_, _, _, cx| {
                         let _ = browser_window.update(cx, |shell, _, cx| {
                             shell.set_space_theme(&space_id, theme);
@@ -916,6 +920,15 @@ impl SettingsView {
                     .child(self.text("space-color")),
             )
             .child(colors)
+            .child(self.background_control(state, cx))
+            .when(state.background_invalid, |section| {
+                section.child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(0xffb7a9))
+                        .child(self.text("space-background-invalid")),
+                )
+            })
             .child(self.accent_controls(state, cx))
             .when(state.accent_invalid, |section| {
                 section.child(
@@ -927,37 +940,52 @@ impl SettingsView {
             })
     }
 
-    fn accent_controls(&self, state: &BrowserSettingsState, cx: &mut Context<Self>) -> Div {
-        let browser = self.browser_window;
-        let current = state.appearance.accent_hex();
+    fn background_control(&self, state: &BrowserSettingsState, cx: &mut Context<Self>) -> Div {
         let space = state.active_space_id.clone();
-        let reset_space = space.clone();
-        let button = |id| {
-            div()
-                .id(id)
-                .px_3()
-                .py_2()
-                .rounded_md()
-                .cursor_pointer()
-                .bg(rgb(self.palette.control))
-                .hover(|style| style.bg(rgb(self.palette.control_hover)))
-        };
+        let current = state.appearance.background_hex();
         div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap_2()
+            .child(color_swatch(
+                self.palette,
+                state.appearance.background(),
+                current.clone(),
+            ))
             .child(
-                div()
-                    .size(px(18.))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(rgb(self.palette.border))
-                    .bg(rgb(state.appearance.accent())),
+                appearance_button(self.palette, "settings-custom-background")
+                    .child(self.text("space-custom-background"))
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.prompt_for_space_appearance(
+                            &space,
+                            &current,
+                            ("space-custom-background", "space-custom-background-detail"),
+                            BrowserShell::set_space_background,
+                            window,
+                            cx,
+                        );
+                    })),
             )
-            .child(div().text_sm().child(current.clone()))
+    }
+
+    fn accent_controls(&self, state: &BrowserSettingsState, cx: &mut Context<Self>) -> Div {
+        let browser = self.browser_window;
+        let current = state.appearance.accent_hex();
+        let space = state.active_space_id.clone();
+        let reset_space = space.clone();
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(color_swatch(
+                self.palette,
+                state.appearance.accent(),
+                current.clone(),
+            ))
             .child(
-                button("settings-custom-accent")
+                appearance_button(self.palette, "settings-custom-accent")
                     .child(self.text("space-custom-accent"))
                     .on_click(cx.listener(move |view, _, window, cx| {
                         view.prompt_for_space_appearance(
@@ -972,7 +1000,7 @@ impl SettingsView {
             )
             .when(state.appearance.custom_accent.is_some(), |row| {
                 row.child(
-                    button("settings-reset-accent")
+                    appearance_button(self.palette, "settings-reset-accent")
                         .child(self.text("space-reset-accent"))
                         .on_click(cx.listener(move |_, _, _, cx| {
                             let _ = browser.update(cx, |shell, _, cx| {
@@ -983,6 +1011,33 @@ impl SettingsView {
                 )
             })
     }
+}
+
+fn color_swatch(palette: ChromePalette, color: u32, label: String) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .size(px(18.))
+                .rounded_full()
+                .border_1()
+                .border_color(rgb(palette.border))
+                .bg(rgb(color)),
+        )
+        .child(div().text_sm().child(label))
+}
+
+fn appearance_button(palette: ChromePalette, id: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .px_3()
+        .py_2()
+        .rounded_md()
+        .cursor_pointer()
+        .bg(rgb(palette.control))
+        .hover(|style| style.bg(rgb(palette.control_hover)))
 }
 
 impl Render for SettingsView {
