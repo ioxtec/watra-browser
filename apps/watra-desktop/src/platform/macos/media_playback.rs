@@ -1,4 +1,5 @@
 use crate::media_playback::{MediaAction, MediaCard, MediaPlayback};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use cef::rc::Rc as _;
 use cef::{
     Browser, DevToolsMessageObserver, ImplBrowser, ImplBrowserHost, ImplDevToolsMessageObserver,
@@ -10,11 +11,16 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     rc::Rc,
-    sync::atomic::{AtomicU32, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
 };
 
 const WORLD: &str = "watra-media-playback";
 const BINDING: &str = "watraMediaPlayback";
+const ARTWORK_EDGE: u32 = 32;
+const ARTWORK_BYTES: usize = (ARTWORK_EDGE * ARTWORK_EDGE * 4) as usize;
 const SCRIPT: &str = include_str!("media_playback.js");
 
 #[derive(Default)]
@@ -37,6 +43,7 @@ struct Context {
 
 struct Player {
     report: Rc<MediaReport>,
+    artwork: Option<Arc<gpui::RenderImage>>,
     order: u64,
 }
 
@@ -46,6 +53,7 @@ struct MediaReport {
     playback: MediaPlayback,
     title: Option<String>,
     artist: Option<String>,
+    artwork: Option<String>,
 }
 
 impl MediaReport {
@@ -76,6 +84,21 @@ fn label(value: Option<String>, max_chars: usize) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
+fn decode_artwork(value: &str) -> Option<Arc<gpui::RenderImage>> {
+    if value.len() != ARTWORK_BYTES.div_ceil(3) * 4 {
+        return None;
+    }
+    let mut pixels = STANDARD.decode(value).ok()?;
+    if pixels.len() != ARTWORK_BYTES {
+        return None;
+    }
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    let image = image::RgbaImage::from_raw(ARTWORK_EDGE, ARTWORK_EDGE, pixels)?;
+    Some(Arc::new(gpui::RenderImage::new([image::Frame::new(image)])))
+}
+
 impl PlayerState {
     fn target_mut(&mut self, session: Option<&str>) -> Option<&mut Target> {
         match session {
@@ -103,9 +126,14 @@ impl PlayerState {
             .max_by_key(|(_, _, player)| (player.report.playback.playing, player.order))
     }
 
-    fn visible(&self) -> Option<(u64, Rc<MediaReport>)> {
-        self.selected()
-            .map(|(_, _, player)| (player.order, player.report.clone()))
+    fn visible(&self) -> Option<(u64, Rc<MediaReport>, Option<gpui::ImageId>)> {
+        self.selected().map(|(_, _, player)| {
+            (
+                player.order,
+                player.report.clone(),
+                player.artwork.as_ref().map(|image| image.id),
+            )
+        })
     }
 
     fn detach(&mut self, parent: Option<&str>, session: &str) {
@@ -171,26 +199,31 @@ impl PlayerState {
                 let previous = self
                     .target_mut(session)?
                     .contexts
-                    .get(&id)?
+                    .get_mut(&id)?
                     .player
-                    .as_ref()
-                    .map(|old| (old.order, old.report.playback));
-                let player = report.map(|report| {
+                    .take();
+                let player = report.map(|mut report| {
                     let playback = report.playback;
-                    let order = match previous {
-                        Some((order, old))
-                            if old.player == playback.player
-                                && (old.playing || !playback.playing) =>
+                    let order = match previous.as_ref() {
+                        Some(old)
+                            if old.report.playback.player == playback.player
+                                && (old.report.playback.playing || !playback.playing) =>
                         {
-                            order
+                            old.order
                         }
                         _ => {
                             self.next_order += 1;
                             self.next_order
                         }
                     };
+                    let artwork = match report.artwork.take() {
+                        // An omitted field retains the current image. An empty field clears it.
+                        Some(value) => decode_artwork(&value),
+                        None => previous.and_then(|player| player.artwork),
+                    };
                     Player {
                         report: Rc::new(report),
+                        artwork,
                         order,
                     }
                 });
@@ -233,6 +266,7 @@ impl MediaMonitor {
             playback: player.report.playback,
             title: player.report.title.clone(),
             artist: player.report.artist.clone(),
+            artwork: player.artwork.clone(),
         })
     }
 
@@ -278,7 +312,7 @@ cef::wrap_dev_tools_message_observer! {
     impl DevToolsMessageObserver {
         fn on_dev_tools_message(&self, browser: Option<&mut Browser>, message: Option<&[u8]>) -> i32 {
             if let (Some(browser), Some(message)) = (browser, message)
-                && message.len() <= 8192
+                && message.len() <= 12_288
                 && let Ok(event) = serde_json::from_slice::<Value>(message)
             {
                 self.handle_event(browser, &event);

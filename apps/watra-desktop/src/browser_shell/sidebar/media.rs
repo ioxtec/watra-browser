@@ -43,6 +43,7 @@ fn render_card(
         playback,
         title,
         artist,
+        artwork,
     }: MediaCard,
     cx: &mut Context<BrowserShell>,
 ) -> Stateful<Div> {
@@ -72,23 +73,39 @@ fn render_card(
         .text_color(rgb(chrome::TEXT))
         .child(
             div()
-                .text_size(px(12.))
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .overflow_hidden()
-                .child(title.unwrap_or_else(|| tab.title.clone())),
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .when_some(artwork, |header, artwork| {
+                    header.child(img(artwork).size(px(32.)).flex_shrink_0().rounded(px(4.)))
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .overflow_hidden()
+                                .child(title.unwrap_or_else(|| tab.title.clone())),
+                        )
+                        .when_some(artist, |labels, artist| {
+                            labels.child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(chrome::MUTED))
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .overflow_hidden()
+                                    .child(artist),
+                            )
+                        }),
+                ),
         )
-        .when_some(artist, |card, artist| {
-            card.child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(rgb(chrome::MUTED))
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .overflow_hidden()
-                    .child(artist),
-            )
-        })
         .child(progress(shell, playback, &player, cx))
         .child(
             div()

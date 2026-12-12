@@ -1,10 +1,12 @@
 use serde::Deserialize;
+use std::sync::Arc;
 
 pub(crate) struct MediaCard {
     pub(crate) context: String,
     pub(crate) playback: MediaPlayback,
     pub(crate) title: Option<String>,
     pub(crate) artist: Option<String>,
+    pub(crate) artwork: Option<Arc<gpui::RenderImage>>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]

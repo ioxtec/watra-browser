@@ -6307,11 +6307,13 @@ dependencies = [
 name = "watra-desktop"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "block2",
  "cef",
  "cocoa",
  "fluent-bundle",
  "gpui",
+ "image",
  "libc",
  "objc2",
  "objc2-app-kit",

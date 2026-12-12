@@ -12,9 +12,11 @@ default = ["sandbox"]
 sandbox = ["cef/sandbox"]
 
 [dependencies]
+base64 = "0.22"
 cef = "=156.2.0"
 fluent-bundle = "0.16"
 gpui = { version = "=0.2.2", default-features = false, features = ["font-kit", "runtime_shaders"] }
+image = { version = "0.25", default-features = false }
 pulldown-cmark = { version = "0.13", default-features = false }
 raw-window-handle = "0.6"
 rusqlite = { version = "=0.41.1", features = ["bundled"] }

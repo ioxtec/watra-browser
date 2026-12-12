@@ -8,9 +8,46 @@
     let current = null;
     let player = 0;
     let previous = "";
+    let artworkSources = [];
+    let artworkDirty = false;
+    let artworkPixels = null;
+    let publishedArtwork = null;
     const observer = new MutationObserver(() => {
         if (current && !current.isConnected) choose(null);
     });
+
+    function sampleArtwork(metadata) {
+        const sources = (metadata?.artwork || []).slice(0, 8)
+            .map(image => image.src).filter(src => src.length <= 2048);
+        if (!artworkDirty && sources.length === artworkSources.length &&
+            sources.every((src, index) => src === artworkSources[index])) return artworkPixels;
+
+        artworkDirty = false;
+        artworkSources = sources;
+        artworkPixels = null;
+        if (!sources.length) return null;
+        const images = document.images;
+        for (let index = 0; index < Math.min(images.length, 256); index++) {
+            const image = images[index];
+            if (!image.complete || !image.naturalWidth || !sources.includes(image.currentSrc)) continue;
+            try {
+                const canvas = document.createElement("canvas");
+                const edge = 32;
+                const crop = Math.min(image.naturalWidth, image.naturalHeight);
+                canvas.width = canvas.height = edge;
+                const context = canvas.getContext("2d");
+                if (!context) break;
+                context.drawImage(image, (image.naturalWidth - crop) / 2,
+                    (image.naturalHeight - crop) / 2, crop, crop, 0, 0, edge, edge);
+                const pixels = context.getImageData(0, 0, edge, edge).data;
+                artworkPixels = btoa(String.fromCharCode(...pixels));
+                break;
+            } catch (_) {
+                // A cross-origin image without canvas access remains in the document.
+            }
+        }
+        return artworkPixels;
+    }
 
     function publish() {
         const media = current;
@@ -28,10 +65,17 @@
             title: label(metadata?.title),
             artist: label(metadata?.artist),
         } : null;
+        const artwork = sampleArtwork(metadata);
         const payload = JSON.stringify(state);
-        if (payload === previous) return;
+        if (payload === previous && artwork === publishedArtwork) return;
         previous = payload;
-        signal(payload);
+        if (state && artwork !== publishedArtwork) {
+            state.artwork = artwork || "";
+            signal(JSON.stringify(state));
+        } else {
+            signal(payload);
+        }
+        publishedArtwork = artwork;
     }
 
     function choose(media) {
@@ -60,6 +104,13 @@
     for (const type of ["playing", "pause", "ended", "timeupdate", "durationchange", "progress", "volumechange", "emptied"]) {
         document.addEventListener(type, watch, true);
     }
+    document.addEventListener("load", event => {
+        if (event.isTrusted && current && event.target instanceof HTMLImageElement &&
+            artworkSources.includes(event.target.currentSrc)) {
+            artworkDirty = true;
+            publish();
+        }
+    }, true);
     addEventListener("pagehide", event => {
         if (event.isTrusted) choose(null);
     });
