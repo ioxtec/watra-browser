@@ -34,7 +34,7 @@ pub(in crate::browser_shell::sidebar) fn render(
         .rounded(px(9.))
         .border_1()
         .border_color(rgb(palette.border))
-        .bg(rgb(palette.panel))
+        .bg(shell.menu_background(palette.panel))
         .shadow_lg()
         .text_sm();
     let (heading, options) = menu_options(shell, shell.tab_group_menu.as_ref()?)?;

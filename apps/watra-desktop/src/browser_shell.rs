@@ -199,6 +199,7 @@ pub(crate) struct BrowserShell {
     color_scheme: ColorScheme,
     page_darkening: crate::page_darkening::PageDarkening,
     chrome_tone: ChromeTone,
+    translucent_menus: bool,
     roomy_tabs: bool,
     toolbar_layout: ToolbarLayout,
     chrome_backdrop: crate::window_chrome::ChromeBackdrop,
@@ -324,6 +325,7 @@ impl BrowserShell {
             color_scheme: saved.color_scheme,
             page_darkening: saved.page_darkening.clone(),
             chrome_tone: ChromeTone::default(),
+            translucent_menus: saved.translucent_menus,
             roomy_tabs: saved.roomy_tabs,
             toolbar_layout: saved.toolbar_layout,
             chrome_backdrop: Default::default(),
@@ -1825,6 +1827,7 @@ impl BrowserShell {
             translucent_chrome: self.translucent_chrome,
             color_scheme: self.color_scheme,
             page_darkening: self.page_darkening.clone(),
+            translucent_menus: self.translucent_menus,
             roomy_tabs: self.roomy_tabs,
             toolbar_layout: self.toolbar_layout,
             active_space_id: self.space_id.clone(),
@@ -1929,6 +1932,17 @@ impl BrowserShell {
         self.set_chrome_appearance(!self.translucent_chrome, self.roomy_tabs);
     }
 
+    pub(crate) fn translucent_menus(&self) -> bool {
+        self.translucent_menus
+    }
+
+    pub(crate) fn toggle_translucent_menus(&mut self) {
+        self.translucent_menus = !self.translucent_menus;
+        if !self.save_chrome_appearance(Self::saved_session) {
+            self.translucent_menus = !self.translucent_menus;
+        }
+    }
+
     pub(crate) fn roomy_tabs(&self) -> bool {
         self.roomy_tabs
     }
@@ -1964,6 +1978,7 @@ impl BrowserShell {
             && self.sidebar_width.round() as u16 == crate::session_store::default_sidebar_width()
             && !self.top_tabs
             && !self.translucent_chrome
+            && !self.translucent_menus
             && !self.roomy_tabs
             && self.toolbar_layout == ToolbarLayout::default()
     }
@@ -1979,6 +1994,7 @@ impl BrowserShell {
             sidebar_width,
             top_tabs: false,
             translucent_chrome: false,
+            translucent_menus: false,
             roomy_tabs: false,
             toolbar_layout,
             ..shell.saved_session()
@@ -1994,6 +2010,7 @@ impl BrowserShell {
         self.tab_group_menu = None;
         self.tab_strip = Default::default();
         self.translucent_chrome = false;
+        self.translucent_menus = false;
         self.roomy_tabs = false;
         self.toolbar_layout = toolbar_layout;
         self.set_address_hovered(false);
@@ -2019,7 +2036,12 @@ impl BrowserShell {
     }
 
     pub(crate) fn chrome_backdrop_needs_refresh(&self) -> bool {
-        self.chrome_backdrop.needs_refresh(self.translucent_chrome)
+        self.chrome_backdrop
+            .needs_refresh(self.translucent_chrome, self.translucent_menus)
+    }
+
+    fn menu_background(&self, color: u32) -> Hsla {
+        chrome::tint(color, self.chrome_backdrop.menu_opacity())
     }
 
     pub(crate) fn poll_downloads(&mut self, window: &Window) -> bool {
@@ -2054,9 +2076,12 @@ impl Render for BrowserShell {
         let viewport_width = f32::from(window.viewport_size().width);
         let sidebar_width = self.visible_sidebar_width(viewport_width);
         let layout = self.chrome_layout(viewport_width, sidebar_width);
-        let translucent =
-            self.chrome_backdrop
-                .update(window, self.translucent_chrome, self.chrome_tone);
+        let translucent = self.chrome_backdrop.update(
+            window,
+            self.translucent_chrome,
+            self.translucent_menus,
+            self.chrome_tone,
+        );
         let opacity = if translucent { 0.88 } else { 1. };
         div()
             .id("browser-shell")

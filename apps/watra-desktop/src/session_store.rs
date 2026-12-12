@@ -57,6 +57,8 @@ pub(crate) struct SavedSession {
     #[serde(default)]
     pub(crate) page_darkening: crate::page_darkening::PageDarkening,
     #[serde(default)]
+    pub(crate) translucent_menus: bool,
+    #[serde(default)]
     pub(crate) roomy_tabs: bool,
     #[serde(default, rename = "toolbar_visibility")]
     pub(crate) toolbar_layout: ToolbarLayout,
@@ -139,6 +141,7 @@ impl SavedSession {
             translucent_chrome: false,
             color_scheme: Default::default(),
             page_darkening: Default::default(),
+            translucent_menus: false,
             roomy_tabs: false,
             toolbar_layout: ToolbarLayout::default(),
             active_space_id: space_id.clone(),
@@ -718,6 +721,7 @@ mod tests {
             .unwrap()
             .remove("automatic_picture_in_picture");
         legacy.as_object_mut().unwrap().remove("translucent_chrome");
+        legacy.as_object_mut().unwrap().remove("translucent_menus");
         legacy.as_object_mut().unwrap().remove("roomy_tabs");
         legacy.as_object_mut().unwrap().remove("color_scheme");
         legacy.as_object_mut().unwrap().remove("page_darkening");
@@ -729,6 +733,7 @@ mod tests {
         assert!(!restored.top_tabs);
         assert!(!restored.automatic_picture_in_picture);
         assert!(!restored.translucent_chrome);
+        assert!(!restored.translucent_menus);
         assert!(!restored.roomy_tabs);
         assert_eq!(
             restored.color_scheme,
@@ -743,6 +748,7 @@ mod tests {
         session.top_tabs = true;
         session.automatic_picture_in_picture = true;
         session.translucent_chrome = true;
+        session.translucent_menus = true;
         session.roomy_tabs = true;
         session.color_scheme = crate::chrome_theme::ColorScheme::Light;
         session.page_darkening.enabled = true;
@@ -761,6 +767,7 @@ mod tests {
         assert!(restored.top_tabs);
         assert!(restored.automatic_picture_in_picture);
         assert!(restored.translucent_chrome);
+        assert!(restored.translucent_menus);
         assert!(restored.roomy_tabs);
         assert_eq!(
             restored.color_scheme,

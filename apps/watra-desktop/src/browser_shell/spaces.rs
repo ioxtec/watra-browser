@@ -152,7 +152,7 @@ pub(super) fn picker(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
         .rounded(px(13.))
         .border_1()
         .border_color(rgb(palette.border))
-        .bg(rgb(palette.panel))
+        .bg(shell.menu_background(palette.panel))
         .shadow_lg()
         .flex()
         .flex_col()

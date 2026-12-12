@@ -97,6 +97,7 @@ struct BrowserSettingsState {
     page_darkening: crate::page_darkening::PageDarkening,
     page_darkening_host: Option<String>,
     palette: ChromePalette,
+    translucent_menus: bool,
     roomy_tabs: bool,
     toolbar_layout: ToolbarLayout,
     can_reset_browser_layout: bool,
@@ -161,6 +162,7 @@ impl SettingsView {
                         .as_deref()
                         .and_then(crate::page_darkening::hostname),
                     palette: shell.chrome(),
+                    translucent_menus: shell.translucent_menus(),
                     roomy_tabs: shell.roomy_tabs(),
                     toolbar_layout: shell.toolbar_layout(),
                     can_reset_browser_layout: !shell.browser_layout_is_default(),
@@ -562,6 +564,14 @@ impl SettingsView {
                     "settings-translucent-chrome-detail",
                     state.translucent_chrome,
                     |shell, _| shell.toggle_translucent_chrome(),
+                    cx,
+                ))
+                .child(self.tab_toggle(
+                    "settings-translucent-menus-toggle",
+                    "settings-translucent-menus",
+                    "settings-translucent-menus-detail",
+                    state.translucent_menus,
+                    |shell, _| shell.toggle_translucent_menus(),
                     cx,
                 ))
                 .child(self.tab_toggle(

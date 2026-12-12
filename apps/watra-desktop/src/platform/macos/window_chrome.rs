@@ -31,6 +31,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 pub(crate) struct ChromeBackdrop {
     effect: Option<Retained<NSVisualEffectView>>,
     tone: ChromeTone,
+    translucent_menus: bool,
 }
 
 impl ChromeBackdrop {
@@ -39,12 +40,25 @@ impl ChromeBackdrop {
             && !NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceTransparency()
     }
 
-    pub(crate) fn needs_refresh(&self, translucent: bool) -> bool {
-        Self::should_show(translucent) != self.effect.is_some()
+    pub(crate) fn needs_refresh(&self, chrome: bool, menus: bool) -> bool {
+        let allowed = Self::should_show(chrome || menus);
+        (chrome && allowed) != self.effect.is_some() || (menus && allowed) != self.translucent_menus
     }
 
-    pub(crate) fn update(&mut self, window: &Window, translucent: bool, tone: ChromeTone) -> bool {
-        let enabled = Self::should_show(translucent);
+    pub(crate) fn menu_opacity(&self) -> f32 {
+        if self.translucent_menus { 0.92 } else { 1. }
+    }
+
+    pub(crate) fn update(
+        &mut self,
+        window: &Window,
+        chrome: bool,
+        menus: bool,
+        tone: ChromeTone,
+    ) -> bool {
+        let allowed = Self::should_show(chrome || menus);
+        self.translucent_menus = menus && allowed;
+        let enabled = chrome && allowed;
         if let Some(effect) = &self.effect
             && self.tone != tone
         {
