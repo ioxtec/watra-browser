@@ -74,7 +74,7 @@ impl BrowserShell {
         let destination = self.tabs[index]
             .restored_url
             .clone()
-            .unwrap_or_else(|| new_tab::url(&self.localization, self.appearance.theme));
+            .unwrap_or_else(|| new_tab::url(&self.localization, self.appearance.background()));
         if let Some(engine) = self.renderer.create_tab(
             handle.as_raw(),
             self.renderer_layout(window),

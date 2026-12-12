@@ -18,7 +18,6 @@ use crate::{
     renderer_host::TabSuspension,
     renderer_host::{InitialPage, PeekEvent, RendererHost, RendererLayout, TerminalPresentation},
     session_store::{ScrollPosition, SessionStore},
-    space_appearance::SpaceTheme,
 };
 use ::cef::{
     Browser, CefString, ImplBrowser, ImplBrowserHost, ImplCookieManager, ImplFrame,
@@ -1086,8 +1085,8 @@ impl RendererHost for CefRendererHost {
         self.context_retry_after.remove(space_id);
     }
 
-    fn update_new_tab_theme(&self, space_id: &str, theme: SpaceTheme) {
-        let script = CefString::from(new_tab::theme_update_script(theme).as_str());
+    fn update_new_tab_background(&self, space_id: &str, background: u32) {
+        let script = CefString::from(new_tab::background_update_script(background).as_str());
         for tab in self.tabs.iter().filter(|tab| tab.space_id == space_id) {
             if let Some(frame) = tab.browser.main_frame()
                 && new_tab::is_new_tab_url(&CefString::from(&frame.url()).to_string())

@@ -228,7 +228,7 @@ fn page_surface(shell: &BrowserShell, tab_id: u64, cx: &mut Context<BrowserShell
     div()
         .h_full()
         .rounded(px(PAGE_RADIUS))
-        .bg(rgb(shell.appearance.theme.background()))
+        .bg(rgb(shell.appearance.background()))
         .border_1()
         .border_color(rgba(chrome::LINE))
         .shadow_md()

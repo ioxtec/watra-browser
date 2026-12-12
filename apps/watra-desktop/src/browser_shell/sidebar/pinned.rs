@@ -94,7 +94,7 @@ pub(super) fn render(
                         .right(px(1.))
                         .bottom(px(1.))
                         .size(px(19.))
-                        .bg(rgb(shell.appearance.theme.background())),
+                        .bg(rgb(shell.appearance.background())),
                 )
             })
             .when(active, |tile| {

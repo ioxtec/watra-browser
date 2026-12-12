@@ -39,7 +39,9 @@ use crate::{
         MAX_SIDEBAR_WIDTH, MAX_TABS_PER_SPACE, MIN_SIDEBAR_WIDTH, SavedClosedTab, SavedSession,
         SavedSpace, SavedTab, SavedTabGroup, ScrollPosition, SessionPersistence,
     },
-    space_appearance::{AccentColor, CustomSpaceIcon, SpaceAppearance, SpaceIcon, SpaceTheme},
+    space_appearance::{
+        CustomSpaceIcon, RgbColor, SpaceAppearance, SpaceBackground, SpaceIcon, SpaceTheme,
+    },
     split_view::SplitView,
 };
 use gpui::{prelude::*, *};
@@ -499,10 +501,9 @@ impl BrowserShell {
                 &self.space_id,
                 self.active_tab,
                 InitialPage {
-                    url: &tab
-                        .restored_url
-                        .clone()
-                        .unwrap_or_else(|| new_tab::url(&self.localization, self.appearance.theme)),
+                    url: &tab.restored_url.clone().unwrap_or_else(|| {
+                        new_tab::url(&self.localization, self.appearance.background())
+                    }),
                     scroll_position: tab.restored_scroll,
                 },
                 &self.address_editor_url,
@@ -1010,15 +1011,45 @@ impl BrowserShell {
     }
 
     pub(crate) fn set_space_theme(&mut self, space_id: &str, theme: SpaceTheme) {
+        if space_id == self.space_id && self.space_background_invalid() {
+            self.session_save_error = None;
+        }
         if self.set_space_appearance(
             space_id,
             SpaceAppearance {
                 theme,
+                custom_background: None,
                 ..self.appearance
             },
         ) {
-            self.renderer.update_new_tab_theme(space_id, theme);
+            self.renderer
+                .update_new_tab_background(space_id, self.appearance.background());
         }
+    }
+
+    pub(crate) fn set_space_background(&mut self, space_id: &str, value: &str) {
+        if space_id != self.space_id {
+            return;
+        }
+        let Some(background) = SpaceBackground::parse(value) else {
+            self.session_save_error = Some("space-background-invalid");
+            return;
+        };
+        self.session_save_error = None;
+        if self.set_space_appearance(
+            space_id,
+            SpaceAppearance {
+                custom_background: Some(background),
+                ..self.appearance
+            },
+        ) {
+            self.renderer
+                .update_new_tab_background(space_id, self.appearance.background());
+        }
+    }
+
+    pub(crate) fn space_background_invalid(&self) -> bool {
+        self.session_save_error == Some("space-background-invalid")
     }
 
     pub(crate) fn set_space_accent(&mut self, space_id: &str, value: Option<&str>) {
@@ -1027,7 +1058,7 @@ impl BrowserShell {
         }
         let custom_accent = match value {
             Some(value) => {
-                let Some(color) = AccentColor::parse(value) else {
+                let Some(color) = RgbColor::parse(value) else {
                     self.session_save_error = Some("space-accent-invalid");
                     return;
                 };
@@ -1176,7 +1207,7 @@ impl BrowserShell {
                 .unwrap_or_else(|| {
                     new_tab::url(
                         &self.localization,
-                        self.inactive_spaces[index].appearance.theme,
+                        self.inactive_spaces[index].appearance.background(),
                     )
                 });
             let Some(engine) = self.renderer.create_tab(
@@ -1444,7 +1475,7 @@ impl BrowserShell {
             let initial_url = self.tabs[next_index]
                 .restored_url
                 .clone()
-                .unwrap_or_else(|| new_tab::url(&self.localization, self.appearance.theme));
+                .unwrap_or_else(|| new_tab::url(&self.localization, self.appearance.background()));
             let Some(engine) = self.renderer.create_tab(
                 handle.as_raw(),
                 self.renderer_layout(window),
@@ -1827,7 +1858,7 @@ impl Render for BrowserShell {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(self.appearance.theme.background()))
+            .bg(rgb(self.appearance.background()))
             .text_size(px(15.))
             .text_color(rgb(chrome::TEXT))
             .when(self.peek.is_some(), |shell| {

@@ -2,7 +2,7 @@ use gpui::{prelude::*, *};
 
 pub(super) const TEXT: u32 = 0xf1eded;
 pub(super) const MUTED: u32 = 0xbdb7bc;
-pub(super) const DIM: u32 = 0xa09aa2;
+pub(super) const DIM: u32 = crate::space_appearance::DARK_CHROME_DIM;
 pub(super) const LINE: u32 = 0xffffff12;
 pub(super) const HOVER: u32 = 0xffffff10;
 pub(super) const PRESSED: u32 = 0xffffff20;

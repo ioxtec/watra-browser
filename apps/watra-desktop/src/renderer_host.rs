@@ -1,7 +1,6 @@
 use crate::downloads::{DownloadId, DownloadRow};
 use crate::{
-    address_suggestions::AddressCandidate, session_store::ScrollPosition,
-    space_appearance::SpaceTheme, split_view::SplitView,
+    address_suggestions::AddressCandidate, session_store::ScrollPosition, split_view::SplitView,
 };
 use gpui::{App, Window};
 use raw_window_handle::RawWindowHandle;
@@ -96,7 +95,7 @@ pub(crate) trait RendererHost {
     fn cancel_download(&self, space: &str, id: DownloadId);
     fn poll_downloads(&mut self, window: &Window) -> bool;
     fn release_space(&mut self, space_id: &str);
-    fn update_new_tab_theme(&self, space_id: &str, theme: SpaceTheme);
+    fn update_new_tab_background(&self, space_id: &str, background: u32);
     fn space_storage_unavailable(&self, space_id: &str) -> bool;
     fn checkpoint_cookies(&self);
     fn sample_page_scroll(&self);

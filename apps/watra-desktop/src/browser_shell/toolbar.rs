@@ -226,7 +226,7 @@ fn space_switcher(
                 .items_center()
                 .justify_center()
                 .text_size(px(17.))
-                .text_color(rgb(appearance.accent()))
+                .text_color(rgb(appearance.accent_text()))
                 .tooltip(move |_, cx| cx.new(|_| Tooltip(active_name.clone())).into())
                 .child(appearance.icon_glyph()),
         )

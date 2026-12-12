@@ -122,7 +122,11 @@ pub(super) fn picker(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
         .custom_icon
         .is_none()
         .then_some(shell.appearance.icon);
-    let selected_theme = shell.appearance.theme;
+    let selected_theme = shell
+        .appearance
+        .custom_background
+        .is_none()
+        .then_some(shell.appearance.theme);
     let heading = shell.localization.text("space-appearance");
     let icon_heading = shell.localization.text("space-icon");
     let color_heading = shell.localization.text("space-color");
@@ -228,7 +232,7 @@ pub(super) fn picker(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
                         .rounded_full()
                         .bg(rgb(theme.accent()))
                         .cursor_pointer()
-                        .when(theme == selected_theme, |button| {
+                        .when(Some(theme) == selected_theme, |button| {
                             button.border_2().border_color(rgb(0xffffff))
                         })
                         .on_mouse_down(

@@ -176,7 +176,7 @@ pub(super) fn render(
                     .rounded_lg()
                     .border_1()
                     .border_color(rgba(chrome::LINE))
-                    .bg(rgb(shell.appearance.theme.background()))
+                    .bg(rgb(shell.appearance.background()))
                     .shadow_lg()
                     .p_3()
                     .text_sm()
