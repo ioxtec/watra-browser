@@ -31,6 +31,8 @@ pub(crate) const SPACE_SWITCHER_ARROW_WIDTH: f32 = 26.;
 pub(crate) const SPACE_SWITCHER_WIDTH: f32 = 2. * SPACE_SWITCHER_ARROW_WIDTH + CONTROL_SIZE;
 const TOOLBAR_SECTION_GAP: f32 = 12.;
 const NAV_MIN_LEFT: f32 = 128.;
+const NAV_GROUP_WIDTH: f32 = 3. * CONTROL_SIZE + 2. * CONTROL_GAP;
+const NAV_LEADING_GAP: f32 = CONTROL_GAP + 10.;
 
 #[derive(Clone, Copy)]
 pub(crate) struct HorizontalBounds {
@@ -48,6 +50,7 @@ impl HorizontalBounds {
 #[serde(default)]
 pub(crate) struct ToolbarLayout {
     pub(crate) hide_navigation: bool,
+    pub(crate) navigation_on_right: bool,
     pub(crate) hide_terminal: bool,
     pub(crate) address_alignment: AddressAlignment,
 }
@@ -88,15 +91,26 @@ impl ChromeLayout {
     ) -> Self {
         let page = page_bounds(viewport_width, sidebar_width);
         let navigation_start = (page.left + PAGE_INSET).max(NAV_MIN_LEFT);
-        let navigation_left = (!options.hide_navigation).then_some(navigation_start);
         let menu_left = viewport_width - PAGE_INSET - PAGE_INSET - CONTROL_SIZE;
         let terminal_left = (!options.hide_terminal).then_some(menu_left - CONTROL_STEP);
         let right_controls_start = terminal_left.unwrap_or(menu_left);
         let space_switcher_left = show_space_switcher
             .then_some(right_controls_start - TOOLBAR_SECTION_GAP - SPACE_SWITCHER_WIDTH);
-        let min_left =
-            navigation_left.map_or(navigation_start, |left| left + 3. * CONTROL_STEP + 10.);
-        let max_right = space_switcher_left.unwrap_or(right_controls_start) - TOOLBAR_SECTION_GAP;
+        let trailing_start = space_switcher_left.unwrap_or(right_controls_start);
+        let (leading_navigation, trailing_navigation) = if options.hide_navigation {
+            (None, None)
+        } else if options.navigation_on_right {
+            (
+                None,
+                Some(trailing_start - TOOLBAR_SECTION_GAP - NAV_GROUP_WIDTH),
+            )
+        } else {
+            (Some(navigation_start), None)
+        };
+        let min_left = leading_navigation.map_or(navigation_start, |left| {
+            left + NAV_GROUP_WIDTH + NAV_LEADING_GAP
+        });
+        let max_right = trailing_navigation.unwrap_or(trailing_start) - TOOLBAR_SECTION_GAP;
         let width = (page.width * 0.54)
             .clamp(240., 520.)
             .min((max_right - min_left).max(1.));
@@ -111,7 +125,7 @@ impl ChromeLayout {
         };
         let bar = HorizontalBounds { left, width };
         Self {
-            navigation_left,
+            navigation_left: leading_navigation.or(trailing_navigation),
             terminal_left,
             menu_left,
             space_switcher_left,
@@ -247,40 +261,45 @@ mod tests {
     }
 
     #[test]
-    fn all_address_alignments_fit_beside_visible_controls() {
-        for viewport in [760., 1100., 1800.] {
-            for sidebar in [0., 42., 240., 360.] {
-                for collapsed_switcher in [false, true] {
-                    for hide_terminal in [false, true] {
-                        for hide_navigation in [false, true] {
-                            for address_alignment in [
-                                AddressAlignment::Left,
-                                AddressAlignment::Center,
-                                AddressAlignment::Right,
-                            ] {
-                                let layout = ChromeLayout::new(
-                                    viewport,
-                                    sidebar,
-                                    collapsed_switcher,
-                                    ToolbarLayout {
-                                        address_alignment,
-                                        hide_navigation,
-                                        hide_terminal,
-                                    },
-                                );
-                                if let Some(nav) = layout.navigation_left {
-                                    assert!(nav + 3. * CONTROL_STEP < layout.bar.left);
-                                }
-                                let next_control = layout
-                                    .space_switcher_left
-                                    .or(layout.terminal_left)
-                                    .unwrap_or(layout.menu_left);
-                                assert!(layout.bar.right() < next_control);
-                                let expanded = layout.editor(1., 0).horizontal;
-                                assert!(expanded.left >= PAGE_INSET);
-                                assert!(expanded.right() <= viewport - PAGE_INSET);
+    fn address_and_navigation_fit_beside_visible_controls() {
+        let visibility = [(false, false), (false, true), (true, false), (true, true)];
+        let alignments = [
+            AddressAlignment::Left,
+            AddressAlignment::Center,
+            AddressAlignment::Right,
+        ];
+        for (viewport, sidebar) in [(760., 0.), (760., 360.), (1100., 42.), (1800., 240.)] {
+            for (show_switcher, hide_terminal) in visibility {
+                for (navigation_on_right, hide_navigation) in visibility {
+                    for address_alignment in alignments {
+                        let layout = ChromeLayout::new(
+                            viewport,
+                            sidebar,
+                            show_switcher,
+                            ToolbarLayout {
+                                address_alignment,
+                                hide_navigation,
+                                navigation_on_right,
+                                hide_terminal,
+                            },
+                        );
+                        let trailing = layout
+                            .space_switcher_left
+                            .or(layout.terminal_left)
+                            .unwrap_or(layout.menu_left);
+                        assert_eq!(layout.navigation_left.is_none(), hide_navigation);
+                        assert!(layout.bar.right() < trailing);
+                        if let Some(nav) = layout.navigation_left {
+                            if navigation_on_right {
+                                assert!(layout.bar.right() < nav);
+                                assert!(nav + NAV_GROUP_WIDTH < trailing);
+                            } else {
+                                assert!(nav + NAV_GROUP_WIDTH < layout.bar.left);
                             }
                         }
+                        let expanded = layout.editor(1., 0).horizontal;
+                        assert!(expanded.left >= PAGE_INSET);
+                        assert!(expanded.right() <= viewport - PAGE_INSET);
                     }
                 }
             }

@@ -751,6 +751,7 @@ mod tests {
             .exceptions
             .insert("example.test".into());
         session.toolbar_layout.hide_navigation = true;
+        session.toolbar_layout.navigation_on_right = true;
         session.toolbar_layout.address_alignment = crate::address_layout::AddressAlignment::Right;
         let restored: SavedSession =
             serde_json::from_str(&serde_json::to_string(&session).unwrap()).unwrap();
