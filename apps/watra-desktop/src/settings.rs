@@ -92,6 +92,7 @@ impl Section {
 struct BrowserSettingsState {
     sidebar_open: bool,
     translucent_chrome: bool,
+    translucent_menus: bool,
     roomy_tabs: bool,
     toolbar_layout: ToolbarLayout,
     chrome_appearance_save_failed: bool,
@@ -144,6 +145,7 @@ impl SettingsView {
                 BrowserSettingsState {
                     sidebar_open: shell.sidebar_open(),
                     translucent_chrome: shell.translucent_chrome(),
+                    translucent_menus: shell.translucent_menus(),
                     roomy_tabs: shell.roomy_tabs(),
                     toolbar_layout: shell.toolbar_layout(),
                     chrome_appearance_save_failed: shell.chrome_appearance_save_failed(),
@@ -380,6 +382,14 @@ impl SettingsView {
                     "settings-translucent-chrome-detail",
                     state.translucent_chrome,
                     |shell, _| shell.toggle_translucent_chrome(),
+                    cx,
+                ))
+                .child(self.tab_toggle(
+                    "settings-translucent-menus-toggle",
+                    "settings-translucent-menus",
+                    "settings-translucent-menus-detail",
+                    state.translucent_menus,
+                    |shell, _| shell.toggle_translucent_menus(),
                     cx,
                 ))
                 .child(self.tab_toggle(

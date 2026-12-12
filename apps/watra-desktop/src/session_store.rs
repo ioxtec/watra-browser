@@ -53,6 +53,8 @@ pub(crate) struct SavedSession {
     #[serde(default)]
     pub(crate) translucent_chrome: bool,
     #[serde(default)]
+    pub(crate) translucent_menus: bool,
+    #[serde(default)]
     pub(crate) roomy_tabs: bool,
     #[serde(default, rename = "toolbar_visibility")]
     pub(crate) toolbar_layout: ToolbarLayout,
@@ -133,6 +135,7 @@ impl SavedSession {
             top_tabs: false,
             automatic_picture_in_picture: false,
             translucent_chrome: false,
+            translucent_menus: false,
             roomy_tabs: false,
             toolbar_layout: ToolbarLayout::default(),
             active_space_id: space_id.clone(),
@@ -712,6 +715,7 @@ mod tests {
             .unwrap()
             .remove("automatic_picture_in_picture");
         legacy.as_object_mut().unwrap().remove("translucent_chrome");
+        legacy.as_object_mut().unwrap().remove("translucent_menus");
         legacy.as_object_mut().unwrap().remove("roomy_tabs");
         legacy.as_object_mut().unwrap().remove("toolbar_visibility");
         let restored: SavedSession = serde_json::from_value(legacy).unwrap();
@@ -721,6 +725,7 @@ mod tests {
         assert!(!restored.top_tabs);
         assert!(!restored.automatic_picture_in_picture);
         assert!(!restored.translucent_chrome);
+        assert!(!restored.translucent_menus);
         assert!(!restored.roomy_tabs);
         assert_eq!(restored.toolbar_layout, ToolbarLayout::default());
 
@@ -730,6 +735,7 @@ mod tests {
         session.top_tabs = true;
         session.automatic_picture_in_picture = true;
         session.translucent_chrome = true;
+        session.translucent_menus = true;
         session.roomy_tabs = true;
         session.toolbar_layout.hide_navigation = true;
         session.toolbar_layout.navigation_on_right = true;
@@ -742,6 +748,7 @@ mod tests {
         assert!(restored.top_tabs);
         assert!(restored.automatic_picture_in_picture);
         assert!(restored.translucent_chrome);
+        assert!(restored.translucent_menus);
         assert!(restored.roomy_tabs);
         assert_eq!(restored.toolbar_layout, session.toolbar_layout);
     }

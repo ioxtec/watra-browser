@@ -193,6 +193,7 @@ pub(crate) struct BrowserShell {
     focus_mode: bool,
     automatic_picture_in_picture: bool,
     translucent_chrome: bool,
+    translucent_menus: bool,
     roomy_tabs: bool,
     toolbar_layout: ToolbarLayout,
     chrome_backdrop: crate::window_chrome::ChromeBackdrop,
@@ -314,6 +315,7 @@ impl BrowserShell {
             focus_mode: false,
             automatic_picture_in_picture: saved.automatic_picture_in_picture,
             translucent_chrome: saved.translucent_chrome,
+            translucent_menus: saved.translucent_menus,
             roomy_tabs: saved.roomy_tabs,
             toolbar_layout: saved.toolbar_layout,
             chrome_backdrop: Default::default(),
@@ -1757,6 +1759,7 @@ impl BrowserShell {
             top_tabs: self.top_tabs,
             automatic_picture_in_picture: self.automatic_picture_in_picture,
             translucent_chrome: self.translucent_chrome,
+            translucent_menus: self.translucent_menus,
             roomy_tabs: self.roomy_tabs,
             toolbar_layout: self.toolbar_layout,
             active_space_id: self.space_id.clone(),
@@ -1787,6 +1790,17 @@ impl BrowserShell {
 
     pub(crate) fn toggle_translucent_chrome(&mut self) {
         self.set_chrome_appearance(!self.translucent_chrome, self.roomy_tabs);
+    }
+
+    pub(crate) fn translucent_menus(&self) -> bool {
+        self.translucent_menus
+    }
+
+    pub(crate) fn toggle_translucent_menus(&mut self) {
+        self.translucent_menus = !self.translucent_menus;
+        if !self.save_chrome_appearance() {
+            self.translucent_menus = !self.translucent_menus;
+        }
     }
 
     pub(crate) fn roomy_tabs(&self) -> bool {
@@ -1838,7 +1852,12 @@ impl BrowserShell {
     }
 
     pub(crate) fn chrome_backdrop_needs_refresh(&self) -> bool {
-        self.chrome_backdrop.needs_refresh(self.translucent_chrome)
+        self.chrome_backdrop
+            .needs_refresh(self.translucent_chrome, self.translucent_menus)
+    }
+
+    fn menu_background(&self, color: u32) -> Hsla {
+        chrome::tint(color, self.chrome_backdrop.menu_opacity())
     }
 
     pub(crate) fn poll_downloads(&mut self, window: &Window) -> bool {
@@ -1873,7 +1892,9 @@ impl Render for BrowserShell {
         let viewport_width = f32::from(window.viewport_size().width);
         let sidebar_width = self.visible_sidebar_width(viewport_width);
         let layout = self.chrome_layout(viewport_width, sidebar_width);
-        let translucent = self.chrome_backdrop.update(window, self.translucent_chrome);
+        let translucent =
+            self.chrome_backdrop
+                .update(window, self.translucent_chrome, self.translucent_menus);
         let opacity = if translucent { 0.88 } else { 1. };
         div()
             .id("browser-shell")
