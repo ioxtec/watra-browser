@@ -259,11 +259,13 @@ impl SettingsView {
             .gap_1()
             .child(
                 div()
+                    .w_full()
                     .font_weight(FontWeight::MEDIUM)
                     .child(self.text(title)),
             )
             .child(
                 div()
+                    .w_full()
                     .text_size(px(13.))
                     .text_color(rgb(self.palette.muted))
                     .child(self.text(detail)),
@@ -312,6 +314,8 @@ impl SettingsView {
             .child(
                 div()
                     .flex()
+                    .flex_1()
+                    .min_w_0()
                     .flex_col()
                     .gap_1()
                     .child(self.text(title))
