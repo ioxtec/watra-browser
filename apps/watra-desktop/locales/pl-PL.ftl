@@ -292,3 +292,16 @@ settings-page-darkening-remove = Usuń wyjątek
 ad-block-enable-site = Zablokuj reklamy tej witryny w tej Przestrzeni i odśwież stronę
 ad-block-disable-site = Zezwól na reklamy tej witryny w tej Przestrzeni i odśwież stronę
 ad-block-save-failed = Watra nie mogła zapisać wyjątku w blokowaniu reklam.
+
+media-play = Wznów odtwarzanie
+media-playing = Odtwarzanie
+media-pause = Wstrzymaj odtwarzanie
+media-seek = Ustaw pozycję odtwarzania
+media-volume-down = Zmniejsz głośność odtwarzania
+media-volume-up = Zwiększ głośność odtwarzania
+
+pdf-page = Strona PDF
+pdf-previous-page = Poprzednia strona PDF
+pdf-next-page = Następna strona PDF
+
+reading-progress = Postęp czytania

@@ -292,3 +292,16 @@ settings-page-darkening-remove = Remove exception
 ad-block-enable-site = Block ads on this site in this Space and reload
 ad-block-disable-site = Allow ads on this site in this Space and reload
 ad-block-save-failed = Watra could not save the ad blocking exception.
+
+media-play = Play media
+media-playing = Playing
+media-pause = Pause media
+media-seek = Seek in the media
+media-volume-down = Lower media volume
+media-volume-up = Raise media volume
+
+pdf-page = PDF page
+pdf-previous-page = Previous PDF page
+pdf-next-page = Next PDF page
+
+reading-progress = Reading progress

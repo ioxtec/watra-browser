@@ -12,6 +12,7 @@ mod diagnostics;
 mod downloads;
 mod history;
 mod localization;
+mod media_playback;
 mod motion;
 mod page_darkening;
 mod platform;

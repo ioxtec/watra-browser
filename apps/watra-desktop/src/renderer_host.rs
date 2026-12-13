@@ -1,10 +1,15 @@
 use crate::downloads::{DownloadId, DownloadRow};
 use crate::{
-    address_layout::ToolbarLayout, address_suggestions::AddressCandidate,
-    content_blocking::SiteExceptions, session_store::ScrollPosition, split_view::SplitView,
+    address_layout::ToolbarLayout,
+    address_suggestions::AddressCandidate,
+    content_blocking::SiteExceptions,
+    media_playback::{MediaAction, MediaCard},
+    session_store::ScrollPosition,
+    split_view::SplitView,
 };
 use gpui::{App, Window};
 use raw_window_handle::RawWindowHandle;
+use std::num::NonZeroU32;
 use watra_engine_api::BrowserEngine;
 
 pub(crate) enum PeekEvent {
@@ -28,6 +33,7 @@ pub(crate) struct RendererLayout {
 pub(crate) struct InitialPage<'a> {
     pub(crate) url: &'a str,
     pub(crate) scroll_position: Option<ScrollPosition>,
+    pub(crate) pdf_page: Option<NonZeroU32>,
 }
 
 pub(crate) enum TabSuspension {
@@ -42,6 +48,23 @@ pub(crate) enum TerminalPresentation {
     Page,
     Ascii,
     Text,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PdfPage {
+    pub(crate) page: u32,
+    pub(crate) total: u32,
+}
+
+pub(crate) struct PdfCard {
+    pub(crate) document: String,
+    pub(crate) progress: PdfPage,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum PdfStep {
+    Previous,
+    Next,
 }
 
 /// Native surface lifecycle boundary between shared UI and rendering backends.
@@ -99,6 +122,14 @@ pub(crate) trait RendererHost {
     fn cancel_download(&self, space: &str, id: DownloadId);
     fn poll_downloads(&mut self, window: &Window) -> bool;
     fn set_ad_block_exceptions(&mut self, space_id: &str, exceptions: &SiteExceptions);
+    fn pdf_position(&self, tab_id: u64, url: &str, saved: Option<NonZeroU32>)
+    -> Option<NonZeroU32>;
+    fn article_progress(&self, space: &str) -> Vec<(u64, u8)>;
+    fn pdf_cards(&self, space: &str) -> Vec<(u64, PdfCard)>;
+    fn step_pdf(&self, space: &str, tab_id: u64, document: &str, step: PdfStep);
+    fn media_cards(&self, space: &str) -> Vec<(u64, MediaCard)>;
+    fn control_media(&self, tab_id: u64, document: &str, player: u32, action: MediaAction);
+    fn poll_media(&mut self, space: &str) -> bool;
     fn release_space(&mut self, space_id: &str);
     fn update_new_tab_background(&self, space_id: &str, background: u32);
     fn space_storage_unavailable(&self, space_id: &str) -> bool;

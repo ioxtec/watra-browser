@@ -13,7 +13,10 @@ use std::time::Duration;
 mod active_tab;
 mod archive;
 pub(super) mod groups;
+mod media;
+mod pdf;
 mod pinned;
+mod reading;
 
 pub(super) use groups::GroupMenu;
 
@@ -98,6 +101,9 @@ pub(super) fn render(
                                     .flex()
                                     .flex_col()
                                     .gap(px(if shell.roomy_tabs { 5. } else { 3. }))
+                                    .children(media::render(shell, cx))
+                                    .children(pdf::render(shell, cx))
+                                    .children(reading::render(shell))
                                     .when(!shell.top_tabs, |list| {
                                         list.children(pinned::render(shell, full_width - 20., cx))
                                             .children(groups::rows(shell, cx))

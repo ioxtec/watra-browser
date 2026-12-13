@@ -54,6 +54,7 @@ use std::{
     cell::{Cell, RefCell},
     cmp::Reverse,
     collections::HashMap,
+    num::NonZeroU32,
     rc::Rc,
     sync::Arc,
     time::Instant,
@@ -72,6 +73,7 @@ pub(crate) struct BrowserTab {
     restored_url: Option<String>,
     group_id: Option<String>,
     restored_scroll: Option<ScrollPosition>,
+    restored_pdf_page: Option<NonZeroU32>,
     pub(crate) pinned_url: Option<String>,
     session: Option<BrowserSession>,
     last_active: Option<Instant>,
@@ -122,6 +124,7 @@ impl From<&SavedTab> for BrowserTab {
             restored_url: saved.url.clone(),
             group_id: saved.group_id.clone(),
             restored_scroll: saved.scroll_position,
+            restored_pdf_page: saved.pdf_page,
             pinned_url: saved.pinned_url.clone(),
             session: None,
             last_active: None,
@@ -538,6 +541,7 @@ impl BrowserShell {
                         new_tab::url(&self.localization, self.appearance.background())
                     }),
                     scroll_position: tab.restored_scroll,
+                    pdf_page: tab.restored_pdf_page,
                 },
                 &self.address_editor_url,
             )
@@ -829,6 +833,7 @@ impl BrowserShell {
             pinned_url: None,
             group_id: closed.and_then(|tab| tab.group_id.clone()),
             scroll_position: None,
+            pdf_page: None,
         }
     }
 
@@ -1263,6 +1268,7 @@ impl BrowserShell {
                 InitialPage {
                     url: &url,
                     scroll_position: self.inactive_spaces[index].tabs[tab_index].restored_scroll,
+                    pdf_page: self.inactive_spaces[index].tabs[tab_index].restored_pdf_page,
                 },
             ) else {
                 self.pending_space_id = Some(id.to_owned());
@@ -1533,6 +1539,7 @@ impl BrowserShell {
                 InitialPage {
                     url: &initial_url,
                     scroll_position: self.tabs[next_index].restored_scroll,
+                    pdf_page: self.tabs[next_index].restored_pdf_page,
                 },
             ) else {
                 if !retrying {
@@ -1752,17 +1759,17 @@ impl BrowserShell {
     }
 
     pub(crate) fn saved_session(&self) -> SavedSession {
-        let save_space = |id: &str,
-                          name: &str,
-                          appearance: SpaceAppearance,
-                          active_tab_id: u64,
-                          split_view: Option<SplitView>,
-                          tabs: &[BrowserTab],
-                          recently_closed: &[SavedClosedTab],
-                          tab_groups: &[SavedTabGroup],
-                          archived_tabs: &[SavedClosedTab],
-                          ad_block_exceptions: &SiteExceptions| {
-            SavedSpace {
+        let save_space =
+            |id: &str,
+             name: &str,
+             appearance: SpaceAppearance,
+             active_tab_id: u64,
+             split_view: Option<SplitView>,
+             tabs: &[BrowserTab],
+             recently_closed: &[SavedClosedTab],
+             tab_groups: &[SavedTabGroup],
+             archived_tabs: &[SavedClosedTab],
+             ad_block_exceptions: &SiteExceptions| SavedSpace {
                 id: id.to_owned(),
                 name: name.to_owned(),
                 appearance,
@@ -1777,14 +1784,22 @@ impl BrowserShell {
                             None => tab.restored_url.clone(),
                         }
                         .or_else(|| tab.pinned_url.clone());
-                        let scroll_position = url.as_deref().and_then(|url| {
-                            let restored = tab
-                                .restored_url
-                                .as_deref()
-                                .filter(|saved| *saved == url)
-                                .and(tab.restored_scroll);
-                            self.renderer.scroll_position(tab.id, url, restored)
-                        });
+                        let (scroll_position, pdf_page) =
+                            url.as_deref().map_or((None, None), |url| {
+                                let restored = tab.restored_url.as_deref() == Some(url);
+                                (
+                                    self.renderer.scroll_position(
+                                        tab.id,
+                                        url,
+                                        tab.restored_scroll.filter(|_| restored),
+                                    ),
+                                    self.renderer.pdf_position(
+                                        tab.id,
+                                        url,
+                                        tab.restored_pdf_page.filter(|_| restored),
+                                    ),
+                                )
+                            });
                         SavedTab {
                             id: tab.stable_id.clone(),
                             runtime_id: tab.id,
@@ -1793,6 +1808,7 @@ impl BrowserShell {
                             pinned_url: tab.pinned_url.clone(),
                             group_id: tab.group_id.clone(),
                             scroll_position,
+                            pdf_page,
                         }
                     })
                     .collect(),
@@ -1800,8 +1816,7 @@ impl BrowserShell {
                 tab_groups: tab_groups.to_vec(),
                 archived_tabs: archived_tabs.to_vec(),
                 ad_block_exceptions: ad_block_exceptions.clone(),
-            }
-        };
+            };
         let spaces = self
             .space_order
             .iter()
@@ -2080,6 +2095,10 @@ impl BrowserShell {
 
     fn menu_background(&self, color: u32) -> Hsla {
         chrome::tint(color, self.chrome_backdrop.menu_opacity())
+    }
+
+    pub(crate) fn poll_media(&mut self) -> bool {
+        self.renderer.poll_media(&self.space_id) && self.sidebar_open && !self.focus_mode
     }
 
     pub(crate) fn poll_native_surfaces(&mut self, window: &Window) -> bool {

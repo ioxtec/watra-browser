@@ -241,6 +241,7 @@ mod tests {
         let scroll = PageScroll::new(&InitialPage {
             url: PAGE,
             scroll_position: None,
+            pdf_page: None,
         });
         scroll.position.replace(Some((PAGE.into(), POSITION)));
 
@@ -261,6 +262,7 @@ mod tests {
         let scroll = PageScroll::new(&InitialPage {
             url: PAGE,
             scroll_position: None,
+            pdf_page: None,
         });
         scroll.position.replace(Some((PAGE.into(), POSITION)));
 
@@ -279,6 +281,7 @@ mod tests {
         let scroll = PageScroll::new(&InitialPage {
             url: PAGE,
             scroll_position: None,
+            pdf_page: None,
         });
         let top = ScrollPosition { x: 0, y: 0 };
         scroll.position.replace(Some((PAGE.into(), POSITION)));

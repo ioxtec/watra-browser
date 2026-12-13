@@ -59,6 +59,7 @@ impl BrowserShell {
                     InitialPage {
                         url,
                         scroll_position: None,
+                        pdf_page: None,
                     },
                 )
                 .map(BrowserCore::new);

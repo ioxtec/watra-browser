@@ -1,7 +1,7 @@
 use cef::rc::Rc as _;
 use cef::{
-    Browser, CefString, DevToolsMessageObserver, ImplBrowser, ImplBrowserHost,
-    ImplDevToolsMessageObserver, ImplDictionaryValue, Registration, WrapDevToolsMessageObserver,
+    Browser, CefString, DevToolsMessageObserver, ImplDevToolsMessageObserver, Registration,
+    WrapDevToolsMessageObserver,
 };
 use serde_json::Value;
 use std::{cell::RefCell, collections::HashSet, rc::Rc};
@@ -15,40 +15,14 @@ pub fn install_peek_gesture(
     browser: &Browser,
     page_event: Rc<dyn Fn(PageEvent)>,
 ) -> Option<Registration> {
-    let host = browser.host()?;
     let mut observer = PeekBindings::new(Rc::default(), page_event);
-    let registration = host.add_dev_tools_message_observer(Some(&mut observer))?;
-    let mut binding = cef::dictionary_value_create()?;
-    binding.set_string(
-        Some(&CefString::from("name")),
-        Some(&CefString::from(BINDING)),
-    );
-    binding.set_string(
-        Some(&CefString::from("executionContextName")),
-        Some(&CefString::from(WORLD)),
-    );
-    let mut script = cef::dictionary_value_create()?;
-    script.set_string(
-        Some(&CefString::from("worldName")),
-        Some(&CefString::from(WORLD)),
-    );
-    script.set_string(
-        Some(&CefString::from("source")),
-        Some(&CefString::from(include_str!("peek_click.js"))),
-    );
-    script.set_bool(Some(&CefString::from("runImmediately")), 1);
-    // With Alloy, Page must be enabled for the script to run on subsequent documents.
-    for (method, params) in [
-        ("Page.enable", None),
-        ("Runtime.enable", None),
-        ("Runtime.addBinding", Some(&mut binding)),
-        ("Page.addScriptToEvaluateOnNewDocument", Some(&mut script)),
-    ] {
-        if host.execute_dev_tools_method(0, Some(&CefString::from(method)), params) == 0 {
-            return None;
-        }
-    }
-    Some(registration)
+    super::install_isolated_document_binding(
+        browser,
+        &mut observer,
+        WORLD,
+        BINDING,
+        include_str!("peek_click.js"),
+    )
 }
 
 cef::wrap_dev_tools_message_observer! {

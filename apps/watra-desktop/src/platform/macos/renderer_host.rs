@@ -3,9 +3,11 @@
 
 use super::content_blocking::{SharedSiteExceptions, blocked_resource};
 use super::downloads::Downloads;
+use super::media_playback::MediaMonitor;
 use super::native_find::{FindLabels, FindSession, NativeFind};
 use super::page_darkening::PageDarkeningOverride;
 use super::page_scroll::PageScroll;
+use super::pdf_reading::PdfReading;
 use super::picture_in_picture::{self, Activity, Mode};
 use super::tab_activity::{ActivityCheck, ActivityResult};
 use super::terminal_view::TerminalView;
@@ -18,9 +20,12 @@ use crate::{
     content_blocking::SiteExceptions,
     diagnostics,
     downloads::{DownloadId, DownloadRow},
+    media_playback::{MediaAction, MediaCard},
     platform::macos::address_editor::{AddressEditor, AddressLabels},
-    renderer_host::TabSuspension,
-    renderer_host::{InitialPage, PeekEvent, RendererHost, RendererLayout, TerminalPresentation},
+    renderer_host::{
+        InitialPage, PdfCard, PdfStep, PeekEvent, RendererHost, RendererLayout, TabSuspension,
+        TerminalPresentation,
+    },
     session_store::{ScrollPosition, SessionStore},
 };
 use ::cef::{
@@ -41,6 +46,7 @@ use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
     io,
+    num::NonZeroU32,
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
@@ -71,6 +77,8 @@ struct BrowserTab {
     picture_in_picture: Option<cef::Registration>,
     terminal: Rc<TerminalView>,
     darkening: Rc<PageDarkeningOverride>,
+    media_monitor: Option<MediaMonitor>,
+    pdf_reading: Option<Rc<PdfReading>>,
 }
 
 impl BrowserTab {
@@ -275,6 +283,7 @@ pub(crate) struct CefRendererHost {
     activity_check: Option<ActivityCheck>,
     downloads: Rc<Downloads>,
     download_revision: usize,
+    media_changes: HashMap<String, Rc<Cell<bool>>>,
     download_browsers: Vec<BrowserTab>,
 }
 
@@ -326,6 +335,7 @@ impl CefRendererHost {
             activity_check: None,
             downloads: Rc::default(),
             download_revision: 0,
+            media_changes: HashMap::new(),
             download_browsers: Vec::new(),
         }
     }
@@ -431,6 +441,8 @@ impl CefRendererHost {
         let events_lifetime = lifetime.clone();
         let peek_events = self.peek_events.clone();
         let find_session = Rc::downgrade(&self.find_session);
+        let pdf_reading = tab_id.map(|_| Rc::new(PdfReading::new(&initial_page)));
+        let pdf_events = pdf_reading.clone();
         let scroll = tab_id.map(|_| Rc::new(PageScroll::new(&initial_page)));
         let scroll_events = scroll.clone();
         let scroll_load = scroll.clone();
@@ -451,9 +463,22 @@ impl CefRendererHost {
             }
             if let Some((tab_id, scroll)) = tab_id.zip(scroll_events.as_ref()) {
                 match &event {
-                    PageEvent::DocumentStarted => scroll.document_started(),
+                    PageEvent::DocumentStarted => {
+                        scroll.document_started();
+                        if let Some(reading) = &pdf_events {
+                            reading.document_started();
+                        }
+                    }
+                    PageEvent::AddressChanged { url } => {
+                        if let Some(reading) = &pdf_events {
+                            reading.address_changed(url);
+                        }
+                    }
                     PageEvent::RendererAvailabilityChanged { available: false } => {
                         scroll.renderer_stopped();
+                        if let Some(reading) = &pdf_events {
+                            reading.renderer_stopped();
+                        }
                     }
                     _ => {}
                 }
@@ -580,6 +605,11 @@ impl CefRendererHost {
             picture_in_picture: None,
             terminal,
             darkening,
+            media_monitor: pdf_reading.as_ref().and_then(|reading| {
+                let dirty = self.media_changes.entry(space_id.to_owned()).or_default();
+                MediaMonitor::start(&browser, dirty.clone(), reading.clone())
+            }),
+            pdf_reading,
         };
         if !activate {
             Self::set_tab_visible(&tab, false);
@@ -826,6 +856,7 @@ impl RendererHost for CefRendererHost {
         let initial = InitialPage {
             url,
             scroll_position: None,
+            pdf_page: None,
         };
         let engine = self.create_browser(&raw, layout, space_id, None, initial, false)?;
         self.downloads.set_active(None);
@@ -1155,12 +1186,74 @@ impl RendererHost for CefRendererHost {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = exceptions.clone();
     }
 
+    fn pdf_position(
+        &self,
+        tab_id: u64,
+        url: &str,
+        saved: Option<NonZeroU32>,
+    ) -> Option<NonZeroU32> {
+        match self.tabs.iter().find(|tab| tab.id == tab_id) {
+            Some(tab) => tab.pdf_reading.as_ref()?.position_for(url),
+            None => saved,
+        }
+    }
+
+    fn article_progress(&self, space: &str) -> Vec<(u64, u8)> {
+        self.tabs
+            .iter()
+            .filter(|tab| tab.space_id == space)
+            .filter_map(|tab| Some((tab.id, tab.media_monitor.as_ref()?.article_progress()?)))
+            .collect()
+    }
+
+    fn pdf_cards(&self, space: &str) -> Vec<(u64, PdfCard)> {
+        self.tabs
+            .iter()
+            .filter(|tab| tab.space_id == space)
+            .filter_map(|tab| Some((tab.id, tab.media_monitor.as_ref()?.pdf_card()?)))
+            .collect()
+    }
+
+    fn step_pdf(&self, space: &str, tab_id: u64, document: &str, step: PdfStep) {
+        if let Some(tab) = self
+            .tabs
+            .iter()
+            .find(|tab| tab.space_id == space && tab.id == tab_id)
+            && let Some(monitor) = &tab.media_monitor
+        {
+            monitor.step_pdf(&tab.browser, document, step);
+        }
+    }
+
+    fn media_cards(&self, space: &str) -> Vec<(u64, MediaCard)> {
+        self.tabs
+            .iter()
+            .filter(|tab| tab.space_id == space)
+            .filter_map(|tab| Some((tab.id, tab.media_monitor.as_ref()?.snapshot()?)))
+            .collect()
+    }
+
+    fn control_media(&self, tab_id: u64, document: &str, player: u32, action: MediaAction) {
+        if let Some(tab) = self.tabs.iter().find(|tab| tab.id == tab_id)
+            && let Some(monitor) = &tab.media_monitor
+        {
+            monitor.control(&tab.browser, document, player, action);
+        }
+    }
+
+    fn poll_media(&mut self, space: &str) -> bool {
+        self.media_changes
+            .get(space)
+            .is_some_and(|dirty| dirty.replace(false))
+    }
+
     fn release_space(&mut self, space_id: &str) {
         self.downloads.remove_space(space_id);
         self.retire_download_browsers();
         self.space_contexts.remove(space_id);
         self.context_retry_after.remove(space_id);
         self.ad_block_exceptions.remove(space_id);
+        self.media_changes.remove(space_id);
     }
 
     fn update_new_tab_background(&self, space_id: &str, background: u32) {

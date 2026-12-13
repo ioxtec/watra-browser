@@ -602,8 +602,10 @@ pub(crate) fn run() {
                         .update(cx, |shell, window, cx| {
                             let renderer_ready = shell.retry_pending_renderer(window);
                             let surfaces_changed = shell.poll_native_surfaces(window);
+                            let media_changed = shell.poll_media();
                             if renderer_ready
                                 || surfaces_changed
+                                || media_changed
                                 || shell.chrome_backdrop_needs_refresh()
                             {
                                 cx.notify();
