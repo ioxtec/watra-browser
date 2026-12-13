@@ -1,6 +1,7 @@
 use super::{
     BrowserShell, address_display,
     chrome::{self, Icon, Tooltip},
+    content_blocking,
 };
 use crate::address_layout::{
     ADDRESS_FONT_SIZE, ADDRESS_ICON_INSET, BAR_HEIGHT, BAR_TOP, HorizontalBounds,
@@ -30,6 +31,8 @@ pub(super) fn render(
     let hover = shell.address_hover_progress;
     let full_address = shell.address_url.clone();
     let show_shortcut = blank && !shell.address_editing.get() && bounds.width >= 275.;
+    let ad_block = content_blocking::address_control(shell, bounds, cx);
+    let show_site_icon = ad_block.is_none() || bounds.width >= 110.;
     div()
         .id("address-bar")
         .absolute()
@@ -38,7 +41,13 @@ pub(super) fn render(
         .w(px(bounds.width))
         .h(px(BAR_HEIGHT))
         .pl(px(ADDRESS_ICON_INSET - 1.))
-        .pr(px(if show_shortcut { 42. } else { 10. }))
+        .pr(px(if show_shortcut {
+            42.
+        } else if ad_block.is_some() {
+            3.
+        } else {
+            10.
+        }))
         .rounded(px(7.))
         .border_1()
         .border_color(chrome::tint(shell.chrome_accent(), 0.20 + hover * 0.2))
@@ -68,11 +77,13 @@ pub(super) fn render(
                 .min_w(px(0.))
                 .items_center()
                 .gap(px(5.))
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .child(chrome::icon(icon, rgb(icon_color))),
-                )
+                .when(show_site_icon, |bar| {
+                    bar.child(
+                        div()
+                            .flex_shrink_0()
+                            .child(chrome::icon(icon, rgb(icon_color))),
+                    )
+                })
                 .child(
                     div()
                         .min_w(px(0.))
@@ -84,6 +95,7 @@ pub(super) fn render(
                         .child(title),
                 ),
         )
+        .children(ad_block)
         .when(show_shortcut, |bar| {
             bar.child(
                 div()

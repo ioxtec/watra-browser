@@ -2,6 +2,7 @@ mod address_bar;
 mod address_display;
 mod background_tabs;
 mod chrome;
+mod content_blocking;
 pub(crate) mod new_tab;
 mod page_link;
 pub(crate) mod peek;
@@ -33,6 +34,7 @@ use crate::{
     bookmarks::{BookmarkBar, BookmarkStore},
     browser_session::NavigationCore,
     chrome_theme::{ChromePalette, ChromeTone, ColorScheme},
+    content_blocking::SiteExceptions,
     history::{HistoryStore, Visit},
     localization::Localization,
     motion::Transition,
@@ -82,6 +84,7 @@ struct BrowserSpace {
     id: String,
     name: String,
     appearance: SpaceAppearance,
+    ad_block_exceptions: SiteExceptions,
     active_tab: u64,
     split_view: Option<SplitView>,
     tabs: Vec<BrowserTab>,
@@ -97,6 +100,7 @@ impl From<&SavedSpace> for BrowserSpace {
             id: saved.id.clone(),
             name: saved.name.clone(),
             appearance: saved.appearance,
+            ad_block_exceptions: saved.ad_block_exceptions.clone(),
             active_tab: saved.active_tab_id,
             split_view: saved.split_view,
             tabs: saved.tabs.iter().map(BrowserTab::from).collect(),
@@ -242,6 +246,7 @@ pub(crate) struct BrowserShell {
     space_id: String,
     space_name: String,
     appearance: SpaceAppearance,
+    ad_block_exceptions: SiteExceptions,
     space_picker_open: bool,
     tab_group_menu: Option<sidebar::GroupMenu>,
     tab_hover: tab_hover::Hover,
@@ -309,6 +314,11 @@ impl BrowserShell {
         }
         renderer.set_automatic_picture_in_picture(saved.automatic_picture_in_picture);
         renderer.set_page_darkening(&saved.page_darkening);
+        for space in &saved.spaces {
+            if !space.ad_block_exceptions.is_empty() {
+                renderer.set_ad_block_exceptions(&space.id, &space.ad_block_exceptions);
+            }
+        }
         Self {
             renderer,
             sidebar_open: saved.sidebar_open,
@@ -370,6 +380,7 @@ impl BrowserShell {
             space_id: space.id.clone(),
             space_name: space.name.clone(),
             appearance: space.appearance,
+            ad_block_exceptions: space.ad_block_exceptions.clone(),
             space_picker_open: false,
             tab_group_menu: None,
             tab_hover: tab_hover::Hover::default(),
@@ -1159,6 +1170,7 @@ impl BrowserShell {
             id: space_id.clone(),
             name,
             appearance: SpaceAppearance::for_new_space(self.space_order.len()),
+            ad_block_exceptions: Default::default(),
             active_tab_id: id,
             split_view: None,
             tabs: vec![self.new_tab_record(id, None, None)],
@@ -1278,6 +1290,10 @@ impl BrowserShell {
                 id: std::mem::replace(&mut self.space_id, target.id),
                 name: std::mem::replace(&mut self.space_name, target.name),
                 appearance: std::mem::replace(&mut self.appearance, target.appearance),
+                ad_block_exceptions: std::mem::replace(
+                    &mut self.ad_block_exceptions,
+                    target.ad_block_exceptions,
+                ),
                 active_tab: std::mem::replace(&mut self.active_tab, target.active_tab),
                 split_view: std::mem::replace(&mut self.split_view, target.split_view),
                 tabs: std::mem::replace(&mut self.tabs, target.tabs),
@@ -1744,43 +1760,47 @@ impl BrowserShell {
                           tabs: &[BrowserTab],
                           recently_closed: &[SavedClosedTab],
                           tab_groups: &[SavedTabGroup],
-                          archived_tabs: &[SavedClosedTab]| SavedSpace {
-            id: id.to_owned(),
-            name: name.to_owned(),
-            appearance,
-            active_tab_id,
-            split_view,
-            tabs: tabs
-                .iter()
-                .map(|tab| {
-                    let url = match self.live_page_url_for_tab(tab) {
-                        Some(url) => Some(url).filter(|url| is_web_url(url)),
-                        // Restored and queued destinations have already passed URL validation.
-                        None => tab.restored_url.clone(),
-                    }
-                    .or_else(|| tab.pinned_url.clone());
-                    let scroll_position = url.as_deref().and_then(|url| {
-                        let restored = tab
-                            .restored_url
-                            .as_deref()
-                            .filter(|saved| *saved == url)
-                            .and(tab.restored_scroll);
-                        self.renderer.scroll_position(tab.id, url, restored)
-                    });
-                    SavedTab {
-                        id: tab.stable_id.clone(),
-                        runtime_id: tab.id,
-                        title: tab.title.clone(),
-                        url,
-                        pinned_url: tab.pinned_url.clone(),
-                        group_id: tab.group_id.clone(),
-                        scroll_position,
-                    }
-                })
-                .collect(),
-            recently_closed: recently_closed.to_vec(),
-            tab_groups: tab_groups.to_vec(),
-            archived_tabs: archived_tabs.to_vec(),
+                          archived_tabs: &[SavedClosedTab],
+                          ad_block_exceptions: &SiteExceptions| {
+            SavedSpace {
+                id: id.to_owned(),
+                name: name.to_owned(),
+                appearance,
+                active_tab_id,
+                split_view,
+                tabs: tabs
+                    .iter()
+                    .map(|tab| {
+                        let url = match self.live_page_url_for_tab(tab) {
+                            Some(url) => Some(url).filter(|url| is_web_url(url)),
+                            // Restored and queued destinations have already passed URL validation.
+                            None => tab.restored_url.clone(),
+                        }
+                        .or_else(|| tab.pinned_url.clone());
+                        let scroll_position = url.as_deref().and_then(|url| {
+                            let restored = tab
+                                .restored_url
+                                .as_deref()
+                                .filter(|saved| *saved == url)
+                                .and(tab.restored_scroll);
+                            self.renderer.scroll_position(tab.id, url, restored)
+                        });
+                        SavedTab {
+                            id: tab.stable_id.clone(),
+                            runtime_id: tab.id,
+                            title: tab.title.clone(),
+                            url,
+                            pinned_url: tab.pinned_url.clone(),
+                            group_id: tab.group_id.clone(),
+                            scroll_position,
+                        }
+                    })
+                    .collect(),
+                recently_closed: recently_closed.to_vec(),
+                tab_groups: tab_groups.to_vec(),
+                archived_tabs: archived_tabs.to_vec(),
+                ad_block_exceptions: ad_block_exceptions.clone(),
+            }
         };
         let spaces = self
             .space_order
@@ -1797,6 +1817,7 @@ impl BrowserShell {
                         &self.recently_closed,
                         &self.tab_groups,
                         &self.archived_tabs,
+                        &self.ad_block_exceptions,
                     ))
                 } else {
                     self.inactive_spaces
@@ -1813,6 +1834,7 @@ impl BrowserShell {
                                 &space.recently_closed,
                                 &space.tab_groups,
                                 &space.archived_tabs,
+                                &space.ad_block_exceptions,
                             )
                         })
                 }

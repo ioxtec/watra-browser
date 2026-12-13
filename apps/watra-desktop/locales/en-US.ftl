@@ -288,3 +288,7 @@ settings-page-darkening-exceptions = Website exceptions
 settings-page-darkening-exceptions-detail = Exceptions apply to the exact hostname in all Spaces.
 settings-page-darkening-exclude = Exclude website
 settings-page-darkening-remove = Remove exception
+
+ad-block-enable-site = Block ads on this site in this Space and reload
+ad-block-disable-site = Allow ads on this site in this Space and reload
+ad-block-save-failed = Watra could not save the ad blocking exception.
