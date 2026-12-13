@@ -1122,6 +1122,14 @@ impl RendererHost for CefRendererHost {
         }
     }
 
+    fn article_progress(&self, space: &str) -> Vec<(u64, u8)> {
+        self.tabs
+            .iter()
+            .filter(|tab| tab.space_id == space)
+            .filter_map(|tab| Some((tab.id, tab.media_monitor.as_ref()?.article_progress()?)))
+            .collect()
+    }
+
     fn pdf_cards(&self, space: &str) -> Vec<(u64, PdfCard)> {
         self.tabs
             .iter()

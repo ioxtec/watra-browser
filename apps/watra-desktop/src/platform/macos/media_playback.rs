@@ -27,7 +27,8 @@ const ARTWORK_EDGE: u32 = 32;
 const ARTWORK_BYTES: usize = (ARTWORK_EDGE * ARTWORK_EDGE * 4) as usize;
 const SCRIPT: &str = concat!(
     include_str!("media_playback.js"),
-    include_str!("pdf_page.js")
+    include_str!("pdf_page.js"),
+    include_str!("article_progress.js")
 );
 
 #[derive(Default)]
@@ -48,6 +49,7 @@ struct Context {
     player: Option<Player>,
     main_pdf: bool,
     pdf_page: Option<PdfPage>,
+    article_progress: Option<u8>,
 }
 
 struct Player {
@@ -167,6 +169,16 @@ impl PlayerState {
         Some((document.to_owned(), page))
     }
 
+    fn article_progress(&self) -> Option<u8> {
+        let mut reports = self
+            .root
+            .contexts
+            .values()
+            .filter_map(|context| context.article_progress);
+        let progress = reports.next()?;
+        reports.next().is_none().then_some(progress)
+    }
+
     fn detach(&mut self, parent: Option<&str>, session: &str) {
         if self
             .frames
@@ -201,6 +213,7 @@ impl PlayerState {
                             player: None,
                             main_pdf: false,
                             pdf_page: None,
+                            article_progress: None,
                         },
                     );
                 }
@@ -222,6 +235,21 @@ impl PlayerState {
                 }
                 let id = params["executionContextId"].as_i64()?;
                 let payload = params["payload"].as_str()?;
+                if let Some(progress) = payload.strip_prefix("reading:") {
+                    if session.is_some() {
+                        return None;
+                    }
+                    let context = self.root.contexts.get_mut(&id)?;
+                    if progress == "clear" {
+                        context.article_progress = None;
+                    } else {
+                        let percent: u8 = progress.parse().ok()?;
+                        if percent <= 100 {
+                            context.article_progress = Some(percent);
+                        }
+                    }
+                    return Some(());
+                }
                 if let Some(pdf) = payload.strip_prefix("pdf:") {
                     let context = self.target_mut(session)?.contexts.get_mut(&id)?;
                     if session.is_none() && matches!(pdf, "main" | "other") {
@@ -325,6 +353,10 @@ impl MediaMonitor {
         })
     }
 
+    pub(super) fn article_progress(&self) -> Option<u8> {
+        self.state.borrow().article_progress()
+    }
+
     pub(super) fn pdf_card(&self) -> Option<PdfCard> {
         let state = self.state.borrow();
         let (_, document, progress) = state.pdf_viewer()?;
@@ -411,7 +443,7 @@ cef::wrap_dev_tools_message_observer! {
 
         fn on_dev_tools_agent_detached(&self, _browser: Option<&mut Browser>) {
             let mut state = self.state.borrow_mut();
-            if state.visible().is_some() || state.pdf_viewer().is_some() {
+            if state.visible().is_some() || state.pdf_viewer().is_some() || state.article_progress().is_some() {
                 self.dirty.set(true);
             }
             *state = PlayerState::default();
@@ -445,19 +477,41 @@ impl MediaObserver {
                 install_frame_binding(browser, child);
             }
             "Target.detachedFromTarget" => {
-                let before = (state.visible(), state.visible_pdf());
+                let before = (
+                    state.visible(),
+                    state.visible_pdf(),
+                    state.article_progress(),
+                );
                 state.detach(session, params["sessionId"].as_str()?);
-                self.dirty
-                    .set(self.dirty.get() || before != (state.visible(), state.visible_pdf()));
+                self.dirty.set(
+                    self.dirty.get()
+                        || before
+                            != (
+                                state.visible(),
+                                state.visible_pdf(),
+                                state.article_progress(),
+                            ),
+                );
             }
             "Runtime.executionContextCreated"
             | "Runtime.executionContextDestroyed"
             | "Runtime.executionContextsCleared"
             | "Runtime.bindingCalled" => {
-                let before = (state.visible(), state.visible_pdf());
+                let before = (
+                    state.visible(),
+                    state.visible_pdf(),
+                    state.article_progress(),
+                );
                 state.runtime_event(session, method, params)?;
-                self.dirty
-                    .set(self.dirty.get() || before != (state.visible(), state.visible_pdf()));
+                self.dirty.set(
+                    self.dirty.get()
+                        || before
+                            != (
+                                state.visible(),
+                                state.visible_pdf(),
+                                state.article_progress(),
+                            ),
+                );
                 if method == "Runtime.bindingCalled"
                     && let Some(pdf) = params["payload"]
                         .as_str()
@@ -641,6 +695,35 @@ mod tests {
             .runtime_event(None, "Runtime.executionContextsCleared", &Value::Null)
             .unwrap();
         assert!(state.pdf_viewer().is_none());
+    }
+
+    #[test]
+    fn article_progress_is_bounded_and_clears_with_its_document() {
+        let mut state = PlayerState::default();
+        state.frames.insert("frame".into(), Target::default());
+        context(&mut state, None, "article");
+        context(&mut state, Some("frame"), "embedded-article");
+        let report = |state: &mut PlayerState, session, payload| {
+            state.runtime_event(
+                session,
+                "Runtime.bindingCalled",
+                &json!({
+                    "name": BINDING, "executionContextId": 1, "payload": payload
+                }),
+            )
+        };
+        assert!(report(&mut state, Some("frame"), "reading:30").is_none());
+        assert!(state.article_progress().is_none());
+        report(&mut state, None, "reading:40").unwrap();
+        report(&mut state, None, "reading:150").unwrap();
+        assert_eq!(state.article_progress(), Some(40));
+        report(&mut state, None, "reading:clear").unwrap();
+        assert!(state.article_progress().is_none());
+        report(&mut state, None, "reading:77").unwrap();
+        state
+            .runtime_event(None, "Runtime.executionContextsCleared", &Value::Null)
+            .unwrap();
+        assert!(state.article_progress().is_none());
     }
 
     #[test]

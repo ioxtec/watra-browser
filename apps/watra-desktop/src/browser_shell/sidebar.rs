@@ -16,6 +16,7 @@ pub(super) mod groups;
 mod media;
 mod pdf;
 mod pinned;
+mod reading;
 
 pub(super) use groups::GroupMenu;
 
@@ -99,6 +100,7 @@ pub(super) fn render(
                                     .gap(px(3.))
                                     .children(media::render(shell, cx))
                                     .children(pdf::render(shell, cx))
+                                    .children(reading::render(shell))
                                     .when(!shell.top_tabs, |list| {
                                         list.children(pinned::render(shell, full_width - 20., cx))
                                             .children(groups::rows(shell, cx))
