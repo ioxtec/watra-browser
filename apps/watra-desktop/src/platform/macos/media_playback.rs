@@ -1,6 +1,7 @@
+use super::pdf_reading::PdfReading;
 use crate::{
     media_playback::{MediaAction, MediaCard, MediaPlayback},
-    renderer_host::{InitialPage, PdfCard, PdfPage, PdfStep},
+    renderer_host::{PdfCard, PdfPage, PdfStep},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use cef::rc::Rc as _;
@@ -13,13 +14,11 @@ use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
-    num::NonZeroU32,
     rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicU32, Ordering},
     },
-    time::{Duration, Instant},
 };
 
 const WORLD: &str = "watra-media-playback";
@@ -283,52 +282,6 @@ impl PlayerState {
     }
 }
 
-const PDF_RESTORE_TIMEOUT: Duration = Duration::from_secs(2);
-
-#[derive(Clone, Copy)]
-enum RestoreStatus {
-    Pending,
-    Sent(Instant),
-    Finished,
-}
-
-pub(super) struct PdfRestore {
-    url: String,
-    page: NonZeroU32,
-    status: Cell<RestoreStatus>,
-}
-
-impl PdfRestore {
-    pub(super) fn initial(page: &InitialPage<'_>) -> Option<Rc<Self>> {
-        let saved_page = page.pdf_page?;
-        Some(Rc::new(Self {
-            url: page.url.to_owned(),
-            page: saved_page,
-            status: Cell::new(RestoreStatus::Pending),
-        }))
-    }
-
-    pub(super) fn address_changed(&self, url: &str) {
-        if self.url != url {
-            self.status.set(RestoreStatus::Finished);
-        }
-    }
-
-    fn target(&self, current: PdfPage) -> Option<u32> {
-        let target = self.page.get().min(current.total);
-        (target != current.page).then_some(target)
-    }
-
-    fn position_for(&self, url: &str) -> Option<NonZeroU32> {
-        let restoring = match self.status.get() {
-            RestoreStatus::Pending => true,
-            RestoreStatus::Sent(sent) => sent.elapsed() < PDF_RESTORE_TIMEOUT,
-            RestoreStatus::Finished => false,
-        };
-        (restoring && self.url == url).then_some(self.page)
-    }
-}
-
 fn document_url(browser: &Browser) -> Option<String> {
     Some(CefString::from(&browser.main_frame()?.url()).to_string())
 }
@@ -336,17 +289,16 @@ fn document_url(browser: &Browser) -> Option<String> {
 pub(super) struct MediaMonitor {
     state: Rc<RefCell<PlayerState>>,
     _registration: Registration,
-    pdf_restore: Option<Rc<PdfRestore>>,
 }
 
 impl MediaMonitor {
     pub(super) fn start(
         browser: &Browser,
         dirty: Rc<Cell<bool>>,
-        pdf_restore: Option<Rc<PdfRestore>>,
+        pdf_reading: Rc<PdfReading>,
     ) -> Option<Self> {
         let state = Rc::new(RefCell::new(PlayerState::default()));
-        let mut observer = MediaObserver::new(state.clone(), dirty, pdf_restore.clone());
+        let mut observer = MediaObserver::new(state.clone(), dirty, pdf_reading);
         let registration = watra_engine_cef::install_isolated_document_binding(
             browser,
             &mut observer,
@@ -358,7 +310,6 @@ impl MediaMonitor {
         Some(Self {
             state,
             _registration: registration,
-            pdf_restore,
         })
     }
 
@@ -372,20 +323,6 @@ impl MediaMonitor {
             artist: player.report.artist.clone(),
             artwork: player.artwork.clone(),
         })
-    }
-
-    pub(super) fn pdf_position(&self, browser: &Browser, url: &str) -> Option<NonZeroU32> {
-        if let Some(page) = self
-            .pdf_restore
-            .as_ref()
-            .and_then(|restore| restore.position_for(url))
-        {
-            return Some(page);
-        }
-        let (_, _, progress) = self.state.borrow().pdf_viewer()?;
-        (document_url(browser)?.as_str() == url)
-            .then_some(progress.page)
-            .and_then(NonZeroU32::new)
     }
 
     pub(super) fn pdf_card(&self) -> Option<PdfCard> {
@@ -459,7 +396,7 @@ cef::wrap_dev_tools_message_observer! {
     struct MediaObserver {
         state: Rc<RefCell<PlayerState>>,
         dirty: Rc<Cell<bool>>,
-        pdf_restore: Option<Rc<PdfRestore>>,
+        pdf_reading: Rc<PdfReading>,
     }
     impl DevToolsMessageObserver {
         fn on_dev_tools_message(&self, browser: Option<&mut Browser>, message: Option<&[u8]>) -> i32 {
@@ -478,9 +415,6 @@ cef::wrap_dev_tools_message_observer! {
                 self.dirty.set(true);
             }
             *state = PlayerState::default();
-            if let Some(request) = &self.pdf_restore {
-                request.status.set(RestoreStatus::Finished);
-            }
         }
     }
 }
@@ -531,11 +465,9 @@ impl MediaObserver {
                 {
                     drop(state);
                     if pdf == "other" && session.is_none() {
-                        if let Some(request) = &self.pdf_restore {
-                            request.status.set(RestoreStatus::Finished);
-                        }
+                        self.pdf_reading.not_a_pdf();
                     } else {
-                        self.restore_pdf(browser);
+                        self.update_pdf_reading(browser);
                     }
                 }
             }
@@ -544,27 +476,12 @@ impl MediaObserver {
         Some(())
     }
 
-    fn restore_pdf(&self, browser: &Browser) -> Option<()> {
-        let restore = self.pdf_restore.as_ref()?;
-        let status = restore.status.get();
-        if matches!(status, RestoreStatus::Finished) {
-            return None;
-        }
+    fn update_pdf_reading(&self, browser: &Browser) -> Option<()> {
         let state = self.state.borrow();
         let (session, document, current) = state.pdf_viewer()?;
-        if document_url(browser)? != restore.url {
-            return None;
-        }
-        let Some(target) = restore.target(current) else {
-            restore.status.set(RestoreStatus::Finished);
-            return Some(());
-        };
-        if !matches!(status, RestoreStatus::Pending) {
-            return None;
-        }
+        let target = self.pdf_reading.observed(document_url(browser)?, current)?;
         let session = session.map(str::to_owned);
         let document = document.to_owned();
-        restore.status.set(RestoreStatus::Sent(Instant::now()));
         drop(state);
         send(
             browser,
@@ -724,24 +641,6 @@ mod tests {
             .runtime_event(None, "Runtime.executionContextsCleared", &Value::Null)
             .unwrap();
         assert!(state.pdf_viewer().is_none());
-    }
-
-    #[test]
-    fn pdf_restore_is_bound_to_the_initial_url_and_clamps_to_the_document() {
-        let start = "https://example.com/report.pdf";
-        let other = "https://example.com/other.pdf";
-        let restore = PdfRestore::initial(&InitialPage {
-            url: start,
-            scroll_position: None,
-            pdf_page: NonZeroU32::new(8),
-        })
-        .unwrap();
-        assert_eq!(restore.position_for(start), NonZeroU32::new(8));
-        assert!(restore.position_for(other).is_none());
-        assert_eq!(restore.target(PdfPage { page: 1, total: 3 }), Some(3));
-        assert!(restore.target(PdfPage { page: 3, total: 3 }).is_none());
-        restore.address_changed(other);
-        assert!(restore.position_for(start).is_none());
     }
 
     #[test]

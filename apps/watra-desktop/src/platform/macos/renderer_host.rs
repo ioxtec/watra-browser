@@ -2,9 +2,10 @@
 #![allow(unsafe_code)]
 
 use super::downloads::Downloads;
-use super::media_playback::{MediaMonitor, PdfRestore};
+use super::media_playback::MediaMonitor;
 use super::native_find::{FindLabels, FindSession, NativeFind};
 use super::page_scroll::PageScroll;
+use super::pdf_reading::PdfReading;
 use super::picture_in_picture::{self, Activity, Mode};
 use super::tab_activity::{ActivityCheck, ActivityResult};
 use super::terminal_view::TerminalView;
@@ -69,6 +70,7 @@ struct BrowserTab {
     picture_in_picture: Option<cef::Registration>,
     terminal: Rc<TerminalView>,
     media_monitor: Option<MediaMonitor>,
+    pdf_reading: Option<Rc<PdfReading>>,
 }
 
 impl BrowserTab {
@@ -408,8 +410,8 @@ impl CefRendererHost {
         let events_lifetime = lifetime.clone();
         let peek_events = self.peek_events.clone();
         let find_session = Rc::downgrade(&self.find_session);
-        let pdf_restore = PdfRestore::initial(&initial_page);
-        let pdf_navigation = pdf_restore.clone();
+        let pdf_reading = tab_id.map(|_| Rc::new(PdfReading::new(&initial_page)));
+        let pdf_events = pdf_reading.clone();
         let scroll = tab_id.map(|_| Rc::new(PageScroll::new(&initial_page)));
         let scroll_events = scroll.clone();
         let scroll_load = scroll.clone();
@@ -430,14 +432,22 @@ impl CefRendererHost {
             }
             if let Some((tab_id, scroll)) = tab_id.zip(scroll_events.as_ref()) {
                 match &event {
-                    PageEvent::DocumentStarted => scroll.document_started(),
+                    PageEvent::DocumentStarted => {
+                        scroll.document_started();
+                        if let Some(reading) = &pdf_events {
+                            reading.document_started();
+                        }
+                    }
                     PageEvent::AddressChanged { url } => {
-                        if let Some(request) = &pdf_navigation {
-                            request.address_changed(url);
+                        if let Some(reading) = &pdf_events {
+                            reading.address_changed(url);
                         }
                     }
                     PageEvent::RendererAvailabilityChanged { available: false } => {
                         scroll.renderer_stopped();
+                        if let Some(reading) = &pdf_events {
+                            reading.renderer_stopped();
+                        }
                     }
                     _ => {}
                 }
@@ -547,10 +557,11 @@ impl CefRendererHost {
             capturing_media,
             picture_in_picture: None,
             terminal,
-            media_monitor: tab_id.and_then(|_| {
+            media_monitor: pdf_reading.as_ref().and_then(|reading| {
                 let dirty = self.media_changes.entry(space_id.to_owned()).or_default();
-                MediaMonitor::start(&browser, dirty.clone(), pdf_restore)
+                MediaMonitor::start(&browser, dirty.clone(), reading.clone())
             }),
+            pdf_reading,
         };
         if !activate {
             Self::set_tab_visible(&tab, false);
@@ -1106,7 +1117,7 @@ impl RendererHost for CefRendererHost {
         saved: Option<NonZeroU32>,
     ) -> Option<NonZeroU32> {
         match self.tabs.iter().find(|tab| tab.id == tab_id) {
-            Some(tab) => tab.media_monitor.as_ref()?.pdf_position(&tab.browser, url),
+            Some(tab) => tab.pdf_reading.as_ref()?.position_for(url),
             None => saved,
         }
     }
