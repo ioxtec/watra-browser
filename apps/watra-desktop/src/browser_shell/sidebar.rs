@@ -429,7 +429,7 @@ pub(super) fn new_tab(
         .cursor_pointer()
         .hover(|style| style.bg(rgba(palette.hover)).text_color(rgb(palette.text)))
         .active(|style| style.bg(rgba(palette.pressed)))
-        .text_size(px(if roomy { 15. } else { 12.5 }))
+        .text_size(px(if shell.large_tab_labels { 15. } else { 12.5 }))
         .text_color(rgb(palette.muted))
         .on_mouse_down(
             MouseButton::Left,
@@ -497,7 +497,7 @@ pub(super) fn tab_row(
             row.hover(|style| style.bg(rgba(palette.hover)))
         })
         .text_color(rgb(if active { palette.text } else { palette.muted }))
-        .text_size(px(if shell.roomy_tabs { 15. } else { 12.5 }))
+        .text_size(px(if shell.large_tab_labels { 15. } else { 12.5 }))
         .on_click(cx.listener(move |shell, _, window, cx| {
             shell.tab_group_menu = None;
             shell.activate_tab(id, window);

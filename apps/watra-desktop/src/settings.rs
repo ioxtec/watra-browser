@@ -99,6 +99,7 @@ struct BrowserSettingsState {
     palette: ChromePalette,
     translucent_menus: bool,
     roomy_tabs: bool,
+    large_tab_labels: bool,
     toolbar_layout: ToolbarLayout,
     can_reset_browser_layout: bool,
     chrome_appearance_save_failed: bool,
@@ -164,6 +165,7 @@ impl SettingsView {
                     palette: shell.chrome(),
                     translucent_menus: shell.translucent_menus(),
                     roomy_tabs: shell.roomy_tabs(),
+                    large_tab_labels: shell.large_tab_labels(),
                     toolbar_layout: shell.toolbar_layout(),
                     can_reset_browser_layout: !shell.browser_layout_is_default(),
                     chrome_appearance_save_failed: shell.chrome_appearance_save_failed(),
@@ -575,6 +577,14 @@ impl SettingsView {
                     cx,
                 ))
                 .child(self.tab_toggle(
+                    "settings-large-tab-labels-toggle",
+                    "settings-large-tab-labels",
+                    "settings-large-tab-labels-detail",
+                    state.large_tab_labels,
+                    |shell, _| shell.toggle_large_tab_labels(),
+                    cx,
+                ))
+                .child(self.tab_toggle(
                     "settings-roomy-tabs-toggle",
                     "settings-roomy-tabs",
                     "settings-roomy-tabs-detail",
@@ -595,18 +605,55 @@ impl SettingsView {
                     cx,
                 ))
                 .when(!state.toolbar_layout.hide_navigation, |section| {
-                    section.child(self.tab_toggle(
-                        "settings-navigation-position-toggle",
-                        "settings-navigation-position",
-                        "settings-navigation-position-detail",
-                        state.toolbar_layout.navigation_on_right,
-                        |shell, window| {
-                            let mut layout = shell.toolbar_layout();
-                            layout.navigation_on_right = !layout.navigation_on_right;
-                            shell.set_toolbar_layout(layout, window);
-                        },
-                        cx,
-                    ))
+                    section
+                        .child(self.tab_toggle(
+                            "settings-navigation-back-toggle",
+                            "settings-navigation-back",
+                            "settings-navigation-back-detail",
+                            !state.toolbar_layout.hide_back,
+                            |shell, window| {
+                                let mut layout = shell.toolbar_layout();
+                                layout.hide_back = !layout.hide_back;
+                                shell.set_toolbar_layout(layout, window);
+                            },
+                            cx,
+                        ))
+                        .child(self.tab_toggle(
+                            "settings-navigation-forward-toggle",
+                            "settings-navigation-forward",
+                            "settings-navigation-forward-detail",
+                            !state.toolbar_layout.hide_forward,
+                            |shell, window| {
+                                let mut layout = shell.toolbar_layout();
+                                layout.hide_forward = !layout.hide_forward;
+                                shell.set_toolbar_layout(layout, window);
+                            },
+                            cx,
+                        ))
+                        .child(self.tab_toggle(
+                            "settings-navigation-reload-toggle",
+                            "settings-navigation-reload",
+                            "settings-navigation-reload-detail",
+                            !state.toolbar_layout.hide_reload,
+                            |shell, window| {
+                                let mut layout = shell.toolbar_layout();
+                                layout.hide_reload = !layout.hide_reload;
+                                shell.set_toolbar_layout(layout, window);
+                            },
+                            cx,
+                        ))
+                        .child(self.tab_toggle(
+                            "settings-navigation-position-toggle",
+                            "settings-navigation-position",
+                            "settings-navigation-position-detail",
+                            state.toolbar_layout.navigation_on_right,
+                            |shell, window| {
+                                let mut layout = shell.toolbar_layout();
+                                layout.navigation_on_right = !layout.navigation_on_right;
+                                shell.set_toolbar_layout(layout, window);
+                            },
+                            cx,
+                        ))
                 })
                 .child(self.tab_toggle(
                     "settings-terminal-button-toggle",

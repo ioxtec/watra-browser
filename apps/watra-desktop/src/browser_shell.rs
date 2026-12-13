@@ -201,6 +201,7 @@ pub(crate) struct BrowserShell {
     chrome_tone: ChromeTone,
     translucent_menus: bool,
     roomy_tabs: bool,
+    large_tab_labels: bool,
     toolbar_layout: ToolbarLayout,
     chrome_backdrop: crate::window_chrome::ChromeBackdrop,
     sidebar_transition: Transition,
@@ -284,6 +285,7 @@ impl BrowserShell {
             .iter()
             .find(|tab| tab.runtime_id == space.active_tab_id)
             .and_then(|tab| tab.url.as_deref());
+        let large_tab_labels = saved.large_tab_labels();
         let new_tab_label = localization.text("new-tab");
         let address_url = restored_url
             .map(|url| address_display::format(url, &new_tab_label))
@@ -327,6 +329,7 @@ impl BrowserShell {
             chrome_tone: ChromeTone::default(),
             translucent_menus: saved.translucent_menus,
             roomy_tabs: saved.roomy_tabs,
+            large_tab_labels,
             toolbar_layout: saved.toolbar_layout,
             chrome_backdrop: Default::default(),
             sidebar_transition: Transition::new(f32::from(saved.sidebar_open)),
@@ -1829,6 +1832,7 @@ impl BrowserShell {
             page_darkening: self.page_darkening.clone(),
             translucent_menus: self.translucent_menus,
             roomy_tabs: self.roomy_tabs,
+            large_tab_labels: Some(self.large_tab_labels),
             toolbar_layout: self.toolbar_layout,
             active_space_id: self.space_id.clone(),
             spaces,
@@ -1929,7 +1933,10 @@ impl BrowserShell {
     }
 
     pub(crate) fn toggle_translucent_chrome(&mut self) {
-        self.set_chrome_appearance(!self.translucent_chrome, self.roomy_tabs);
+        self.translucent_chrome = !self.translucent_chrome;
+        if !self.save_chrome_appearance(Self::saved_session) {
+            self.translucent_chrome = !self.translucent_chrome;
+        }
     }
 
     pub(crate) fn translucent_menus(&self) -> bool {
@@ -1948,14 +1955,20 @@ impl BrowserShell {
     }
 
     pub(crate) fn toggle_roomy_tabs(&mut self) {
-        self.set_chrome_appearance(self.translucent_chrome, !self.roomy_tabs);
+        self.roomy_tabs = !self.roomy_tabs;
+        if !self.save_chrome_appearance(Self::saved_session) {
+            self.roomy_tabs = !self.roomy_tabs;
+        }
     }
 
-    fn set_chrome_appearance(&mut self, translucent_chrome: bool, roomy_tabs: bool) {
-        let previous = (self.translucent_chrome, self.roomy_tabs);
-        (self.translucent_chrome, self.roomy_tabs) = (translucent_chrome, roomy_tabs);
+    pub(crate) fn large_tab_labels(&self) -> bool {
+        self.large_tab_labels
+    }
+
+    pub(crate) fn toggle_large_tab_labels(&mut self) {
+        self.large_tab_labels = !self.large_tab_labels;
         if !self.save_chrome_appearance(Self::saved_session) {
-            (self.translucent_chrome, self.roomy_tabs) = previous;
+            self.large_tab_labels = !self.large_tab_labels;
         }
     }
 
@@ -1980,6 +1993,7 @@ impl BrowserShell {
             && !self.translucent_chrome
             && !self.translucent_menus
             && !self.roomy_tabs
+            && !self.large_tab_labels
             && self.toolbar_layout == ToolbarLayout::default()
     }
 
@@ -1996,6 +2010,7 @@ impl BrowserShell {
             translucent_chrome: false,
             translucent_menus: false,
             roomy_tabs: false,
+            large_tab_labels: Some(false),
             toolbar_layout,
             ..shell.saved_session()
         }) {
@@ -2012,6 +2027,7 @@ impl BrowserShell {
         self.translucent_chrome = false;
         self.translucent_menus = false;
         self.roomy_tabs = false;
+        self.large_tab_labels = false;
         self.toolbar_layout = toolbar_layout;
         self.set_address_hovered(false);
         self.sync_renderer_layout(window);

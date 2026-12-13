@@ -205,7 +205,7 @@ pub(in crate::browser_shell) fn header(
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .text_sm()
-                .when(shell.roomy_tabs, |label| label.text_size(px(16.)))
+                .when(shell.large_tab_labels, |label| label.text_size(px(16.)))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(accent)
                 .child(group.name.clone()),

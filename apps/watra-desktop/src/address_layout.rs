@@ -31,7 +31,6 @@ pub(crate) const SPACE_SWITCHER_ARROW_WIDTH: f32 = 26.;
 pub(crate) const SPACE_SWITCHER_WIDTH: f32 = 2. * SPACE_SWITCHER_ARROW_WIDTH + CONTROL_SIZE;
 const TOOLBAR_SECTION_GAP: f32 = 12.;
 const NAV_MIN_LEFT: f32 = 128.;
-const NAV_GROUP_WIDTH: f32 = 3. * CONTROL_SIZE + 2. * CONTROL_GAP;
 const NAV_LEADING_GAP: f32 = CONTROL_GAP + 10.;
 
 #[derive(Clone, Copy)]
@@ -50,9 +49,23 @@ impl HorizontalBounds {
 #[serde(default)]
 pub(crate) struct ToolbarLayout {
     pub(crate) hide_navigation: bool,
+    pub(crate) hide_back: bool,
+    pub(crate) hide_forward: bool,
+    pub(crate) hide_reload: bool,
     pub(crate) navigation_on_right: bool,
     pub(crate) hide_terminal: bool,
     pub(crate) address_alignment: AddressAlignment,
+}
+
+impl ToolbarLayout {
+    fn navigation_width(self) -> Option<f32> {
+        let visible = [self.hide_back, self.hide_forward, self.hide_reload]
+            .into_iter()
+            .filter(|&hidden| !hidden)
+            .count();
+        (!self.hide_navigation && visible > 0)
+            .then_some(visible as f32 * CONTROL_STEP - CONTROL_GAP)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,19 +110,13 @@ impl ChromeLayout {
         let space_switcher_left = show_space_switcher
             .then_some(right_controls_start - TOOLBAR_SECTION_GAP - SPACE_SWITCHER_WIDTH);
         let trailing_start = space_switcher_left.unwrap_or(right_controls_start);
-        let (leading_navigation, trailing_navigation) = if options.hide_navigation {
-            (None, None)
-        } else if options.navigation_on_right {
-            (
-                None,
-                Some(trailing_start - TOOLBAR_SECTION_GAP - NAV_GROUP_WIDTH),
-            )
-        } else {
-            (Some(navigation_start), None)
-        };
-        let min_left = leading_navigation.map_or(navigation_start, |left| {
-            left + NAV_GROUP_WIDTH + NAV_LEADING_GAP
-        });
+        let navigation_width = options.navigation_width();
+        let leading_navigation = navigation_width.filter(|_| !options.navigation_on_right);
+        let trailing_navigation = navigation_width
+            .filter(|_| options.navigation_on_right)
+            .map(|width| trailing_start - TOOLBAR_SECTION_GAP - width);
+        let min_left =
+            navigation_start + leading_navigation.map_or(0., |width| width + NAV_LEADING_GAP);
         let max_right = trailing_navigation.unwrap_or(trailing_start) - TOOLBAR_SECTION_GAP;
         let width = (page.width * 0.54)
             .clamp(240., 520.)
@@ -125,7 +132,9 @@ impl ChromeLayout {
         };
         let bar = HorizontalBounds { left, width };
         Self {
-            navigation_left: leading_navigation.or(trailing_navigation),
+            navigation_left: leading_navigation
+                .map(|_| navigation_start)
+                .or(trailing_navigation),
             terminal_left,
             menu_left,
             space_switcher_left,
@@ -281,6 +290,7 @@ mod tests {
                                 hide_navigation,
                                 navigation_on_right,
                                 hide_terminal,
+                                ..ToolbarLayout::default()
                             },
                         );
                         let trailing = layout
@@ -292,9 +302,11 @@ mod tests {
                         if let Some(nav) = layout.navigation_left {
                             if navigation_on_right {
                                 assert!(layout.bar.right() < nav);
-                                assert!(nav + NAV_GROUP_WIDTH < trailing);
+                                assert!(nav + 3. * CONTROL_SIZE + 2. * CONTROL_GAP < trailing);
                             } else {
-                                assert!(nav + NAV_GROUP_WIDTH < layout.bar.left);
+                                assert!(
+                                    nav + 3. * CONTROL_SIZE + 2. * CONTROL_GAP < layout.bar.left
+                                );
                             }
                         }
                         let expanded = layout.editor(1., 0).horizontal;
@@ -303,6 +315,34 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn individual_navigation_buttons_release_only_their_own_space() {
+        for navigation_on_right in [false, true] {
+            let layout = |hide_back, hide_forward, hide_reload| {
+                ChromeLayout::new(
+                    760.,
+                    360.,
+                    true,
+                    ToolbarLayout {
+                        navigation_on_right,
+                        hide_back,
+                        hide_forward,
+                        hide_reload,
+                        ..ToolbarLayout::default()
+                    },
+                )
+            };
+            let all = layout(false, false, false);
+            let one = layout(true, false, true);
+            let none = layout(true, true, true);
+            assert_eq!(one.bar.width - all.bar.width, 2. * CONTROL_STEP);
+            assert!(none.bar.width > one.bar.width);
+            assert!(none.navigation_left.is_none());
+            assert_eq!(one.editor(0., 0).horizontal.left, one.bar.left);
+            assert_eq!(one.editor(0., 0).horizontal.width, one.bar.width);
         }
     }
 

@@ -21,15 +21,20 @@ pub(super) fn render(
             .flex()
             .flex_col()
             .child(
-                row(palette, "archive-toggle", shell.roomy_tabs)
-                    .child(if shell.archive_open { "▾" } else { "▸" })
-                    .child(format!("{heading} ({})", shell.archived_tabs.len()))
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        if shell.space_id == space_id {
-                            shell.archive_open = !shell.archive_open;
-                            cx.notify();
-                        }
-                    })),
+                row(
+                    palette,
+                    "archive-toggle",
+                    shell.roomy_tabs,
+                    shell.large_tab_labels,
+                )
+                .child(if shell.archive_open { "▾" } else { "▸" })
+                .child(format!("{heading} ({})", shell.archived_tabs.len()))
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    if shell.space_id == space_id {
+                        shell.archive_open = !shell.archive_open;
+                        cx.notify();
+                    }
+                })),
             )
             .when(shell.archive_open, |section| {
                 section.children(shell.archived_tabs.iter().map(|tab| {
@@ -41,7 +46,7 @@ pub(super) fn render(
                         tab.url
                     );
                     let id = SharedString::from(format!("archive-restore-{tab_id}"));
-                    row(palette, id, shell.roomy_tabs)
+                    row(palette, id, shell.roomy_tabs, shell.large_tab_labels)
                         .pl_4()
                         .tooltip(move |_, cx| cx.new(|_| Tooltip(tooltip.clone(), palette)).into())
                         .child(
@@ -67,6 +72,7 @@ fn row(
     palette: crate::chrome_theme::ChromePalette,
     id: impl Into<ElementId>,
     roomy: bool,
+    large_labels: bool,
 ) -> Stateful<Div> {
     div()
         .id(id)
@@ -77,7 +83,7 @@ fn row(
         .px_2()
         .rounded_md()
         .text_sm()
-        .when(roomy, |row| row.text_size(px(16.)))
+        .when(large_labels, |row| row.text_size(px(16.)))
         .text_color(rgb(palette.muted))
         .cursor_pointer()
         .hover(|style| style.bg(rgba(palette.hover)).text_color(rgb(palette.text)))

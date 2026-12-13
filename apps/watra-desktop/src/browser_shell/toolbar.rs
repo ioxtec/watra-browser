@@ -16,6 +16,7 @@ pub(super) fn render(
     cx: &mut Context<BrowserShell>,
 ) -> impl IntoElement {
     let palette = shell.chrome();
+    let toolbar_layout = shell.toolbar_layout();
     let (can_go_back, can_go_forward, is_loading) = shell.navigation_controls.unwrap_or_default();
     let (reload_icon, reload_label) = if is_loading {
         (Icon::Close, "toolbar-stop")
@@ -61,33 +62,39 @@ pub(super) fn render(
                     .top(px(address_layout::BAR_TOP))
                     .flex()
                     .gap(px(address_layout::CONTROL_GAP))
-                    .child(navigation(
-                        "back",
-                        Icon::Back,
-                        "toolbar-back",
-                        can_go_back,
-                        BrowserShell::go_back,
-                        shell,
-                        cx,
-                    ))
-                    .child(navigation(
-                        "forward",
-                        Icon::Forward,
-                        "toolbar-forward",
-                        can_go_forward,
-                        BrowserShell::go_forward,
-                        shell,
-                        cx,
-                    ))
-                    .child(navigation(
-                        "reload",
-                        reload_icon,
-                        reload_label,
-                        shell.navigation_controls.is_some(),
-                        BrowserShell::reload,
-                        shell,
-                        cx,
-                    )),
+                    .when(!toolbar_layout.hide_back, |group| {
+                        group.child(navigation(
+                            "back",
+                            Icon::Back,
+                            "toolbar-back",
+                            can_go_back,
+                            BrowserShell::go_back,
+                            shell,
+                            cx,
+                        ))
+                    })
+                    .when(!toolbar_layout.hide_forward, |group| {
+                        group.child(navigation(
+                            "forward",
+                            Icon::Forward,
+                            "toolbar-forward",
+                            can_go_forward,
+                            BrowserShell::go_forward,
+                            shell,
+                            cx,
+                        ))
+                    })
+                    .when(!toolbar_layout.hide_reload, |group| {
+                        group.child(navigation(
+                            "reload",
+                            reload_icon,
+                            reload_label,
+                            shell.navigation_controls.is_some(),
+                            BrowserShell::reload,
+                            shell,
+                            cx,
+                        ))
+                    }),
             )
         })
         .child(address_bar::render(shell, layout.bar, cx))

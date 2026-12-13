@@ -60,6 +60,8 @@ pub(crate) struct SavedSession {
     pub(crate) translucent_menus: bool,
     #[serde(default)]
     pub(crate) roomy_tabs: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) large_tab_labels: Option<bool>,
     #[serde(default, rename = "toolbar_visibility")]
     pub(crate) toolbar_layout: ToolbarLayout,
     pub(crate) active_space_id: String,
@@ -127,6 +129,11 @@ pub(crate) struct ScrollPosition {
 }
 
 impl SavedSession {
+    pub(crate) fn large_tab_labels(&self) -> bool {
+        // Older profiles used the same preference for spacing and label size.
+        self.large_tab_labels.unwrap_or(self.roomy_tabs)
+    }
+
     pub(crate) fn fresh() -> Self {
         let space_id = Uuid::new_v4().to_string();
         Self {
@@ -143,6 +150,7 @@ impl SavedSession {
             page_darkening: Default::default(),
             translucent_menus: false,
             roomy_tabs: false,
+            large_tab_labels: None,
             toolbar_layout: ToolbarLayout::default(),
             active_space_id: space_id.clone(),
             spaces: vec![SavedSpace {
@@ -735,6 +743,7 @@ mod tests {
         assert!(!restored.translucent_chrome);
         assert!(!restored.translucent_menus);
         assert!(!restored.roomy_tabs);
+        assert!(!restored.large_tab_labels());
         assert_eq!(
             restored.color_scheme,
             crate::chrome_theme::ColorScheme::Dark
@@ -750,6 +759,14 @@ mod tests {
         session.translucent_chrome = true;
         session.translucent_menus = true;
         session.roomy_tabs = true;
+        let legacy = serde_json::to_value(&session).unwrap();
+        assert!(legacy.get("large_tab_labels").is_none());
+        assert!(
+            serde_json::from_value::<SavedSession>(legacy)
+                .unwrap()
+                .large_tab_labels()
+        );
+        session.large_tab_labels = Some(false);
         session.color_scheme = crate::chrome_theme::ColorScheme::Light;
         session.page_darkening.enabled = true;
         session
@@ -757,6 +774,7 @@ mod tests {
             .exceptions
             .insert("example.test".into());
         session.toolbar_layout.hide_navigation = true;
+        session.toolbar_layout.hide_forward = true;
         session.toolbar_layout.navigation_on_right = true;
         session.toolbar_layout.address_alignment = crate::address_layout::AddressAlignment::Right;
         let restored: SavedSession =
@@ -769,6 +787,7 @@ mod tests {
         assert!(restored.translucent_chrome);
         assert!(restored.translucent_menus);
         assert!(restored.roomy_tabs);
+        assert!(!restored.large_tab_labels());
         assert_eq!(
             restored.color_scheme,
             crate::chrome_theme::ColorScheme::Light
