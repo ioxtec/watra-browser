@@ -2,7 +2,7 @@
 #![allow(unsafe_code)]
 
 use super::downloads::Downloads;
-use super::media_playback::MediaMonitor;
+use super::media_playback::{MediaMonitor, PdfRestore};
 use super::native_find::{FindLabels, FindSession, NativeFind};
 use super::page_scroll::PageScroll;
 use super::picture_in_picture::{self, Activity, Mode};
@@ -42,6 +42,7 @@ use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
     io,
+    num::NonZeroU32,
     path::{Path, PathBuf},
     rc::Rc,
     time::{Duration, Instant},
@@ -407,6 +408,8 @@ impl CefRendererHost {
         let events_lifetime = lifetime.clone();
         let peek_events = self.peek_events.clone();
         let find_session = Rc::downgrade(&self.find_session);
+        let pdf_restore = PdfRestore::initial(&initial_page);
+        let pdf_navigation = pdf_restore.clone();
         let scroll = tab_id.map(|_| Rc::new(PageScroll::new(&initial_page)));
         let scroll_events = scroll.clone();
         let scroll_load = scroll.clone();
@@ -428,6 +431,11 @@ impl CefRendererHost {
             if let Some((tab_id, scroll)) = tab_id.zip(scroll_events.as_ref()) {
                 match &event {
                     PageEvent::DocumentStarted => scroll.document_started(),
+                    PageEvent::AddressChanged { url } => {
+                        if let Some(request) = &pdf_navigation {
+                            request.address_changed(url);
+                        }
+                    }
                     PageEvent::RendererAvailabilityChanged { available: false } => {
                         scroll.renderer_stopped();
                     }
@@ -541,7 +549,7 @@ impl CefRendererHost {
             terminal,
             media_monitor: tab_id.and_then(|_| {
                 let dirty = self.media_changes.entry(space_id.to_owned()).or_default();
-                MediaMonitor::start(&browser, dirty.clone())
+                MediaMonitor::start(&browser, dirty.clone(), pdf_restore)
             }),
         };
         if !activate {
@@ -784,6 +792,7 @@ impl RendererHost for CefRendererHost {
         let initial = InitialPage {
             url,
             scroll_position: None,
+            pdf_page: None,
         };
         let engine = self.create_browser(&raw, layout, space_id, None, initial, false)?;
         self.downloads.set_active(None);
@@ -1088,6 +1097,18 @@ impl RendererHost for CefRendererHost {
         self.download_revision = revision;
         self.retire_download_browsers();
         true
+    }
+
+    fn pdf_position(
+        &self,
+        tab_id: u64,
+        url: &str,
+        saved: Option<NonZeroU32>,
+    ) -> Option<NonZeroU32> {
+        match self.tabs.iter().find(|tab| tab.id == tab_id) {
+            Some(tab) => tab.media_monitor.as_ref()?.pdf_position(&tab.browser, url),
+            None => saved,
+        }
     }
 
     fn pdf_cards(&self, space: &str) -> Vec<(u64, PdfCard)> {

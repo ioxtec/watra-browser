@@ -115,6 +115,7 @@ impl BrowserShell {
             };
             if tab.restored_url.as_deref() != Some(url) {
                 tab.restored_scroll = None;
+                tab.restored_pdf_page = None;
             }
             tab.restored_url = Some(url.to_owned());
             tab.set_title(super::address_display::location_label(url), None);

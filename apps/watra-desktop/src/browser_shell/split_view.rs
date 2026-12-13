@@ -83,6 +83,7 @@ impl BrowserShell {
             InitialPage {
                 url: &destination,
                 scroll_position: self.tabs[index].restored_scroll,
+                pdf_page: self.tabs[index].restored_pdf_page,
             },
         ) {
             self.tabs[index].session = Some(BrowserCore::new(engine));

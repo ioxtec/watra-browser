@@ -5,6 +5,7 @@ use std::{
     collections::{HashSet, VecDeque},
     fs::{self, File, OpenOptions, TryLockError},
     io::{self, Read, Write},
+    num::NonZeroU32,
     path::{Path, PathBuf},
     sync::{
         Mutex,
@@ -106,6 +107,8 @@ pub(crate) struct SavedTab {
     pub(crate) group_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) scroll_position: Option<ScrollPosition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) pdf_page: Option<NonZeroU32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,6 +144,7 @@ impl SavedSession {
                     pinned_url: None,
                     group_id: None,
                     scroll_position: None,
+                    pdf_page: None,
                 }],
                 recently_closed: Vec::new(),
                 tab_groups: Vec::new(),
@@ -918,6 +922,7 @@ mod tests {
                 pinned_url: None,
                 group_id: None,
                 scroll_position: None,
+                pdf_page: None,
             }],
             recently_closed: Vec::new(),
             tab_groups: Vec::new(),
@@ -968,6 +973,7 @@ mod tests {
                 pinned_url: None,
                 group_id: None,
                 scroll_position: None,
+                pdf_page: None,
             });
             session.next_tab_id = runtime_id + 1;
             if session.spaces[0].tabs.len() == MAX_TABS_PER_SPACE {

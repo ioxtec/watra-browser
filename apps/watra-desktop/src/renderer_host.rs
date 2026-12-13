@@ -8,6 +8,7 @@ use crate::{
 };
 use gpui::{App, Window};
 use raw_window_handle::RawWindowHandle;
+use std::num::NonZeroU32;
 use watra_engine_api::BrowserEngine;
 
 pub(crate) enum PeekEvent {
@@ -29,6 +30,7 @@ pub(crate) struct RendererLayout {
 pub(crate) struct InitialPage<'a> {
     pub(crate) url: &'a str,
     pub(crate) scroll_position: Option<ScrollPosition>,
+    pub(crate) pdf_page: Option<NonZeroU32>,
 }
 
 pub(crate) enum TabSuspension {
@@ -115,6 +117,8 @@ pub(crate) trait RendererHost {
     fn download_rows(&self, space: &str) -> Vec<DownloadRow>;
     fn cancel_download(&self, space: &str, id: DownloadId);
     fn poll_downloads(&mut self, window: &Window) -> bool;
+    fn pdf_position(&self, tab_id: u64, url: &str, saved: Option<NonZeroU32>)
+    -> Option<NonZeroU32>;
     fn pdf_cards(&self, space: &str) -> Vec<(u64, PdfCard)>;
     fn step_pdf(&self, space: &str, tab_id: u64, document: &str, step: PdfStep);
     fn media_cards(&self, space: &str) -> Vec<(u64, MediaCard)>;

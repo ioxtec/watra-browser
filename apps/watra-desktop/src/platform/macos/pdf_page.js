@@ -4,7 +4,7 @@
     if (typeof signal !== "function") return;
 
     if (window === window.top && ["http:", "https:"].includes(location.protocol)) {
-        if (document.contentType === "application/pdf") signal("pdf:main");
+        signal(document.contentType === "application/pdf" ? "pdf:main" : "pdf:other");
         return;
     }
     if (location.protocol !== "chrome-extension:" ||
@@ -38,16 +38,21 @@
         }
     }
 
+    function changePage(target, {selector, input, page, total}) {
+        if (!input || selector.activeElement === input ||
+            !Number.isSafeInteger(target) || !Number.isSafeInteger(total) ||
+            target < 1 || target > total || target === page) return;
+
+        input.value = String(target);
+        input.dispatchEvent(new Event("change", {bubbles: true}));
+    }
+
     globalThis.watraStepPdfPage = step => {
         if (step !== -1 && step !== 1) return;
-        const {selector, input, page, total} = readPage();
-        if (!input || selector.activeElement === input ||
-            !Number.isSafeInteger(page) || !Number.isSafeInteger(total) ||
-            page < 1 || page > total || page + step < 1 || page + step > total) return;
-
-        input.value = String(page + step);
-        input.dispatchEvent(new Event("change", {bubbles: true}));
+        const state = readPage();
+        changePage(state.page + step, state);
     };
+    globalThis.watraRestorePdfPage = page => changePage(page, readPage());
 
     setInterval(report, 500);
     report();

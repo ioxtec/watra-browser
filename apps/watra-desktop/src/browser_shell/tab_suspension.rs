@@ -89,6 +89,7 @@ impl BrowserShell {
         // Preserve the fresh offset before retiring the browser that supplied it.
         let position = (position.x != 0 || position.y != 0).then_some(position);
         saved.scroll_position = position;
+        let pdf_page = saved.pdf_page;
         if let Err(error) = store.write_now(|store| store.checkpoint(snapshot)) {
             self.tabs[index].next_suspension_check = Some(now + CHECK_RETRY_INTERVAL);
             diagnostics::event(&format!("tab.suspension.checkpoint_failed={error}"));
@@ -96,6 +97,7 @@ impl BrowserShell {
         }
         let tab = &mut self.tabs[index];
         tab.restored_scroll = position;
+        tab.restored_pdf_page = pdf_page;
         tab.restored_url = Some(url.clone());
         tab.session.take();
         self.renderer.suspend_tab(id, &url);
