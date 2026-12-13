@@ -81,6 +81,7 @@ actions!(
         OpenBookmarks,
         BookmarkCurrentPage,
         ToggleBookmarkBar,
+        OpenAbout,
         OpenSettings,
         NewSpace,
         NextSpace,
@@ -298,6 +299,8 @@ pub(crate) fn run() {
         let watra_menu = Menu {
             name: "Watra".into(),
             items: vec![
+                MenuItem::action(localization.text("menu-about"), OpenAbout),
+                MenuItem::separator(),
                 MenuItem::action(
                     localization.text("settings-shortcut-settings"),
                     OpenSettings,
@@ -686,6 +689,9 @@ pub(crate) fn run() {
         cx.bind_keys((1..=9).map(|number| {
             KeyBinding::new(&format!("cmd-{number}"), SelectTabNumber { number }, None)
         }));
+        cx.on_action(move |_: &OpenAbout, cx| {
+            cx.defer(move |cx| settings::open_about(browser_window, cx));
+        });
         cx.on_action(move |_: &OpenSettings, cx| {
             cx.defer(move |cx| settings::open(browser_window, cx));
         });

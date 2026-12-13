@@ -8,6 +8,18 @@ use crate::{
 use gpui::{prelude::*, *};
 
 pub(crate) fn open(browser_window: WindowHandle<BrowserShell>, cx: &mut App) {
+    open_section(browser_window, None, cx);
+}
+
+pub(crate) fn open_about(browser_window: WindowHandle<BrowserShell>, cx: &mut App) {
+    open_section(browser_window, Some(Section::About), cx);
+}
+
+fn open_section(
+    browser_window: WindowHandle<BrowserShell>,
+    section: Option<Section>,
+    cx: &mut App,
+) {
     let Ok((existing, title)) = browser_window.read_with(cx, |shell, _| {
         (
             shell.settings_window,
@@ -18,7 +30,13 @@ pub(crate) fn open(browser_window: WindowHandle<BrowserShell>, cx: &mut App) {
     };
     if let Some(existing) = existing
         && existing
-            .update(cx, |_, window, _| window.activate_window())
+            .update(cx, |view, window, cx| {
+                if let Some(section) = section {
+                    view.section = section;
+                    cx.notify();
+                }
+                window.activate_window();
+            })
             .is_ok()
     {
         return;
@@ -34,7 +52,9 @@ pub(crate) fn open(browser_window: WindowHandle<BrowserShell>, cx: &mut App) {
             window_min_size: Some(size(px(680.), px(480.))),
             ..Default::default()
         },
-        move |_, cx| cx.new(|cx| SettingsView::new(browser_window, cx)),
+        move |_, cx| {
+            cx.new(|cx| SettingsView::new(browser_window, section.unwrap_or(Section::General), cx))
+        },
     ) {
         let _ = browser_window.update(cx, |shell, _, _| {
             shell.settings_window = Some(handle);
@@ -133,7 +153,11 @@ pub(crate) struct SettingsView {
 }
 
 impl SettingsView {
-    pub(crate) fn new(browser_window: WindowHandle<BrowserShell>, cx: &mut Context<Self>) -> Self {
+    fn new(
+        browser_window: WindowHandle<BrowserShell>,
+        section: Section,
+        cx: &mut Context<Self>,
+    ) -> Self {
         // Space and tab changes originate in the browser window, so redraw settings when it changes.
         let browser_subscription = browser_window
             .entity(cx)
@@ -142,7 +166,7 @@ impl SettingsView {
         Self {
             browser_window,
             localization: Localization::from_system(),
-            section: Section::General,
+            section,
             palette: ChromePalette::default(),
             _browser_subscription: browser_subscription,
         }

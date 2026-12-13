@@ -26,6 +26,10 @@ bundle-cef-app watra-desktop -o "$ROOT_DIR/target/watra" -i com.ioxtec.watra -d 
 APP_BUNDLE="$ROOT_DIR/target/watra/watra-desktop.app"
 # AppKit uses the bundle name for the application menu.
 /usr/bin/plutil -replace CFBundleName -string Watra "$APP_BUNDLE/Contents/Info.plist"
+package_id=$(cargo pkgid --locked --package watra-desktop)
+version="${package_id##*#}"
+version="${version##*@}"
+/usr/bin/plutil -replace CFBundleShortVersionString -string "$version" "$APP_BUNDLE/Contents/Info.plist"
 codesign --force --deep --sign - "$APP_BUNDLE"
 if [ "${1:-}" != --build-only ]; then
     if [ "${1:-}" = --normal-profile ]; then
