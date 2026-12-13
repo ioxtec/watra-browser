@@ -247,3 +247,5 @@ media-volume-down = Lower media volume
 media-volume-up = Raise media volume
 
 pdf-page = PDF page
+pdf-previous-page = Previous PDF page
+pdf-next-page = Next PDF page

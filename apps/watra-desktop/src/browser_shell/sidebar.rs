@@ -98,7 +98,7 @@ pub(super) fn render(
                                     .flex_col()
                                     .gap(px(3.))
                                     .children(media::render(shell, cx))
-                                    .children(pdf::render(shell))
+                                    .children(pdf::render(shell, cx))
                                     .when(!shell.top_tabs, |list| {
                                         list.children(pinned::render(shell, full_width - 20., cx))
                                             .children(groups::rows(shell, cx))

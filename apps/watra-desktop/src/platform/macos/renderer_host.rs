@@ -17,8 +17,10 @@ use crate::{
     downloads::{DownloadId, DownloadRow},
     media_playback::{MediaAction, MediaCard},
     platform::macos::address_editor::{AddressEditor, AddressLabels},
-    renderer_host::TabSuspension,
-    renderer_host::{InitialPage, PeekEvent, RendererHost, RendererLayout, TerminalPresentation},
+    renderer_host::{
+        InitialPage, PdfCard, PdfStep, PeekEvent, RendererHost, RendererLayout, TabSuspension,
+        TerminalPresentation,
+    },
     session_store::{ScrollPosition, SessionStore},
     space_appearance::SpaceTheme,
 };
@@ -1088,12 +1090,23 @@ impl RendererHost for CefRendererHost {
         true
     }
 
-    fn pdf_cards(&self, space: &str) -> Vec<(u64, crate::renderer_host::PdfPage)> {
+    fn pdf_cards(&self, space: &str) -> Vec<(u64, PdfCard)> {
         self.tabs
             .iter()
             .filter(|tab| tab.space_id == space)
-            .filter_map(|tab| Some((tab.id, tab.media_monitor.as_ref()?.pdf_page()?)))
+            .filter_map(|tab| Some((tab.id, tab.media_monitor.as_ref()?.pdf_card()?)))
             .collect()
+    }
+
+    fn step_pdf(&self, space: &str, tab_id: u64, document: &str, step: PdfStep) {
+        if let Some(tab) = self
+            .tabs
+            .iter()
+            .find(|tab| tab.space_id == space && tab.id == tab_id)
+            && let Some(monitor) = &tab.media_monitor
+        {
+            monitor.step_pdf(&tab.browser, document, step);
+        }
     }
 
     fn media_cards(&self, space: &str) -> Vec<(u64, MediaCard)> {

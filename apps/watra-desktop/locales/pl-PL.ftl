@@ -247,3 +247,5 @@ media-volume-down = Zmniejsz głośność odtwarzania
 media-volume-up = Zwiększ głośność odtwarzania
 
 pdf-page = Strona PDF
+pdf-previous-page = Poprzednia strona PDF
+pdf-next-page = Następna strona PDF
