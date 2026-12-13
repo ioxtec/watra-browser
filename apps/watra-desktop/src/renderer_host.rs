@@ -45,6 +45,12 @@ pub(crate) enum TerminalPresentation {
     Text,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PdfPage {
+    pub(crate) page: u32,
+    pub(crate) total: u32,
+}
+
 /// Native surface lifecycle boundary between shared UI and rendering backends.
 pub(crate) trait RendererHost {
     fn initialize(
@@ -98,6 +104,7 @@ pub(crate) trait RendererHost {
     fn download_rows(&self, space: &str) -> Vec<DownloadRow>;
     fn cancel_download(&self, space: &str, id: DownloadId);
     fn poll_downloads(&mut self, window: &Window) -> bool;
+    fn pdf_cards(&self, space: &str) -> Vec<(u64, PdfPage)>;
     fn media_cards(&self, space: &str) -> Vec<(u64, MediaCard)>;
     fn control_media(&self, tab_id: u64, document: &str, player: u32, action: MediaAction);
     fn poll_media(&mut self, space: &str) -> bool;

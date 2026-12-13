@@ -245,3 +245,5 @@ media-pause = Pause media
 media-seek = Seek in the media
 media-volume-down = Lower media volume
 media-volume-up = Raise media volume
+
+pdf-page = PDF page

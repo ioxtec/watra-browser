@@ -1088,6 +1088,14 @@ impl RendererHost for CefRendererHost {
         true
     }
 
+    fn pdf_cards(&self, space: &str) -> Vec<(u64, crate::renderer_host::PdfPage)> {
+        self.tabs
+            .iter()
+            .filter(|tab| tab.space_id == space)
+            .filter_map(|tab| Some((tab.id, tab.media_monitor.as_ref()?.pdf_page()?)))
+            .collect()
+    }
+
     fn media_cards(&self, space: &str) -> Vec<(u64, MediaCard)> {
         self.tabs
             .iter()

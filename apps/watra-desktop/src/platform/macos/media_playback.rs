@@ -1,4 +1,7 @@
-use crate::media_playback::{MediaAction, MediaCard, MediaPlayback};
+use crate::{
+    media_playback::{MediaAction, MediaCard, MediaPlayback},
+    renderer_host::PdfPage,
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use cef::rc::Rc as _;
 use cef::{
@@ -21,7 +24,10 @@ const WORLD: &str = "watra-media-playback";
 const BINDING: &str = "watraMediaPlayback";
 const ARTWORK_EDGE: u32 = 32;
 const ARTWORK_BYTES: usize = (ARTWORK_EDGE * ARTWORK_EDGE * 4) as usize;
-const SCRIPT: &str = include_str!("media_playback.js");
+const SCRIPT: &str = concat!(
+    include_str!("media_playback.js"),
+    include_str!("pdf_page.js")
+);
 
 #[derive(Default)]
 struct PlayerState {
@@ -39,6 +45,8 @@ struct Target {
 struct Context {
     unique_id: String,
     player: Option<Player>,
+    main_pdf: bool,
+    pdf_page: Option<PdfPage>,
 }
 
 struct Player {
@@ -136,6 +144,23 @@ impl PlayerState {
         })
     }
 
+    fn pdf_page(&self) -> Option<PdfPage> {
+        if !self.root.contexts.values().any(|context| context.main_pdf) {
+            return None;
+        }
+        let mut pages = std::iter::once(&self.root)
+            .chain(self.frames.values())
+            .flat_map(|target| {
+                target
+                    .contexts
+                    .values()
+                    .filter_map(|context| context.pdf_page)
+            });
+        let page = pages.next()?;
+        // The viewer may create extra contexts. Suppress ambiguous reports.
+        pages.next().is_none().then_some(page)
+    }
+
     fn detach(&mut self, parent: Option<&str>, session: &str) {
         if self
             .frames
@@ -168,6 +193,8 @@ impl PlayerState {
                         Context {
                             unique_id: context["uniqueId"].as_str()?.to_owned(),
                             player: None,
+                            main_pdf: false,
+                            pdf_page: None,
                         },
                     );
                 }
@@ -188,8 +215,22 @@ impl PlayerState {
                     return None;
                 }
                 let id = params["executionContextId"].as_i64()?;
-                let mut report: Option<MediaReport> =
-                    serde_json::from_str(params["payload"].as_str()?).ok()?;
+                let payload = params["payload"].as_str()?;
+                if let Some(pdf) = payload.strip_prefix("pdf:") {
+                    let context = self.target_mut(session)?.contexts.get_mut(&id)?;
+                    if pdf == "main" && session.is_none() {
+                        context.main_pdf = true;
+                    } else if pdf == "clear" {
+                        context.pdf_page = None;
+                    } else if let Some((page, total)) = pdf.split_once('/') {
+                        let (page, total) = (page.parse().ok()?, total.parse().ok()?);
+                        if page > 0 && page <= total {
+                            context.pdf_page = Some(PdfPage { page, total });
+                        }
+                    }
+                    return Some(());
+                }
+                let mut report: Option<MediaReport> = serde_json::from_str(payload).ok()?;
                 if let Some(report) = &mut report {
                     if report.playback.volume > 100 {
                         return None;
@@ -270,6 +311,10 @@ impl MediaMonitor {
         })
     }
 
+    pub(super) fn pdf_page(&self) -> Option<PdfPage> {
+        self.state.borrow().pdf_page()
+    }
+
     pub(super) fn control(
         &self,
         browser: &Browser,
@@ -322,7 +367,7 @@ cef::wrap_dev_tools_message_observer! {
 
         fn on_dev_tools_agent_detached(&self, _browser: Option<&mut Browser>) {
             let mut state = self.state.borrow_mut();
-            if state.visible().is_some() {
+            if state.visible().is_some() || state.pdf_page().is_some() {
                 self.dirty.set(true);
             }
             *state = PlayerState::default();
@@ -356,19 +401,19 @@ impl MediaObserver {
                 install_frame_binding(browser, child);
             }
             "Target.detachedFromTarget" => {
-                let before = state.visible();
+                let before = (state.visible(), state.pdf_page());
                 state.detach(session, params["sessionId"].as_str()?);
                 self.dirty
-                    .set(self.dirty.get() || before != state.visible());
+                    .set(self.dirty.get() || before != (state.visible(), state.pdf_page()));
             }
             "Runtime.executionContextCreated"
             | "Runtime.executionContextDestroyed"
             | "Runtime.executionContextsCleared"
             | "Runtime.bindingCalled" => {
-                let before = state.visible();
+                let before = (state.visible(), state.pdf_page());
                 state.runtime_event(session, method, params)?;
                 self.dirty
-                    .set(self.dirty.get() || before != state.visible());
+                    .set(self.dirty.get() || before != (state.visible(), state.pdf_page()));
             }
             _ => {}
         }
@@ -474,6 +519,44 @@ mod tests {
         assert_eq!(state.selected().unwrap().1, "frame-document");
         state.detach(None, "frame");
         assert!(state.selected().is_none());
+    }
+
+    #[test]
+    fn pdf_progress_requires_a_top_level_pdf_and_a_single_ready_viewer() {
+        let mut state = PlayerState::default();
+        context(&mut state, None, "main-document");
+        for frame in ["viewer", "second-viewer"] {
+            state.frames.insert(frame.into(), Target::default());
+            context(&mut state, Some(frame), frame);
+        }
+        let report = |state: &mut PlayerState, session, payload| {
+            state
+                .runtime_event(
+                    session,
+                    "Runtime.bindingCalled",
+                    &json!({
+                        "name": BINDING, "executionContextId": 1, "payload": payload
+                    }),
+                )
+                .unwrap();
+        };
+
+        report(&mut state, Some("viewer"), "pdf:1/3");
+        report(&mut state, Some("viewer"), "pdf:main");
+        assert!(state.pdf_page().is_none());
+        report(&mut state, None, "pdf:main");
+        assert_eq!(state.pdf_page().map(|progress| progress.page), Some(1));
+        report(&mut state, Some("viewer"), "pdf:2/3");
+        report(&mut state, Some("second-viewer"), "pdf:0/0");
+        assert_eq!(state.pdf_page().map(|progress| progress.page), Some(2));
+        report(&mut state, Some("second-viewer"), "pdf:1/3");
+        assert!(state.pdf_page().is_none());
+        state.detach(None, "second-viewer");
+        assert_eq!(state.pdf_page().map(|progress| progress.page), Some(2));
+        state
+            .runtime_event(None, "Runtime.executionContextsCleared", &Value::Null)
+            .unwrap();
+        assert!(state.pdf_page().is_none());
     }
 
     #[test]

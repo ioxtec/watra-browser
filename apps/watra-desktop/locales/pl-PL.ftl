@@ -245,3 +245,5 @@ media-pause = Wstrzymaj odtwarzanie
 media-seek = Ustaw pozycję odtwarzania
 media-volume-down = Zmniejsz głośność odtwarzania
 media-volume-up = Zwiększ głośność odtwarzania
+
+pdf-page = Strona PDF
