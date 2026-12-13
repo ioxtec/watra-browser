@@ -241,6 +241,7 @@ menu-terminal-view = Widok terminalowy
 menu-terminal-text = Widok terminalowy — sam tekst
 
 media-play = Wznów odtwarzanie
+media-playing = Odtwarzanie
 media-pause = Wstrzymaj odtwarzanie
 media-seek = Ustaw pozycję odtwarzania
 media-volume-down = Zmniejsz głośność odtwarzania

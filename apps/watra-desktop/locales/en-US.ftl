@@ -241,6 +241,7 @@ menu-terminal-view = Terminal View
 menu-terminal-text = Terminal View — Text Only
 
 media-play = Play media
+media-playing = Playing
 media-pause = Pause media
 media-seek = Seek in the media
 media-volume-down = Lower media volume

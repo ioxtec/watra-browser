@@ -4,7 +4,7 @@ use super::{
 };
 use crate::media_playback::{MediaAction, MediaCard, MediaPlayback};
 use gpui::{prelude::*, *};
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, f32::consts::TAU, rc::Rc, time::Duration};
 
 #[derive(Clone)]
 struct Player {
@@ -104,7 +104,10 @@ fn render_card(
                                     .child(artist),
                             )
                         }),
-                ),
+                )
+                .when(playback.playing, |header| {
+                    header.child(playback_indicator(shell))
+                }),
         )
         .child(progress(shell, playback, &player, cx))
         .child(
@@ -143,6 +146,35 @@ fn render_card(
                     cx,
                 )),
         )
+}
+
+fn playback_indicator(shell: &BrowserShell) -> AnyElement {
+    let label = shell.localization.text("media-playing");
+    let accent = rgb(shell.appearance.accent());
+    let indicator = div()
+        .id("media-playing")
+        .flex()
+        .flex_none()
+        .items_end()
+        .gap(px(2.))
+        .h(px(10.))
+        .tooltip(move |_, cx| cx.new(|_| Tooltip(label.clone())).into());
+    let draw = move |indicator: Stateful<Div>, phase: f32| {
+        indicator.children([0., 0.26, 0.62].map(|offset| {
+            let height = 6. + ((phase + offset) * TAU).sin() * 3.;
+            div().w(px(2.)).h(px(height)).rounded(px(1.)).bg(accent)
+        }))
+    };
+    if shell.reduce_motion {
+        return draw(indicator, 0.).into_any_element();
+    }
+    indicator
+        .with_animation(
+            "media-playing-motion",
+            Animation::new(Duration::from_millis(900)).repeat(),
+            draw,
+        )
+        .into_any_element()
 }
 
 fn progress(
