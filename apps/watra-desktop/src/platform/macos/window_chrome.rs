@@ -77,7 +77,7 @@ impl ChromeBackdrop {
             let mtm = MainThreadMarker::new().expect("Window chrome requires the main thread");
             let effect = NSVisualEffectView::initWithFrame(mtm.alloc(), content.bounds());
             effect.setAppearance(native_appearance(tone).as_deref());
-            effect.setMaterial(NSVisualEffectMaterial::UnderWindowBackground);
+            effect.setMaterial(NSVisualEffectMaterial::Sidebar);
             effect.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
             effect.setState(NSVisualEffectState::FollowsWindowActiveState);
             effect.setAutoresizingMask(

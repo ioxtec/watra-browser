@@ -11,7 +11,10 @@ const HTML: &str = r##"<!doctype html>
 * { box-sizing: border-box }
 body {
   margin: 0; min-height: 100vh; display: grid; place-items: center;
-  background: var(--watra-background, {{theme-background}}); color: #f1eded;
+  --surface: var(--watra-background, {{theme-background}});
+  background: var(--surface);
+  background: radial-gradient(ellipse at 50% 32%, var(--surface), color-mix(in srgb, var(--surface) 66%, #120f0c));
+  color: #f3eee6;
   font: 15px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 .home { margin-top: -8vh; text-align: center }
@@ -22,7 +25,7 @@ body {
 }
 .fire svg { position: absolute; inset: 7px; width: 86px; height: 86px; overflow: visible }
 h1 { margin: 0 0 8px; font-size: 23px; font-weight: 500 }
-p { margin: 0 0 28px; color: #bdb7bc }
+p { margin: 0 0 28px; color: #c3b9ab }
 .links { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; padding: 0 16px }
 .links a {
   min-width: 96px; padding: 12px 14px; border: 1px solid #ffffff15;

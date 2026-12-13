@@ -1,5 +1,6 @@
 use crate::{
     address_input::navigation_target,
+    address_layout::{TRAFFIC_LIGHT_LEFT, TRAFFIC_LIGHT_TOP},
     bookmarks::{self, BookmarkStore},
     browser_session::TabEventQueue,
     browser_shell::{
@@ -536,7 +537,10 @@ pub(crate) fn run() {
                     titlebar: Some(TitlebarOptions {
                         title: Some(title.into()),
                         appears_transparent: true,
-                        traffic_light_position: None,
+                        traffic_light_position: Some(point(
+                            px(TRAFFIC_LIGHT_LEFT),
+                            px(TRAFFIC_LIGHT_TOP),
+                        )),
                     }),
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     // Keep the address field and browser viewport usable at the smallest size.

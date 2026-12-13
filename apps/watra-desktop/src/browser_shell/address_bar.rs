@@ -20,7 +20,7 @@ pub(super) fn render(
     } else if insecure {
         (Icon::Insecure, shell.chrome_accent())
     } else {
-        (Icon::Site, palette.dim)
+        (Icon::Site, shell.chrome_accent())
     };
     let title = if blank {
         shell.localization.text("address-placeholder")
@@ -39,10 +39,10 @@ pub(super) fn render(
         .h(px(BAR_HEIGHT))
         .pl(px(ADDRESS_ICON_INSET - 1.))
         .pr(px(if show_shortcut { 42. } else { 10. }))
-        .rounded(px(9.))
+        .rounded(px(7.))
         .border_1()
-        .border_color(chrome::tint(palette.overlay, 0.055 + hover * 0.075))
-        .bg(chrome::tint(palette.overlay, 0.044 + hover * 0.055))
+        .border_color(chrome::tint(shell.chrome_accent(), 0.20 + hover * 0.2))
+        .bg(chrome::tint(palette.background, 0.76 + hover * 0.16))
         .flex()
         .items_center()
         .cursor_pointer()

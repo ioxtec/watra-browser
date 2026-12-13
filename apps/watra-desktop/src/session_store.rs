@@ -50,7 +50,7 @@ pub(crate) struct SavedSession {
     pub(crate) top_tabs: bool,
     #[serde(default)]
     pub(crate) automatic_picture_in_picture: bool,
-    #[serde(default)]
+    #[serde(default = "default_translucent_chrome")]
     pub(crate) translucent_chrome: bool,
     #[serde(default)]
     pub(crate) color_scheme: crate::chrome_theme::ColorScheme,
@@ -128,6 +128,12 @@ pub(crate) struct ScrollPosition {
     pub(crate) y: i32,
 }
 
+pub(crate) const DEFAULT_TRANSLUCENT_CHROME: bool = true;
+
+fn default_translucent_chrome() -> bool {
+    DEFAULT_TRANSLUCENT_CHROME
+}
+
 impl SavedSession {
     pub(crate) fn large_tab_labels(&self) -> bool {
         // Older profiles used the same preference for spacing and label size.
@@ -145,13 +151,13 @@ impl SavedSession {
             tab_suspension: false,
             top_tabs: false,
             automatic_picture_in_picture: false,
-            translucent_chrome: false,
+            translucent_chrome: DEFAULT_TRANSLUCENT_CHROME,
             color_scheme: Default::default(),
             page_darkening: Default::default(),
             translucent_menus: false,
             roomy_tabs: false,
             large_tab_labels: None,
-            toolbar_layout: ToolbarLayout::default(),
+            toolbar_layout: ToolbarLayout::preferred(),
             active_space_id: space_id.clone(),
             spaces: vec![SavedSpace {
                 id: space_id,
@@ -740,7 +746,7 @@ mod tests {
         assert!(!restored.new_tabs_first);
         assert!(!restored.top_tabs);
         assert!(!restored.automatic_picture_in_picture);
-        assert!(!restored.translucent_chrome);
+        assert!(restored.translucent_chrome);
         assert!(!restored.translucent_menus);
         assert!(!restored.roomy_tabs);
         assert!(!restored.large_tab_labels());
@@ -756,7 +762,7 @@ mod tests {
         session.new_tabs_first = true;
         session.top_tabs = true;
         session.automatic_picture_in_picture = true;
-        session.translucent_chrome = true;
+        session.translucent_chrome = false;
         session.translucent_menus = true;
         session.roomy_tabs = true;
         let legacy = serde_json::to_value(&session).unwrap();
@@ -784,7 +790,7 @@ mod tests {
         assert!(restored.new_tabs_first);
         assert!(restored.top_tabs);
         assert!(restored.automatic_picture_in_picture);
-        assert!(restored.translucent_chrome);
+        assert!(!restored.translucent_chrome);
         assert!(restored.translucent_menus);
         assert!(restored.roomy_tabs);
         assert!(!restored.large_tab_labels());

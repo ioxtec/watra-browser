@@ -71,12 +71,12 @@ impl SpaceTheme {
 
     pub(crate) fn background(self) -> u32 {
         match self {
-            Self::Slate => 0x262329,
+            Self::Slate => 0x29251f,
             Self::Rose => 0x30242c,
             Self::Lavender => 0x29263a,
             Self::Ocean => 0x202c38,
             Self::Forest => 0x213129,
-            Self::Amber => 0x352c22,
+            Self::Amber => 0x30271d,
             Self::Charcoal => 0x1d1e24,
             Self::Clay => 0x382a29,
         }
@@ -84,7 +84,7 @@ impl SpaceTheme {
 
     pub(crate) fn accent(self) -> u32 {
         match self {
-            Self::Slate => 0xe7a957,
+            Self::Slate => 0xe9b572,
             Self::Rose => 0xe4a3b4,
             Self::Lavender => 0xbdb0ef,
             Self::Ocean => 0x89b9df,

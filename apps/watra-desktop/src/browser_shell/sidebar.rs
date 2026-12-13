@@ -223,13 +223,26 @@ pub(super) fn render(
 
 fn page_surface(shell: &BrowserShell, tab_id: u64, cx: &mut Context<BrowserShell>) -> Div {
     let palette = shell.chrome();
+    let accent = shell.chrome_accent();
     div()
         .h_full()
+        .relative()
         .rounded(px(PAGE_RADIUS))
-        .bg(rgb(shell.chrome_background()))
+        .bg(linear_gradient(
+            155.,
+            linear_color_stop(chrome::tint(accent, 0.32), 0.),
+            linear_color_stop(rgb(palette.panel), 1.),
+        ))
         .border_1()
-        .border_color(rgba(palette.line))
+        .border_color(chrome::tint(palette.overlay, 0.12))
         .shadow_md()
+        .child(
+            div()
+                .absolute()
+                .inset(px(crate::address_layout::PAGE_FRAME))
+                .rounded(px(PAGE_RADIUS - crate::address_layout::PAGE_FRAME))
+                .bg(rgb(palette.background)),
+        )
         .when(
             shell
                 .tabs

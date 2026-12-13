@@ -10,7 +10,7 @@ use super::tab_activity::{ActivityCheck, ActivityResult};
 use super::terminal_view::TerminalView;
 use crate::page_darkening::PageDarkening;
 use crate::{
-    address_layout::{PAGE_INSET, PAGE_RADIUS, page_bounds},
+    address_layout::{PAGE_FRAME, PAGE_INSET, PAGE_RADIUS, page_bounds},
     address_suggestions::{AddressAction, AddressCandidate},
     browser_session::{TabEvent, TabEventQueue},
     browser_shell::{FaviconStore, new_tab},
@@ -590,7 +590,11 @@ impl CefRendererHost {
             let pane = layout
                 .split_view
                 .map_or(page, |split| split.pane(page, tab_id));
-            (pane, layout.page_top, PAGE_INSET)
+            (
+                pane.inset(PAGE_FRAME),
+                layout.page_top + PAGE_FRAME,
+                PAGE_INSET + PAGE_FRAME,
+            )
         } else {
             crate::browser_shell::peek::surface_bounds(page, layout.page_top)
         }
@@ -638,7 +642,8 @@ impl CefRendererHost {
             native_view.setWantsLayer(true);
             if let Some(layer) = native_view.layer() {
                 unsafe {
-                    let _: () = objc2::msg_send![&*layer, setCornerRadius: f64::from(PAGE_RADIUS)];
+                    let radius = PAGE_RADIUS - if peek { 0. } else { PAGE_FRAME };
+                    let _: () = objc2::msg_send![&*layer, setCornerRadius: f64::from(radius)];
                 }
                 layer.setMasksToBounds(true);
             }

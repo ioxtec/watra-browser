@@ -49,8 +49,11 @@ pub(super) fn icon(icon: Icon, color: impl Into<Hsla>) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
-            let p = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
-            let mut path = PathBuilder::stroke(px(1.25));
+            let scale = window.scale_factor();
+            let snap = |value: Pixels| px((f32::from(value) * scale).round() / scale);
+            let origin = bounds.origin.map(snap);
+            let p = |x: f32, y: f32| origin + point(px(x), px(y));
+            let mut path = PathBuilder::stroke(snap(px(1.5)));
             match icon {
                 Icon::Back | Icon::Forward | Icon::ChevronLeft | Icon::ChevronRight => {
                     let x = |x| {

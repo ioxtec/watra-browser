@@ -1990,11 +1990,11 @@ impl BrowserShell {
         self.sidebar_open
             && self.sidebar_width.round() as u16 == crate::session_store::default_sidebar_width()
             && !self.top_tabs
-            && !self.translucent_chrome
+            && self.translucent_chrome == crate::session_store::DEFAULT_TRANSLUCENT_CHROME
             && !self.translucent_menus
             && !self.roomy_tabs
             && !self.large_tab_labels
-            && self.toolbar_layout == ToolbarLayout::default()
+            && self.toolbar_layout == ToolbarLayout::preferred()
     }
 
     pub(crate) fn reset_browser_layout(&mut self, window: &Window) {
@@ -2002,12 +2002,12 @@ impl BrowserShell {
             return;
         }
         let sidebar_width = crate::session_store::default_sidebar_width();
-        let toolbar_layout = ToolbarLayout::default();
+        let toolbar_layout = ToolbarLayout::preferred();
         if !self.save_chrome_appearance(|shell| SavedSession {
             sidebar_open: true,
             sidebar_width,
             top_tabs: false,
-            translucent_chrome: false,
+            translucent_chrome: crate::session_store::DEFAULT_TRANSLUCENT_CHROME,
             translucent_menus: false,
             roomy_tabs: false,
             large_tab_labels: Some(false),
@@ -2024,7 +2024,7 @@ impl BrowserShell {
         self.top_tabs = false;
         self.tab_group_menu = None;
         self.tab_strip = Default::default();
-        self.translucent_chrome = false;
+        self.translucent_chrome = crate::session_store::DEFAULT_TRANSLUCENT_CHROME;
         self.translucent_menus = false;
         self.roomy_tabs = false;
         self.large_tab_labels = false;
@@ -2098,7 +2098,7 @@ impl Render for BrowserShell {
             self.translucent_menus,
             self.chrome_tone,
         );
-        let opacity = if translucent { 0.88 } else { 1. };
+        let opacity = if translucent { 0.72 } else { 1. };
         div()
             .id("browser-shell")
             .relative()
