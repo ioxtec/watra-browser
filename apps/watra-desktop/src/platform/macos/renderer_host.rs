@@ -1155,6 +1155,17 @@ impl RendererHost for CefRendererHost {
         }
     }
 
+    fn sample_terminal_view(&self) {
+        if self.peek.is_some() {
+            return;
+        }
+        if let Some(tab) = self.tabs.iter().find(|tab| Some(tab.id) == self.active_tab)
+            && tab.view().is_some_and(|view| !view.isHidden())
+        {
+            tab.terminal.sample(&tab.browser);
+        }
+    }
+
     fn sample_page_scroll(&self) {
         for tab in self.pane_tabs() {
             if tab.view().is_some_and(|view| !view.isHidden()) {

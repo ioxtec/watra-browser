@@ -102,6 +102,7 @@ pub(crate) trait RendererHost {
     fn update_new_tab_background(&self, space_id: &str, background: u32);
     fn space_storage_unavailable(&self, space_id: &str) -> bool;
     fn checkpoint_cookies(&self);
+    fn sample_terminal_view(&self);
     fn sample_page_scroll(&self);
     fn page_scroll_pending(&self) -> bool;
     fn scroll_position(

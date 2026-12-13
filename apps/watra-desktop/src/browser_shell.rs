@@ -2060,7 +2060,8 @@ impl BrowserShell {
         chrome::tint(color, self.chrome_backdrop.menu_opacity())
     }
 
-    pub(crate) fn poll_downloads(&mut self, window: &Window) -> bool {
+    pub(crate) fn poll_native_surfaces(&mut self, window: &Window) -> bool {
+        self.renderer.sample_terminal_view();
         self.renderer.poll_downloads(window)
     }
 
