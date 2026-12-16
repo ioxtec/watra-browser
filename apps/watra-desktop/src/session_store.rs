@@ -245,10 +245,9 @@ impl SavedSession {
                             })
                         })
                         && space.tabs.iter().all(|tab| {
-                            Uuid::parse_str(&tab.id).is_ok()
+                            Uuid::parse_str(&tab.id).is_ok_and(|id| stable_ids.insert(id))
                                 && tab.runtime_id < self.next_tab_id
                                 && runtime_ids.insert(tab.runtime_id)
-                                && stable_ids.insert(&tab.id)
                                 && tab
                                     .group_id
                                     .as_deref()
@@ -269,8 +268,7 @@ impl SavedSession {
                             .iter()
                             .chain(&space.archived_tabs)
                             .all(|tab| {
-                                Uuid::parse_str(&tab.id).is_ok()
-                                    && stable_ids.insert(&tab.id)
+                                Uuid::parse_str(&tab.id).is_ok_and(|id| stable_ids.insert(id))
                                     && tab
                                         .group_id
                                         .as_deref()
@@ -1048,6 +1046,40 @@ mod tests {
         assert!(session.validate().is_err());
     }
 
+    fn add_second_space(session: &mut SavedSession) {
+        let mut second = session.active_space().clone();
+        second.id = Uuid::new_v4().to_string();
+        second.tabs[0].id = Uuid::new_v4().to_string();
+        second.tabs[0].runtime_id = 2;
+        second.active_tab_id = 2;
+        session.next_tab_id = 3;
+        session.spaces.push(second);
+    }
+
+    #[test]
+    fn rejects_equivalent_tab_ids_across_spaces_and_tab_states() {
+        let mut session = SavedSession::fresh();
+        add_second_space(&mut session);
+        let id = Uuid::parse_str(&session.spaces[0].tabs[0].id).unwrap();
+        let alias = id.simple().to_string();
+        session.spaces[1].tabs[0].id = alias.clone();
+        assert!(session.validate().is_err());
+
+        session.spaces[1].tabs[0].id = Uuid::new_v4().simple().to_string();
+        session.validate().unwrap();
+        let closed = SavedClosedTab {
+            id: alias,
+            title: "Work".into(),
+            url: "https://work.example/".into(),
+            group_id: None,
+        };
+        session.spaces[1].recently_closed.push(closed.clone());
+        assert!(session.validate().is_err());
+        session.spaces[1].recently_closed.clear();
+        session.spaces[1].archived_tabs.push(closed);
+        assert!(session.validate().is_err());
+    }
+
     #[test]
     fn rejects_different_spellings_of_the_same_space_id() {
         let mut session = SavedSession::fresh();
@@ -1162,6 +1194,27 @@ mod tests {
         assert_eq!(restored.active_space_id, original.active_space_id);
         assert_eq!(restored.spaces, vec![original.spaces[0].clone(), space]);
         assert_eq!(restored.next_tab_id, next_tab_id);
+        drop(store);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn restores_both_spaces_when_a_newer_snapshot_reuses_a_tab_id() {
+        let root = std::env::temp_dir().join(format!("watra-session-test-{}", Uuid::new_v4()));
+        let (mut store, mut original) = SessionStore::open_at(root.clone()).unwrap();
+        add_second_space(&mut original);
+        store.save(original.clone()).unwrap();
+        drop(store);
+
+        let mut invalid = original.clone();
+        invalid.spaces[1].tabs[0].id = original.spaces[0].tabs[0].id.replace('-', "");
+        let path = root.join("session-00000000000000000003.json");
+        let bytes = serde_json::to_vec(&invalid).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        let (mut store, restored) = SessionStore::open_at(root.clone()).unwrap();
+        assert_eq!(restored, original);
+        store.save(restored).unwrap();
+        assert_eq!(fs::read(path).unwrap(), bytes);
         drop(store);
         fs::remove_dir_all(root).unwrap();
     }
