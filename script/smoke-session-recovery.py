@@ -383,6 +383,7 @@ def write_snapshot(directory, generation, session):
     snapshot = directory / f"session-{generation:020}.json"
     snapshot.write_text(json.dumps(session))
     snapshot.chmod(0o600)
+    return snapshot
 
 
 def select_space(directory, space, active_tab_id=None):
@@ -516,6 +517,54 @@ def exercise(executable, delay, require_local_storage):
         if storage or cookies:
             raise RuntimeError("The second space received site data belonging to the first space")
         print(f"{delay:g}s same origin in a second space: no cookie or localStorage leakage", flush=True)
+
+
+def exercise_duplicate_tab(executable):
+    with TemporaryDirectory(prefix="watra-duplicate-") as temporary, serve_fixture() as (url, state):
+        root = Path(temporary).resolve()
+        directory = root / "Development"
+        profile, second_space = seed_session(directory, url)
+        session = json.loads(next(directory.glob("session-*.json")).read_text())
+        first, second = session["spaces"]
+        original_tabs = {space["id"]: space["tabs"][0]["id"] for space in session["spaces"]}
+        second["tabs"][0]["id"] = first["tabs"][0]["id"].replace("-", "")
+        session["active_space_id"] = second_space
+        rejected = write_snapshot(directory, 2, session)
+        original_bytes = rejected.read_bytes()
+
+        with run_app(executable, root, "duplicate-tab") as process:
+            storage, cookies = await_report(state["reports"], process)
+            wait_for_navigation_snapshot(directory, process, 10, title="Session recovery")
+            if not storage or cookies != COOKIE_NAMES:
+                raise RuntimeError("The recovered Space could not set its site data")
+            time.sleep(8)
+
+        if read_cookie_names(profile) != COOKIE_NAMES:
+            raise RuntimeError("The recovered Space did not persist both cookies")
+
+        latest = json.loads(max(directory.glob("session-*.json")).read_text())
+        restored_tabs = {space["id"]: space["tabs"][0]["id"] for space in latest["spaces"]}
+        if (
+            latest["active_space_id"] != first["id"]
+            or restored_tabs != original_tabs
+            or rejected.read_bytes() != original_bytes
+        ):
+            raise RuntimeError("Recovery lost the original Space, tab identity or rejected snapshot")
+
+        select_space(directory, second_space)
+        state["seed"] = False
+        state["reports"] = Queue()
+        with run_app(executable, root, "other-space") as process:
+            storage, cookies = await_report(state["reports"], process)
+        if storage or cookies:
+            raise RuntimeError("Site data crossed Spaces after duplicate tab recovery")
+        select_space(directory, first["id"])
+        state["reports"] = Queue()
+        with run_app(executable, root, "original-space") as process:
+            storage, cookies = await_report(state["reports"], process)
+        if not storage or cookies != COOKIE_NAMES:
+            raise RuntimeError("The original Space lost site data after duplicate tab recovery")
+        print("Duplicate tab UUID: restored original tabs and preserved Space isolation", flush=True)
 
 
 def exercise_storage_retry(executable):
@@ -1036,6 +1085,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--all", action="store_true", help="run cookie recovery and every additional check")
     checks = [
+        ("--duplicate-tab", "check recovery from equivalent tab UUIDs across Spaces", exercise_duplicate_tab),
         ("--storage-retry", "check recovery from an unavailable Space cache", exercise_storage_retry),
         ("--temporary-profile", "check in-memory fallback when the profile is unavailable", exercise_temporary_profile),
         ("--profile-lock", "check exclusive profile ownership across Watra instances", exercise_profile_lock),
