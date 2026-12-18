@@ -597,6 +597,39 @@ def exercise_storage_retry(executable):
             print("The original space recovered without restarting Watra", flush=True)
 
 
+def exercise_invalid_snapshots(executable):
+    with TemporaryDirectory(prefix="watra-invalid-") as temporary:
+        root = Path(temporary).resolve()
+        directory = root / "Development"
+        profile, _ = seed_session(directory, None)
+        oldest = next(directory.glob("session-*.json"))
+        backup = oldest.read_bytes()
+        session = json.loads(backup)
+        first, second = session["spaces"]
+        second["tabs"][0]["id"] = first["tabs"][0]["id"].replace("-", "")
+        latest = write_snapshot(directory, 2, session)
+        oldest.write_bytes(b'{"version":')
+        originals = {path: path.read_bytes() for path in (oldest, latest)}
+
+        # Explicit development roots must fail closed before CEF starts.
+        with run_app(executable, root, "invalid-snapshots") as process:
+            status = process.wait(timeout=5)
+            output = (root / "invalid-snapshots.log").read_text()
+            if status != 0 or "no valid Watra session snapshot" not in output:
+                raise RuntimeError(f"Expected rejection of the invalid session: {output}")
+        if (directory / "profiles").exists() or list(root.glob("watra-cef-*")):
+            raise RuntimeError("The rejected session created profile or cache data")
+        if {path: path.read_bytes() for path in directory.glob("session-*.json")} != originals:
+            raise RuntimeError("The rejected session changed the saved snapshots")
+
+        oldest.write_bytes(backup)
+        with run_app(executable, root, "repaired") as process:
+            await_log_event(directory / "Logs/watra.log", "cef.browser.created", process)
+        if not profile.is_dir() or latest.read_bytes() != originals[latest]:
+            raise RuntimeError("Recovery lost the original Space or overwrote the invalid snapshot")
+        print("Watra preserved both invalid snapshots and reopened the repaired Space", flush=True)
+
+
 def exercise_temporary_profile(executable):
     with TemporaryDirectory(prefix="watra-temporary-") as temporary:
         root = Path(temporary).resolve()
@@ -1085,6 +1118,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--all", action="store_true", help="run cookie recovery and every additional check")
     checks = [
+        ("--invalid-snapshots", "check rejection and repair of a damaged development session", exercise_invalid_snapshots),
         ("--duplicate-tab", "check recovery from equivalent tab UUIDs across Spaces", exercise_duplicate_tab),
         ("--storage-retry", "check recovery from an unavailable Space cache", exercise_storage_retry),
         ("--temporary-profile", "check in-memory fallback when the profile is unavailable", exercise_temporary_profile),
