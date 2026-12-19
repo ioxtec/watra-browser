@@ -109,6 +109,19 @@ fn ephemeral_profile_cache_path() -> PathBuf {
     path
 }
 
+fn startup_profile(
+    stored_session: io::Result<(SessionStore, SavedSession)>,
+) -> (Option<SessionStore>, SavedSession, PathBuf) {
+    match stored_session {
+        Ok((store, saved)) => match store.profile_cache_path(&saved.profile_id) {
+            Ok(profile) => return (Some(store), saved, profile),
+            Err(error) => diagnostics::event(&format!("session.profile.unavailable={error}")),
+        },
+        Err(error) => diagnostics::event(&format!("session.restore.failed={error}")),
+    }
+    (None, SavedSession::fresh(), ephemeral_profile_cache_path())
+}
+
 fn copy_browser_text(cx: &mut App, text: impl FnOnce(&BrowserShell) -> Option<String> + 'static) {
     cx.defer(move |cx| {
         let Some(browser) = front_browser_window(cx) else {
@@ -405,21 +418,8 @@ pub(crate) fn run() {
         cx.set_menus(vec![watra_menu, edit_menu, navigation_menu, bookmarks_menu]);
         let args = cef::args::Args::new();
         // GPUI owns the event loop; CEF is pumped on the same main thread.
-        let (session_store, saved_session, profile, ephemeral_profile) = match stored_session {
-            Ok((store, saved)) => match store.profile_cache_path(&saved.profile_id) {
-                Ok(profile) => (Some(store), saved, profile, None),
-                Err(error) => {
-                    diagnostics::event(&format!("session.profile.unavailable={error}"));
-                    let profile = ephemeral_profile_cache_path();
-                    (None, SavedSession::fresh(), profile.clone(), Some(profile))
-                }
-            },
-            Err(error) => {
-                diagnostics::event(&format!("session.restore.failed={error}"));
-                let profile = ephemeral_profile_cache_path();
-                (None, SavedSession::fresh(), profile.clone(), Some(profile))
-            }
-        };
+        let (session_store, saved_session, profile) = startup_profile(stored_session);
+        let ephemeral_profile = session_store.is_none().then(|| profile.clone());
         let profile_directory = session_store.as_ref().and_then(|store| {
             match store.profile_directory(&saved_session.profile_id) {
                 Ok(directory) => Some(directory),
@@ -949,8 +949,41 @@ pub(crate) fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::ephemeral_profile_cache_path;
+    use super::{SessionStore, Uuid, ephemeral_profile_cache_path, startup_profile};
     use std::{fs, os::unix::fs::PermissionsExt};
+
+    #[test]
+    fn invalid_snapshots_use_a_temporary_profile_until_repaired() {
+        let root = std::env::temp_dir().join(format!("watra-startup-test-{}", Uuid::new_v4()));
+        let open = || SessionStore::open_development(Some(&root));
+        let (store, original) = open().unwrap();
+        drop(store);
+        let first = root.join("session-00000000000000000001.json");
+        let second = root.join("session-00000000000000000002.json");
+        let valid = fs::read(&first).unwrap();
+        fs::write(&first, b"broken").unwrap();
+        fs::write(&second, b"{").unwrap();
+
+        let (store, temporary, cache) = startup_profile(open());
+        assert!(store.is_none());
+        assert_ne!(temporary.profile_id, original.profile_id);
+        assert_ne!(temporary.spaces[0].id, original.spaces[0].id);
+        assert!(!cache.starts_with(&root));
+        assert!(cache.is_dir());
+        fs::remove_dir_all(cache).unwrap();
+        assert_eq!(fs::read(&first).unwrap(), b"broken");
+        assert_eq!(fs::read(&second).unwrap(), b"{");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 3); // Two snapshots and the lock.
+
+        fs::write(first, valid).unwrap();
+        let (store, restored, cache) = startup_profile(open());
+        assert!(store.is_some());
+        assert_eq!(restored, original);
+        assert!(cache.starts_with(&root));
+        assert_eq!(fs::read(second).unwrap(), b"{");
+        drop(store);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn fallback_profiles_are_private_and_unique() {
