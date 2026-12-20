@@ -7,7 +7,7 @@ find_cef_runtime() {
     if [ -n "${CEF_PATH:-}" ]; then
         return
     fi
-    for candidate in "$ROOT_DIR"/target/debug/build/cef-dll-sys-*/out/cef_macos_aarch64; do
+    for candidate in "$ROOT_DIR"/target/debug/build/cef-dll-sys{/*,-*}/out/cef_macos_aarch64; do
         if [ -d "$candidate/Chromium Embedded Framework.framework" ]; then
             export CEF_PATH="$candidate"
             return

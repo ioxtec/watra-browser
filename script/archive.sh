@@ -7,7 +7,7 @@ version=$(python3 script/release.py)
 export WATRA_VERSION="$version" MACOSX_DEPLOYMENT_TARGET=14.0
 bash script/sparkle.sh
 cargo build --release --locked -p watra-desktop
-for runtime in target/release/build/cef-dll-sys-*/out/cef_macos_aarch64; do
+for runtime in target/release/build/cef-dll-sys{/*,-*}/out/cef_macos_aarch64; do
     if [[ -d "$runtime/Chromium Embedded Framework.framework" ]]; then
         export CEF_PATH="$PWD/$runtime"
         break
