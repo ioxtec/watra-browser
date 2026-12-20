@@ -20,3 +20,4 @@ pub(crate) mod window_chrome;
 mod downloads;
 mod page_darkening;
 mod terminal_view;
+pub(crate) mod updater;

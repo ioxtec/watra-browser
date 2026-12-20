@@ -107,6 +107,7 @@ settings-shortcut-history = Otwórz historię
 settings-shortcut-tab-history = Historia karty
 settings-shortcut-new-space = Nowa przestrzeń
 settings-shortcut-switch-space = Przełącz przestrzeń
+menu-updates = Sprawdź uaktualnienia…
 menu-about = O programie Watra
 settings-about-watra = Watra
 settings-about-detail = Przeglądarka zbudowana w Rust, GPUI i CEF.

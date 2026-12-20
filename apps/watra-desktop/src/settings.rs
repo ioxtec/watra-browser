@@ -836,7 +836,14 @@ impl SettingsView {
                 .flex_col()
                 .gap_3()
                 .child(self.card("settings-about-watra", "settings-about-detail"))
-                .child(self.value_row("settings-version", env!("CARGO_PKG_VERSION").into()))
+                .child(
+                    self.value_row(
+                        "settings-version",
+                        option_env!("WATRA_VERSION")
+                            .unwrap_or(env!("CARGO_PKG_VERSION"))
+                            .into(),
+                    ),
+                )
                 .child(self.value_row("settings-platform", std::env::consts::OS.into()))
                 .into_any_element(),
         }

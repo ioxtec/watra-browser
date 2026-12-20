@@ -107,6 +107,7 @@ settings-shortcut-history = Open history
 settings-shortcut-tab-history = Tab History
 settings-shortcut-new-space = New space
 settings-shortcut-switch-space = Switch space
+menu-updates = Check for Updates…
 menu-about = About Watra
 settings-about-watra = Watra
 settings-about-detail = A browser built with Rust, GPUI, and CEF.

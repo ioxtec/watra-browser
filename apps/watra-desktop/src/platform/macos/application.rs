@@ -82,6 +82,7 @@ actions!(
         BookmarkCurrentPage,
         ToggleBookmarkBar,
         OpenAbout,
+        CheckForUpdates,
         OpenSettings,
         NewSpace,
         NextSpace,
@@ -296,7 +297,7 @@ pub(crate) fn run() {
             KeyBinding::new("cmd-alt-Up", MoveTabUp, None),
             KeyBinding::new("cmd-alt-Down", MoveTabDown, None),
         ]);
-        let watra_menu = Menu {
+        let mut watra_menu = Menu {
             name: "Watra".into(),
             items: vec![
                 MenuItem::action(localization.text("menu-about"), OpenAbout),
@@ -344,6 +345,13 @@ pub(crate) fn run() {
                 MenuItem::action(localization.text("menu-quit"), Quit),
             ],
         };
+        if !development_profile && let Some(updater) = super::updater::Updater::start() {
+            watra_menu.items.insert(
+                1,
+                MenuItem::action(localization.text("menu-updates"), CheckForUpdates),
+            );
+            cx.on_action(move |_: &CheckForUpdates, _| updater.check());
+        }
         // AppKit sends these editing commands to the focused native text control.
         let edit_menu = Menu {
             name: localization.text("menu-edit").into(),
