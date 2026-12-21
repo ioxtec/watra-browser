@@ -110,3 +110,23 @@ The test starts Watra against a localhost fixture and forcibly stops only the in
 ## CEF
 
 The adapter pins `cef 156.2.0`, which provides bindings for CEF 156.0.14. CEF binaries are fetched by the Rust package as needed; Chromium source code is not required. The desktop app embeds CEF as a native child view and bundles the framework, resources, and helper applications.
+
+## macOS updates
+
+A push to main runs the release workflow for Apple Silicon. The first release
+uses the workspace version. Subsequent releases increment the latest merged
+vX.Y.Z patch unless the workspace version is higher. Release notes use commit
+subjects since the previous tag. Retrying the same revision keeps its version.
+
+Before the first release, run `bash script/sparkle.sh` and use
+`target/sparkle/bin/generate_keys --account ioxtec.watra.release` on a trusted
+Mac. Store the public key in the GitHub Actions variable `SPARKLE_PUBLIC_KEY`
+and the matching private key in the Actions secret `SPARKLE_PRIVATE_KEY`.
+Keep a secure backup and retain the same key across releases. The public
+GitHub Releases feed and ZIP must be accessible without authentication.
+
+Install the first release manually. Sparkle checks every six hours and allows
+manual checks from the Watra menu. Development profiles skip the updater.
+Sparkle signatures protect updates. The app itself uses ad hoc signing and
+has no Developer ID notarization. Test installation and profile recovery across
+two builds before distributing to users.

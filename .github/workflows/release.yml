@@ -1,0 +1,60 @@
+name: Release Watra
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: watra-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - name: Check and test
+        run: |
+          cargo fmt --all --check
+          python3 script/test_release.py
+          cargo test --workspace --locked
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Build and verify archive
+        id: archive
+        env:
+          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+        run: |
+          cargo install cef --version '=156.2.0' --features build-util --bin bundle-cef-app --locked
+          bash script/archive.sh
+      - name: Sign and validate Sparkle update
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: python3 script/appcast.py
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.archive.outputs.version }}
+        run: |
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" != "$GITHUB_SHA" ]]; then
+            echo "Skipping superseded revision."
+            exit 0
+          fi
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "Watra $VERSION is already published."
+            exit 0
+          fi
+          zip="target/dist/Watra-$VERSION-macOS-arm64.zip"
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Watra $VERSION" \
+            --notes-file target/dist/RELEASE_NOTES.md "$zip" "$zip.sha256" target/dist/appcast.xml
