@@ -631,15 +631,29 @@ def exercise_invalid_snapshots(executable):
 
 
 def exercise_temporary_profile(executable):
-    with TemporaryDirectory(prefix="watra-temporary-") as temporary:
+    with TemporaryDirectory(prefix="watra-temporary-") as temporary, serve_fixture() as (url, state):
         root = Path(temporary).resolve()
         directory = root / "Development"
-        seed_session(directory, None)
-        snapshot = next(directory.glob("session-*.json"))
-        original_session = snapshot.read_bytes()
-        (directory / "profiles").write_text("fixture")
+        profile, second_space = seed_session(directory, url)
+        with run_app(executable, root, "before-outage") as process:
+            storage, cookies = await_report(state["reports"], process)
+            if not storage or cookies != COOKIE_NAMES:
+                raise RuntimeError("The original Space could not set its site data")
+            time.sleep(8)
+        if read_cookie_names(profile) != COOKIE_NAMES:
+            raise RuntimeError("The original Space did not persist both cookies")
 
+        def snapshots():
+            return {path: path.read_bytes() for path in directory.glob("session-*.json")}
+
+        originals = snapshots()
+        profiles = directory / "profiles"
+        saved = profiles.rename(root / "saved-profiles")
+        profiles.write_text("fixture")
+        state["seed"] = False
+        state["reports"] = Queue()
         log = directory / "Logs/watra.log"
+        log.rename(root / "before-outage.log")
         with run_app(executable, root, "temporary-profile") as process:
             await_log_event(log, "session.profile.unavailable", process)
             event = await_log_event(log, "space.context.isolated storage=memory", process)
@@ -652,9 +666,23 @@ def exercise_temporary_profile(executable):
         # CEF can still write installation data to root_cache_path.
         if (cache_roots[0] / space_id).exists():
             raise RuntimeError("The temporary space acquired a persistent cache directory")
-        if snapshot.read_bytes() != original_session or len(list(directory.glob("session-*.json"))) != 1:
-            raise RuntimeError("The temporary run wrote to the saved session")
-        print("Unavailable profile: CEF created the temporary space in memory and preserved the snapshot", flush=True)
+        if snapshots() != originals or not state["reports"].empty():
+            raise RuntimeError("The temporary run changed the session or loaded a saved tab")
+
+        profiles.unlink()
+        saved.rename(profiles)
+        with run_app(executable, root, "after-outage") as process:
+            storage, cookies = await_report(state["reports"], process)
+        if not storage or cookies != COOKIE_NAMES:
+            raise RuntimeError("The original Space lost site data after the profile outage")
+
+        select_space(directory, second_space)
+        state["reports"] = Queue()
+        with run_app(executable, root, "other-space") as process:
+            storage, cookies = await_report(state["reports"], process)
+        if storage or cookies:
+            raise RuntimeError("Site data crossed Spaces after the profile outage")
+        print("Temporary profile preserved snapshots and Space isolation across recovery", flush=True)
 
 
 def exercise_profile_lock(executable):
