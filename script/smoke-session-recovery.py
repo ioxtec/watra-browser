@@ -38,10 +38,21 @@ const seed = """ + json.dumps(seed) + """;
 let report;
 try {
     const root = await navigator.storage.getDirectory();
-    const file = await root.getFileHandle("marker.txt", {create: seed !== null});
-    const read = async () => (await file.getFile()).text();
+    const name = "marker.txt";
+    async function read() {
+        try {
+            const file = await root.getFileHandle(name);
+            return await (await file.getFile()).text();
+        } catch (error) {
+            if (error.name === "NotFoundError") return "missing";
+            throw error;
+        }
+    }
     const before = await read();
-    if (seed !== null) {
+    if (seed === "delete") {
+        await root.removeEntry(name);
+    } else if (seed !== null) {
+        const file = await root.getFileHandle(name, {create: true});
         const writer = await file.createWritable();
         await writer.write(seed);
         await writer.close();
@@ -1026,12 +1037,19 @@ def exercise_site_storage(executable, storage, expected_report):
         directory = root / "Development"
         first_cache, second_space = seed_session(directory, url)
         first_space = first_cache.name
-        for phase, space, seed, before, after in (
+        phases = [
             ("seed-first-space", first_space, "first", None, "first"),
             ("seed-second-space", second_space, "second", None, "second"),
             ("restore-first-space", first_space, None, "first", "first"),
             ("restore-second-space", second_space, None, "second", "second"),
-        ):
+        ]
+        if storage == "opfs":
+            phases.extend([
+                ("delete-first-file", first_space, "delete", "first", "missing"),
+                ("verify-second-file", second_space, None, "second", "second"),
+                ("verify-first-file-absent", first_space, None, "missing", "missing"),
+            ])
+        for phase, space, seed, before, after in phases:
             select_space(directory, space)
             state["seed"] = seed
             state["reports"] = Queue()
@@ -1191,7 +1209,7 @@ def main():
         (
             "--opfs", "check OPFS recovery and isolation across two spaces",
             lambda executable: exercise_site_storage(
-                executable, "opfs", lambda before, after: f"{before or ''}|{after}",
+                executable, "opfs", lambda before, after: f"{before or 'missing'}|{after}",
             ),
         ),
         (
