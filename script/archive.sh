@@ -35,6 +35,7 @@ for key in SUEnableAutomaticChecks SUAutomaticallyUpdate SUVerifyUpdateBeforeExt
     plutil -insert "$key" -bool YES "$plist"
 done
 plutil -insert SUScheduledCheckInterval -integer 21600 "$plist"
+bash script/app_icon.sh "$app"
 codesign --force --deep --sign - "$app"
 ditto target/sparkle/Sparkle.framework "$app/Contents/Frameworks/Sparkle.framework"
 mkdir -p "$app/Contents/Resources"
