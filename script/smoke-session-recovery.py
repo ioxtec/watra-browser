@@ -32,6 +32,28 @@ self.addEventListener("fetch", event => {
 """
 
 
+def opfs_page(seed):
+    return """<!doctype html><title>OPFS recovery</title><script type="module">
+const seed = """ + json.dumps(seed) + """;
+let report;
+try {
+    const root = await navigator.storage.getDirectory();
+    const file = await root.getFileHandle("marker.txt", {create: seed !== null});
+    const read = async () => (await file.getFile()).text();
+    const before = await read();
+    if (seed !== null) {
+        const writer = await file.createWritable();
+        await writer.write(seed);
+        await writer.close();
+    }
+    report = before + "|" + await read();
+} catch (error) {
+    report = "error|" + error.name;
+}
+await fetch("/report", {method: "POST", body: report});
+</script>"""
+
+
 def indexed_db_page(seed):
     return """<!doctype html><title>IndexedDB recovery</title><script>
 const seed = """ + json.dumps(seed) + """;
@@ -107,6 +129,7 @@ def expected_service_worker_report(before, after):
 @contextmanager
 def serve_fixture(*, storage="cookies"):
     storage_page = {
+        "opfs": opfs_page,
         "indexed-db": indexed_db_page,
         "service-worker": service_worker_page,
         "http-cache": http_cache_page,
@@ -1163,6 +1186,12 @@ def main():
             "--http-cache", "check HTTP cache recovery and isolation across two spaces",
             lambda executable: exercise_site_storage(
                 executable, "http-cache", lambda _before, after: after,
+            ),
+        ),
+        (
+            "--opfs", "check OPFS recovery and isolation across two spaces",
+            lambda executable: exercise_site_storage(
+                executable, "opfs", lambda before, after: f"{before or ''}|{after}",
             ),
         ),
         (

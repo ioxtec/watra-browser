@@ -95,7 +95,7 @@ python3 script/smoke-session-recovery.py target/watra/watra-desktop.app
 
 The test starts Watra against a localhost fixture and forcibly stops only the instances it launches. It checks both cookie types after 2 seconds and also requires local storage recovery after 8 and 20 seconds. A second space opens the same origin to check for isolation.
 
-- Use `--http-cache`, `--indexed-db`, or `--service-worker` to test recovery and isolation for the HTTP cache, IndexedDB, or service workers and Cache Storage.
+- Use `--http-cache`, `--opfs`, `--indexed-db`, or `--service-worker` to test recovery and isolation for the HTTP cache, origin-private files (OPFS), IndexedDB, or service workers and Cache Storage.
 - Use `--all` to run the default recovery cases and every additional check.
 - Use `--delay 1 --cookies-only` to probe the first checkpoint after navigation.
 - Use `--storage-retry` to check recovery when a space's cache becomes available again, or `--temporary-profile` to check the in-memory fallback.
