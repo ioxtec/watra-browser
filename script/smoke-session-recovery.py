@@ -1054,7 +1054,9 @@ def exercise_site_storage(executable, storage, expected_report):
                 ("interrupt-first-write", first_space, "interrupt", "first", "first|pending"),
                 ("recover-first-file", first_space, None, "first", "first"),
                 ("check-second-after-interruption", second_space, None, "second", "second"),
-                ("delete-first-file", first_space, "delete", "first", "missing"),
+                ("rewrite-after-interruption", first_space, "updated", "first", "updated"),
+                ("check-second-after-rewrite", second_space, None, "second", "second"),
+                ("delete-first-file", first_space, "delete", "updated", "missing"),
                 ("verify-second-file", second_space, None, "second", "second"),
                 ("verify-first-file-absent", first_space, None, "missing", "missing"),
             ])
