@@ -55,9 +55,15 @@ try {
         const file = await root.getFileHandle(name, {create: true});
         const writer = await file.createWritable();
         await writer.write(seed);
-        await writer.close();
+        if (seed === "interrupt") {
+            // Keep the uncommitted write alive until run_app kills the process group.
+            window.pendingWriter = writer;
+        } else {
+            await writer.close();
+        }
     }
     report = before + "|" + await read();
+    if (window.pendingWriter) report += "|pending";
 } catch (error) {
     report = "error|" + error.name;
 }
@@ -1045,6 +1051,9 @@ def exercise_site_storage(executable, storage, expected_report):
         ]
         if storage == "opfs":
             phases.extend([
+                ("interrupt-first-write", first_space, "interrupt", "first", "first|pending"),
+                ("recover-first-file", first_space, None, "first", "first"),
+                ("check-second-after-interruption", second_space, None, "second", "second"),
                 ("delete-first-file", first_space, "delete", "first", "missing"),
                 ("verify-second-file", second_space, None, "second", "second"),
                 ("verify-first-file-absent", first_space, None, "missing", "missing"),
