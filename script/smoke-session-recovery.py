@@ -53,8 +53,21 @@ try {
         await root.removeEntry(name);
     } else if (seed !== null) {
         const file = await root.getFileHandle(name, {create: true});
-        const writer = await file.createWritable();
+        const live = seed.startsWith("live-");
+        const writer = await file.createWritable(live ? {mode: "exclusive"} : {});
         await writer.write(seed);
+        if (seed === "live-first") {
+            // Confirm the engine enforces exclusivity before testing the other Space.
+            try {
+                const duplicate = await file.createWritable({mode: "exclusive"});
+                await duplicate.abort();
+                throw new Error("Exclusive lock was ignored");
+            } catch (error) {
+                if (error.name !== "NoModificationAllowedError") throw error;
+            }
+            const response = await fetch("/hold-first-write");
+            if (!response.ok) throw new Error("Write barrier timed out");
+        }
         if (seed === "interrupt") {
             // Keep the uncommitted write alive until run_app kills the process group.
             window.pendingWriter = writer;
@@ -152,6 +165,8 @@ def serve_fixture(*, storage="cookies"):
         "http-cache": http_cache_page,
     }.get(storage)
     state = {"seed": True if storage_page is None else None, "reports": Queue()}
+    if storage == "opfs":
+        state["release_writer"] = Event()
     if storage == "navigation":
         state.update(
             advance=Event(), advance_location=Event(), asset_requested=Event(), release_asset=Event(),
@@ -181,6 +196,11 @@ def serve_fixture(*, storage="cookies"):
             pass
 
         def do_GET(self):
+            if storage == "opfs" and self.path == "/hold-first-write":
+                state["reports"].put(b"first-pending")
+                self.send_response(204 if state["release_writer"].wait(20) else 408)
+                self.end_headers()
+                return
             if storage == "split-view" and self.path in ("/seed", "/left", "/right", "/other"):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -1034,6 +1054,64 @@ def exercise_renderer_crash(executable):
         print("A stopped renderer left Watra running, preserved both tabs, and kept cookies in the original Space", flush=True)
 
 
+def switch_fixture_space(process):
+    import ctypes
+
+    graphics = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+    if not graphics.CGPreflightPostEventAccess():
+        raise RuntimeError("The live Space test needs macOS permission to post keyboard events")
+    pointer = ctypes.c_void_p
+    graphics.CGEventCreateKeyboardEvent.argtypes = [pointer, ctypes.c_uint16, ctypes.c_bool]
+    graphics.CGEventCreateKeyboardEvent.restype = pointer
+    graphics.CGEventSetFlags.argtypes = [pointer, ctypes.c_uint64]
+    graphics.CGEventPostToPid.argtypes = [ctypes.c_int, pointer]
+    graphics.CFRelease.argtypes = [pointer]
+    for pressed in (True, False):
+        event = graphics.CGEventCreateKeyboardEvent(None, 124, pressed)  # Right arrow
+        if not event:
+            raise RuntimeError("Could not create the Space switch shortcut")
+        try:
+            graphics.CGEventSetFlags(event, (1 << 20) | (1 << 19))  # Command + Option
+            if process.poll() is not None:
+                raise RuntimeError("The fixture exited before switching Spaces")
+            graphics.CGEventPostToPid(process.pid, event)
+        finally:
+            graphics.CFRelease(event)
+
+
+def exercise_live_opfs(executable):
+    with (
+        TemporaryDirectory(prefix="watra-live-opfs-") as temporary,
+        serve_fixture(storage="opfs") as (url, state),
+    ):
+        root = Path(temporary).resolve()
+        directory = root / "Development"
+        first, second = seed_session(directory, url)
+
+        def expect(process, expected):
+            actual = await_report(state["reports"], process)
+            if actual != expected:
+                raise RuntimeError(f"Unexpected live OPFS report: {actual!r}, expected {expected!r}")
+
+        state["seed"] = "live-first"
+        with run_app(executable, root, "overlap") as process:
+            try:
+                expect(process, b"first-pending")
+                state["seed"] = "live-second"
+                switch_fixture_space(process)
+                expect(process, b"missing|live-second")
+            finally:
+                state["release_writer"].set()
+            expect(process, b"missing|live-first")
+
+        state["seed"] = None
+        for space, marker in ((first.name, b"live-first"), (second, b"live-second")):
+            select_space(directory, space)
+            with run_app(executable, root, f"verify-{space}") as process:
+                expect(process, marker + b"|" + marker)
+        print("Overlapping exclusive OPFS writes survived restart in separate Spaces", flush=True)
+
+
 def exercise_site_storage(executable, storage, expected_report):
     with (
         TemporaryDirectory(prefix=f"watra-{storage}-") as temporary,
@@ -1196,7 +1274,11 @@ def main():
     parser.add_argument("--delay", type=float, action="append", help="seconds after the page sets cookies (default: 2, 8, and 20)")
     parser.add_argument("--cookies-only", action="store_true", help="record localStorage recovery without requiring it")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--all", action="store_true", help="run cookie recovery and every additional check")
+    mode.add_argument("--all", action="store_true", help="run cookie recovery and all checks except --live-opfs")
+    mode.add_argument(
+        "--live-opfs", dest="check", action="store_const", const=exercise_live_opfs,
+        help="switch Spaces during an OPFS write (requires macOS event access, excluded from --all)",
+    )
     checks = [
         ("--invalid-snapshots", "check rejection and repair of a damaged development session", exercise_invalid_snapshots),
         ("--duplicate-tab", "check recovery from equivalent tab UUIDs across Spaces", exercise_duplicate_tab),
