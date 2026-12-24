@@ -1093,7 +1093,7 @@ def exercise_live_opfs(executable):
             if actual != expected:
                 raise RuntimeError(f"Unexpected live OPFS report: {actual!r}, expected {expected!r}")
 
-        def switch_to_second(process):
+        def switch_to(process, target):
             # AppKit may miss the first shortcut during startup. Never toggle back
             # once the session has recorded the switch.
             for _ in range(2):
@@ -1101,19 +1101,19 @@ def exercise_live_opfs(executable):
                 deadline = time.monotonic() + 2
                 while time.monotonic() < deadline:
                     latest = max(directory.glob("session-*.json"))
-                    if json.loads(latest.read_text())["active_space_id"] == second:
+                    if json.loads(latest.read_text())["active_space_id"] == target:
                         return
                     if process.poll() is not None:
                         break
                     time.sleep(0.05)
-            raise RuntimeError("The live OPFS fixture did not switch to the second Space")
+            raise RuntimeError("The live OPFS fixture did not switch to the target Space")
 
         state["seed"] = "live-first"
         with run_app(executable, root, "overlap") as process:
             try:
                 expect(process, b"first-pending")
                 state["seed"] = "live-second"
-                switch_to_second(process)
+                switch_to(process, second)
                 expect(process, b"missing|live-second")
             finally:
                 state["release_writer"].set()
@@ -1128,17 +1128,27 @@ def exercise_live_opfs(executable):
 
         verify_files("baseline", b"live-first", b"live-second")
 
-        # Both exclusive writers must finish writing without closing before SIGKILL.
-        select_space(directory, first.name)
-        state["seed"] = "live-interrupt"
-        with run_app(executable, root, "both-pending") as process:
-            expect(process, b"live-first|live-first|pending")
-            switch_to_second(process)
-            expect(process, b"live-second|live-second|pending")
-        if process.returncode != -signal.SIGKILL:
-            raise RuntimeError("Watra exited before the forced stop with both writers open")
+        def crash_during_writes(phase, source, target, original, other, update=None):
+            select_space(directory, source)
+            state["seed"] = "live-interrupt"
+            with run_app(executable, root, phase) as process:
+                expect(process, original + b"|" + original + b"|pending")
+                state["seed"] = update or "live-interrupt"
+                switch_to(process, target)
+                result = update.encode() if update else other + b"|pending"
+                expect(process, other + b"|" + result)
+            if process.returncode != -signal.SIGKILL:
+                raise RuntimeError(f"Watra exited before the forced stop during {phase}")
+
+        crash_during_writes("both-pending", first.name, second, b"live-first", b"live-second")
         verify_files("both-pending", b"live-first", b"live-second")
-        print("Both Spaces retained their committed OPFS files after simultaneous interrupted writes", flush=True)
+
+        # Reverse the roles to check that each Space can reacquire its lock after a crash.
+        crash_during_writes("commit-second", first.name, second, b"live-first", b"live-second", "live-new-b")
+        verify_files("commit-second", b"live-first", b"live-new-b")
+        crash_during_writes("commit-first", second, first.name, b"live-new-b", b"live-first", "live-new-a")
+        verify_files("commit-first", b"live-new-a", b"live-new-b")
+        print("Both Spaces recovered only committed OPFS writes across forced stops", flush=True)
 
 
 def exercise_site_storage(executable, storage, expected_report):
