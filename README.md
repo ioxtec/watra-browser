@@ -97,7 +97,7 @@ The test starts Watra against a localhost fixture and forcibly stops only the in
 
 - Use `--http-cache`, `--opfs`, `--indexed-db`, or `--service-worker` to test recovery and isolation for the HTTP cache, origin-private files (OPFS), IndexedDB, or service workers and Cache Storage.
 - Use `--all` to run the default recovery cases and all checks except `--live-opfs`.
-- Run `--live-opfs` separately to test overlapping exclusive writes to the same OPFS filename across spaces and verify both files after restart. It requires macOS Accessibility permission to send Command-Option-Right to the test process.
+- Run `--live-opfs` separately to test overlapping exclusive writes to the same OPFS filename across spaces during a forced stop. After restart it checks the restored space and verifies that each file contains only its last committed data. It requires macOS Accessibility permission to send Command-Option-Right to the test process.
 - Use `--delay 1 --cookies-only` to probe the first checkpoint after navigation.
 - Use `--storage-retry` to check recovery when a space's cache becomes available again, or `--temporary-profile` to check the in-memory fallback.
 - Use `--profile-lock` to verify exclusive access to a profile and reopening it after a forced stop.

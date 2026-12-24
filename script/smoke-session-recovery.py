@@ -1119,14 +1119,17 @@ def exercise_live_opfs(executable):
                 state["release_writer"].set()
             expect(process, b"missing|live-first")
 
-        def verify_files(phase, first_marker, second_marker):
+        def verify_files(phase, active, first_marker, second_marker):
+            # Leave the crash snapshot untouched so startup must restore the right Space.
             state["seed"] = None
-            for space, marker in ((first.name, first_marker), (second, second_marker)):
-                select_space(directory, space)
-                with run_app(executable, root, f"{phase}-{space}") as process:
-                    expect(process, marker + b"|" + marker)
+            markers = {first.name: first_marker, second: second_marker}
+            other = first.name if active == second else second
+            with run_app(executable, root, f"restore-{phase}") as process:
+                expect(process, markers[active] + b"|" + markers[active])
+                switch_to(process, other)
+                expect(process, markers[other] + b"|" + markers[other])
 
-        verify_files("baseline", b"live-first", b"live-second")
+        verify_files("baseline", second, b"live-first", b"live-second")
 
         def crash_during_writes(phase, source, target, original, other, update=None):
             select_space(directory, source)
@@ -1141,13 +1144,13 @@ def exercise_live_opfs(executable):
                 raise RuntimeError(f"Watra exited before the forced stop during {phase}")
 
         crash_during_writes("both-pending", first.name, second, b"live-first", b"live-second")
-        verify_files("both-pending", b"live-first", b"live-second")
+        verify_files("both-pending", second, b"live-first", b"live-second")
 
         # Reverse the roles to check that each Space can reacquire its lock after a crash.
         crash_during_writes("commit-second", first.name, second, b"live-first", b"live-second", "live-new-b")
-        verify_files("commit-second", b"live-first", b"live-new-b")
+        verify_files("commit-second", second, b"live-first", b"live-new-b")
         crash_during_writes("commit-first", second, first.name, b"live-new-b", b"live-first", "live-new-a")
-        verify_files("commit-first", b"live-new-a", b"live-new-b")
+        verify_files("commit-first", first.name, b"live-new-a", b"live-new-b")
         print("Both Spaces recovered only committed OPFS writes across forced stops", flush=True)
 
 
