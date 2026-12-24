@@ -65,11 +65,13 @@ try {
             } catch (error) {
                 if (error.name !== "NoModificationAllowedError") throw error;
             }
-            const response = await fetch("/hold-first-write");
+        }
+        if (seed === "live-first" || seed === "live-survivor") {
+            const response = await fetch("/hold-write");
             if (!response.ok) throw new Error("Write barrier timed out");
         }
         if (seed === "interrupt" || seed === "live-interrupt") {
-            // Keep the uncommitted write alive until run_app kills the process group.
+            // Keep the uncommitted write alive until the renderer or process group stops.
             window.pendingWriter = writer;
         } else {
             await writer.close();
@@ -196,8 +198,8 @@ def serve_fixture(*, storage="cookies"):
             pass
 
         def do_GET(self):
-            if storage == "opfs" and self.path == "/hold-first-write":
-                state["reports"].put(b"first-pending")
+            if storage == "opfs" and self.path == "/hold-write":
+                state["reports"].put(b"writer-pending")
                 self.send_response(204 if state["release_writer"].wait(20) else 408)
                 self.end_headers()
                 return
@@ -989,8 +991,7 @@ def exercise_history_titles(executable):
         print("Reloading one URL preserved both visit titles in the original Space and tab", flush=True)
 
 
-def only_renderer_child(process):
-    # The fixture opens a single page and disables Chromium's spare renderer.
+def renderer_children(process):
     listing = subprocess.run(
         ["/bin/ps", "-ax", "-o", "pid=,ppid=,pgid=,command="],
         capture_output=True, text=True, check=True,
@@ -1002,6 +1003,11 @@ def only_renderer_child(process):
             pid, parent, group, command = fields
             if int(parent) == int(group) == process.pid and "--type=renderer" in command.split():
                 renderers.append(int(pid))
+    return set(renderers)
+
+
+def only_renderer_child(process):
+    renderers = list(renderer_children(process))
     if len(renderers) != 1 or os.getpgid(renderers[0]) != process.pid:
         raise RuntimeError(f"Expected exactly one renderer in the fixture, found {len(renderers)}")
     return renderers[0]
@@ -1111,7 +1117,7 @@ def exercise_live_opfs(executable):
         state["seed"] = "live-first"
         with run_app(executable, root, "overlap") as process:
             try:
-                expect(process, b"first-pending")
+                expect(process, b"writer-pending")
                 state["seed"] = "live-second"
                 switch_to(process, second)
                 expect(process, b"missing|live-second")
@@ -1151,7 +1157,29 @@ def exercise_live_opfs(executable):
         verify_files("commit-second", second, b"live-first", b"live-new-b")
         crash_during_writes("commit-first", second, first.name, b"live-new-b", b"live-first", "live-new-a")
         verify_files("commit-first", first.name, b"live-new-a", b"live-new-b")
-        print("Both Spaces recovered only committed OPFS writes across forced stops", flush=True)
+
+        # Identify the first renderer while it is the only one, before opening the other Space.
+        select_space(directory, first.name)
+        state["release_writer"].clear()
+        state["seed"] = "live-interrupt"
+        arguments = ("--disable-features=SpareRendererForSitePerProcess",)
+        with run_app(executable, root, "background-crash", arguments=arguments) as process:
+            try:
+                expect(process, b"live-new-a|live-new-a|pending")
+                victim = only_renderer_child(process)
+                state["seed"] = "live-survivor"
+                switch_to(process, second)
+                expect(process, b"writer-pending")
+                children = renderer_children(process)
+                if len(children) != 2 or victim not in children or os.getpgid(victim) != process.pid:
+                    raise RuntimeError("Could not identify both fixture renderers")
+                os.kill(victim, signal.SIGKILL)
+                await_log_event(directory / "Logs/watra.log", "tab.renderer.stopped id=1", process)
+            finally:
+                state["release_writer"].set()
+            expect(process, b"live-new-b|live-survivor")
+        verify_files("background-crash", second, b"live-new-a", b"live-survivor")
+        print("Spaces retained committed OPFS writes after browser and renderer stops", flush=True)
 
 
 def exercise_site_storage(executable, storage, expected_report):
