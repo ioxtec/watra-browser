@@ -96,6 +96,7 @@ python3 script/smoke-session-recovery.py target/watra/watra-desktop.app
 The test starts Watra against a localhost fixture and forcibly stops only the instances it launches. It checks both cookie types after 2 seconds and also requires local storage recovery after 8 and 20 seconds. A second space opens the same origin to check for isolation.
 
 - Use `--http-cache`, `--opfs`, `--indexed-db`, or `--service-worker` to test recovery and isolation for the HTTP cache, origin-private files (OPFS), IndexedDB, or service workers and Cache Storage.
+- The `--opfs` check also reloads a page during an exclusive write. The new document must read the last committed data and acquire a fresh write lock without restarting Watra.
 - Use `--all` to run the default recovery cases and all checks except `--live-opfs`.
 - Run `--live-opfs` separately to test overlapping exclusive writes to the same OPFS filename across spaces. It stops the browser or a single renderer and checks that a surviving page can finish its write. After restart it checks the restored space and verifies that each file contains only its last committed data. It requires macOS Accessibility permission to send Command-Option-Right to the test process.
 - Use `--delay 1 --cookies-only` to probe the first checkpoint after navigation.

@@ -70,8 +70,8 @@ try {
             const response = await fetch("/hold-write");
             if (!response.ok) throw new Error("Write barrier timed out");
         }
-        if (seed === "interrupt" || seed === "live-interrupt") {
-            // Keep the uncommitted write alive until the renderer or process group stops.
+        if (seed === "interrupt" || seed === "live-interrupt" || seed === "live-reload") {
+            // Keep the uncommitted write alive until the document is discarded.
             window.pendingWriter = writer;
         } else {
             await writer.close();
@@ -83,6 +83,7 @@ try {
     report = "error|" + error.name;
 }
 await fetch("/report", {method: "POST", body: report});
+if (seed === "live-reload" && window.pendingWriter) location.reload();
 </script>"""
 
 
@@ -377,7 +378,10 @@ window.addEventListener("load", () => {{
             self.send_header("Cache-Control", "no-store")
             if storage_page is not None:
                 self.end_headers()
-                self.wfile.write(storage_page(state["seed"]).encode())
+                seed = state["seed"]
+                if storage == "opfs" and seed == "live-reload":
+                    state["seed"] = "live-recovered"
+                self.wfile.write(storage_page(seed).encode())
                 return
             script = ""
             if state["seed"]:
@@ -1219,7 +1223,10 @@ def exercise_site_storage(executable, storage, expected_report):
                 ("check-second-after-interruption", second_space, None, "second", "second"),
                 ("rewrite-after-interruption", first_space, "updated", "first", "updated"),
                 ("check-second-after-rewrite", second_space, None, "second", "second"),
-                ("delete-first-file", first_space, "delete", "updated", "missing"),
+                ("reload-during-write", first_space, "live-reload", "updated", "updated|pending"),
+                ("verify-reloaded-file", first_space, None, "live-recovered", "live-recovered"),
+                ("check-second-after-reload", second_space, None, "second", "second"),
+                ("delete-first-file", first_space, "delete", "live-recovered", "missing"),
                 ("verify-second-file", second_space, None, "second", "second"),
                 ("verify-first-file-absent", first_space, None, "missing", "missing"),
             ])
@@ -1234,6 +1241,10 @@ def exercise_site_storage(executable, storage, expected_report):
                     raise RuntimeError(
                         f"Unexpected {storage} values during {phase}: {report!r}, expected {expected!r}"
                     )
+                if storage == "opfs" and seed == "live-reload":
+                    recovered = await_report(state["reports"], process)
+                    if recovered != b"updated|live-recovered":
+                        raise RuntimeError(f"Unexpected OPFS values after reload: {recovered!r}")
         print(f"Both spaces restored their own {storage} data for the same origin", flush=True)
 
 
