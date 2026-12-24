@@ -1089,6 +1089,49 @@ def switch_fixture_space(process):
             graphics.CFRelease(event)
 
 
+def exercise_split_opfs(executable):
+    with (
+        TemporaryDirectory(prefix="watra-split-opfs-") as temporary,
+        serve_fixture(storage="opfs") as (url, state),
+    ):
+        root = Path(temporary).resolve()
+        directory = root / "Development"
+        profile, second = seed_session(directory, url)
+        session = json.loads(next(directory.glob("session-*.json")).read_text())
+        first = session["spaces"][0]
+        first["tabs"].append(dict(id=str(uuid4()), runtime_id=3, title="Right", url=url))
+        first["split_view"] = dict(left=1, right=3, left_share=50)
+        session["next_tab_id"] = 4
+        write_snapshot(directory, 2, session)
+
+        # Both panes race for the same lock. Keep the winner open until the
+        # other document has reported its attempt, regardless of load order.
+        state["seed"] = "live-first"
+        with run_app(executable, root, "split-writers") as process:
+            try:
+                reports = {await_report(state["reports"], process) for _ in range(2)}
+                if reports != {b"writer-pending", b"error|NoModificationAllowedError"}:
+                    raise RuntimeError(f"Unexpected split OPFS lock results: {reports!r}")
+            finally:
+                state["release_writer"].set()
+            committed = await_report(state["reports"], process)
+            if committed != b"missing|live-first":
+                raise RuntimeError(f"Unexpected split OPFS commit: {committed!r}")
+
+        state["seed"] = None
+        for space, count, expected in (
+            (second, 1, b"missing|missing"),
+            (profile.name, 2, b"live-first|live-first"),
+        ):
+            select_space(directory, space)
+            with run_app(executable, root, f"restore-{space}") as process:
+                for _ in range(count):
+                    actual = await_report(state["reports"], process)
+                    if actual != expected:
+                        raise RuntimeError(f"Unexpected split OPFS data: {actual!r}, expected {expected!r}")
+        print("Split panes shared one exclusive OPFS lock and kept the file in their Space", flush=True)
+
+
 def exercise_live_opfs(executable):
     with (
         TemporaryDirectory(prefix="watra-live-opfs-") as temporary,
@@ -1387,6 +1430,7 @@ def main():
         ("--checkpoint-retry", "check recovery after a failed automatic save", exercise_checkpoint_retry),
         ("--history-titles", "check that reloading a URL keeps both history titles", exercise_history_titles),
         ("--renderer-crash", "check recovery after stopping the selected page renderer", exercise_renderer_crash),
+        ("--split-opfs", "check exclusive OPFS writes across split panes", exercise_split_opfs),
         ("--split-view", "check Split View restores both panes within their original Space", exercise_split_view),
         ("--tab-scroll", "check tab scroll recovery and isolation across two spaces", exercise_tab_scroll),
         (
