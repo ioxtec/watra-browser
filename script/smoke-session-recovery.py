@@ -66,7 +66,7 @@ try {
                 if (error.name !== "NoModificationAllowedError") throw error;
             }
         }
-        if (seed === "live-first" || seed === "live-survivor") {
+        if (seed === "live-first" || seed.startsWith("live-survivor-")) {
             const response = await fetch("/hold-write");
             if (!response.ok) throw new Error("Write barrier timed out");
         }
@@ -996,14 +996,14 @@ def renderer_children(process):
         ["/bin/ps", "-ax", "-o", "pid=,ppid=,pgid=,command="],
         capture_output=True, text=True, check=True,
     )
-    renderers = []
+    renderers = set()
     for line in listing.stdout.splitlines():
         fields = line.split(None, 3)
         if len(fields) == 4:
             pid, parent, group, command = fields
             if int(parent) == int(group) == process.pid and "--type=renderer" in command.split():
-                renderers.append(int(pid))
-    return set(renderers)
+                renderers.add(int(pid))
+    return renderers
 
 
 def only_renderer_child(process):
@@ -1158,27 +1158,42 @@ def exercise_live_opfs(executable):
         crash_during_writes("commit-first", second, first.name, b"live-new-b", b"live-first", "live-new-a")
         verify_files("commit-first", first.name, b"live-new-a", b"live-new-b")
 
-        # Identify the first renderer while it is the only one, before opening the other Space.
-        select_space(directory, first.name)
-        state["release_writer"].clear()
-        state["seed"] = "live-interrupt"
-        arguments = ("--disable-features=SpareRendererForSitePerProcess",)
-        with run_app(executable, root, "background-crash", arguments=arguments) as process:
-            try:
-                expect(process, b"live-new-a|live-new-a|pending")
-                victim = only_renderer_child(process)
-                state["seed"] = "live-survivor"
-                switch_to(process, second)
-                expect(process, b"writer-pending")
-                children = renderer_children(process)
-                if len(children) != 2 or victim not in children or os.getpgid(victim) != process.pid:
-                    raise RuntimeError("Could not identify both fixture renderers")
-                os.kill(victim, signal.SIGKILL)
-                await_log_event(directory / "Logs/watra.log", "tab.renderer.stopped id=1", process)
-            finally:
-                state["release_writer"].set()
-            expect(process, b"live-new-b|live-survivor")
-        verify_files("background-crash", second, b"live-new-a", b"live-survivor")
+        def crash_renderer(phase, victim_tab, before_a, before_b, update):
+            select_space(directory, first.name)
+            state["release_writer"].clear()
+
+            def writer(tab, before):
+                if tab == victim_tab:
+                    return "live-interrupt", before + b"|" + before + b"|pending"
+                return update, b"writer-pending"
+
+            state["seed"], first_report = writer(1, before_a)
+            arguments = ("--disable-features=SpareRendererForSitePerProcess",)
+            with run_app(executable, root, phase, arguments=arguments) as process:
+                try:
+                    expect(process, first_report)
+                    first_pid = only_renderer_child(process)
+                    state["seed"], second_report = writer(2, before_b)
+                    switch_to(process, second)
+                    expect(process, second_report)
+                    children = renderer_children(process)
+                    if len(children) != 2 or first_pid not in children:
+                        raise RuntimeError("Could not identify both fixture renderers")
+                    second_pid, = children - {first_pid}
+                    victim = first_pid if victim_tab == 1 else second_pid
+                    if os.getpgid(victim) != process.pid:
+                        raise RuntimeError("Renderer is outside the fixture process group")
+                    os.kill(victim, signal.SIGKILL)
+                    await_log_event(directory / "Logs/watra.log", f"tab.renderer.stopped id={victim_tab}", process)
+                finally:
+                    state["release_writer"].set()
+                original = before_b if victim_tab == 1 else before_a
+                expect(process, original + b"|" + update.encode())
+
+        crash_renderer("background-crash", 1, b"live-new-a", b"live-new-b", "live-survivor-b")
+        verify_files("background-crash", second, b"live-new-a", b"live-survivor-b")
+        crash_renderer("active-crash", 2, b"live-new-a", b"live-survivor-b", "live-survivor-a")
+        verify_files("active-crash", second, b"live-survivor-a", b"live-survivor-b")
         print("Spaces retained committed OPFS writes after browser and renderer stops", flush=True)
 
 
