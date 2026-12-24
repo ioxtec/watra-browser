@@ -68,7 +68,7 @@ try {
             const response = await fetch("/hold-first-write");
             if (!response.ok) throw new Error("Write barrier timed out");
         }
-        if (seed === "interrupt") {
+        if (seed === "interrupt" || seed === "live-interrupt") {
             // Keep the uncommitted write alive until run_app kills the process group.
             window.pendingWriter = writer;
         } else {
@@ -1093,23 +1093,52 @@ def exercise_live_opfs(executable):
             if actual != expected:
                 raise RuntimeError(f"Unexpected live OPFS report: {actual!r}, expected {expected!r}")
 
+        def switch_to_second(process):
+            # AppKit may miss the first shortcut during startup. Never toggle back
+            # once the session has recorded the switch.
+            for _ in range(2):
+                switch_fixture_space(process)
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline:
+                    latest = max(directory.glob("session-*.json"))
+                    if json.loads(latest.read_text())["active_space_id"] == second:
+                        return
+                    if process.poll() is not None:
+                        break
+                    time.sleep(0.05)
+            raise RuntimeError("The live OPFS fixture did not switch to the second Space")
+
         state["seed"] = "live-first"
         with run_app(executable, root, "overlap") as process:
             try:
                 expect(process, b"first-pending")
                 state["seed"] = "live-second"
-                switch_fixture_space(process)
+                switch_to_second(process)
                 expect(process, b"missing|live-second")
             finally:
                 state["release_writer"].set()
             expect(process, b"missing|live-first")
 
-        state["seed"] = None
-        for space, marker in ((first.name, b"live-first"), (second, b"live-second")):
-            select_space(directory, space)
-            with run_app(executable, root, f"verify-{space}") as process:
-                expect(process, marker + b"|" + marker)
-        print("Overlapping exclusive OPFS writes survived restart in separate Spaces", flush=True)
+        def verify_files(phase, first_marker, second_marker):
+            state["seed"] = None
+            for space, marker in ((first.name, first_marker), (second, second_marker)):
+                select_space(directory, space)
+                with run_app(executable, root, f"{phase}-{space}") as process:
+                    expect(process, marker + b"|" + marker)
+
+        verify_files("baseline", b"live-first", b"live-second")
+
+        # Both exclusive writers must finish writing without closing before SIGKILL.
+        select_space(directory, first.name)
+        state["seed"] = "live-interrupt"
+        with run_app(executable, root, "both-pending") as process:
+            expect(process, b"live-first|live-first|pending")
+            switch_to_second(process)
+            expect(process, b"live-second|live-second|pending")
+        if process.returncode != -signal.SIGKILL:
+            raise RuntimeError("Watra exited before the forced stop with both writers open")
+        verify_files("both-pending", b"live-first", b"live-second")
+        print("Both Spaces retained their committed OPFS files after simultaneous interrupted writes", flush=True)
 
 
 def exercise_site_storage(executable, storage, expected_report):
