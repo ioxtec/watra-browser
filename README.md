@@ -127,6 +127,5 @@ GitHub Releases feed and ZIP must be accessible without authentication.
 
 Install the first release manually. Sparkle checks every six hours and allows
 manual checks from the Watra menu. Development profiles skip the updater.
-Sparkle signatures protect updates. The app itself uses ad hoc signing and
-has no Developer ID notarization. Test installation and profile recovery across
+Sparkle signatures protect updates. The [release workflow](script/APPLE_RELEASE.md) requires Developer ID signing and Apple notarization. Local builds and earlier releases may lack notarization. Test installation and profile recovery across
 two builds before distributing to users.

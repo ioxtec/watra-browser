@@ -15,7 +15,10 @@ jobs:
   release:
     if: github.ref == 'refs/heads/main'
     runs-on: macos-15
-    timeout-minutes: 90
+    environment: apple-release
+    timeout-minutes: 180
+    env:
+      APPLE_RELEASE: "1"
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -38,6 +41,16 @@ jobs:
         run: |
           cargo install cef --version '=156.2.0' --features build-util --bin bundle-cef-app --locked
           bash script/archive.sh
+      - name: Sign, notarize and validate app and installer
+        env:
+          VERSION: ${{ steps.archive.outputs.version }}
+          APPLE_P12_BASE64: ${{ secrets.APPLE_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_KEY_BASE64: ${{ secrets.APPLE_KEY_BASE64 }}
+          APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
+          APPLE_ISSUER_ID: ${{ secrets.APPLE_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: ./script/apple_release.sh "$VERSION"
       - name: Sign and validate Sparkle update
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
@@ -57,4 +70,4 @@ jobs:
           fi
           zip="target/dist/Watra-$VERSION-macOS-arm64.zip"
           gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Watra $VERSION" \
-            --notes-file target/dist/RELEASE_NOTES.md "$zip" "$zip.sha256" target/dist/appcast.xml
+            --notes-file target/dist/RELEASE_NOTES.md "$zip" "$zip.sha256" "${zip%.zip}.pkg" "${zip%.zip}.pkg.sha256" target/dist/appcast.xml
