@@ -503,11 +503,13 @@ def await_report(reports, process):
     raise TimeoutError("Watra did not load the fixture within 15 seconds")
 
 
-def await_log_event(log, event, process):
+def await_log_event(log, event, process, *, offset=0):
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline and process.poll() is None:
         if log.is_file():
-            match = next((line for line in log.read_text().splitlines() if event in line), None)
+            with log.open() as stream:
+                stream.seek(offset)
+                match = next((line for line in stream if event in line), None)
             if match:
                 return match
         time.sleep(0.05)
@@ -1064,7 +1066,7 @@ def exercise_renderer_crash(executable):
         print("A stopped renderer left Watra running, preserved both tabs, and kept cookies in the original Space", flush=True)
 
 
-def switch_fixture_space(process):
+def post_fixture_shortcut(process, key_code, *, option=False):
     import ctypes
 
     graphics = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
@@ -1077,13 +1079,13 @@ def switch_fixture_space(process):
     graphics.CGEventPostToPid.argtypes = [ctypes.c_int, pointer]
     graphics.CFRelease.argtypes = [pointer]
     for pressed in (True, False):
-        event = graphics.CGEventCreateKeyboardEvent(None, 124, pressed)  # Right arrow
+        event = graphics.CGEventCreateKeyboardEvent(None, key_code, pressed)
         if not event:
-            raise RuntimeError("Could not create the Space switch shortcut")
+            raise RuntimeError("Could not create the fixture shortcut")
         try:
-            graphics.CGEventSetFlags(event, (1 << 20) | (1 << 19))  # Command + Option
+            graphics.CGEventSetFlags(event, (1 << 20) | ((1 << 19) if option else 0))
             if process.poll() is not None:
-                raise RuntimeError("The fixture exited before switching Spaces")
+                raise RuntimeError("The fixture exited before receiving the shortcut")
             graphics.CGEventPostToPid(process.pid, event)
         finally:
             graphics.CFRelease(event)
@@ -1150,7 +1152,7 @@ def exercise_live_opfs(executable):
             # AppKit may miss the first shortcut during startup. Never toggle back
             # once the session has recorded the switch.
             for _ in range(2):
-                switch_fixture_space(process)
+                post_fixture_shortcut(process, 124, option=True)  # Command-Option-Right
                 deadline = time.monotonic() + 2
                 while time.monotonic() < deadline:
                     latest = max(directory.glob("session-*.json"))
@@ -1205,7 +1207,7 @@ def exercise_live_opfs(executable):
         crash_during_writes("commit-first", second, first.name, b"live-new-b", b"live-first", "live-new-a")
         verify_files("commit-first", first.name, b"live-new-a", b"live-new-b")
 
-        def crash_renderer(phase, victim_tab, before_a, before_b, update):
+        def crash_renderer(phase, victim_tab, before_a, before_b, update, *, recovery=None):
             select_space(directory, first.name)
             state["release_writer"].clear()
 
@@ -1230,8 +1232,15 @@ def exercise_live_opfs(executable):
                     victim = first_pid if victim_tab == 1 else second_pid
                     if os.getpgid(victim) != process.pid:
                         raise RuntimeError("Renderer is outside the fixture process group")
+                    log = directory / "Logs/watra.log"
+                    offset = log.stat().st_size if log.exists() else 0
                     os.kill(victim, signal.SIGKILL)
-                    await_log_event(directory / "Logs/watra.log", f"tab.renderer.stopped id={victim_tab}", process)
+                    await_log_event(log, f"tab.renderer.stopped id={victim_tab}", process, offset=offset)
+                    if recovery:
+                        # Keep the surviving writer open until the reloaded page commits.
+                        state["seed"] = recovery
+                        post_fixture_shortcut(process, 15)  # Command-R
+                        expect(process, before_b + b"|" + recovery.encode())
                 finally:
                     state["release_writer"].set()
                 original = before_b if victim_tab == 1 else before_a
@@ -1241,6 +1250,11 @@ def exercise_live_opfs(executable):
         verify_files("background-crash", second, b"live-new-a", b"live-survivor-b")
         crash_renderer("active-crash", 2, b"live-new-a", b"live-survivor-b", "live-survivor-a")
         verify_files("active-crash", second, b"live-survivor-a", b"live-survivor-b")
+        crash_renderer(
+            "active-reload", 2, b"live-survivor-a", b"live-survivor-b",
+            "live-survivor-a2", recovery="live-recovered-b",
+        )
+        verify_files("active-reload", second, b"live-survivor-a2", b"live-recovered-b")
         print("Spaces retained committed OPFS writes after browser and renderer stops", flush=True)
 
 
