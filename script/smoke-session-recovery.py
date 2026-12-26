@@ -1239,8 +1239,11 @@ def exercise_live_opfs(executable):
                     if recovery:
                         # Keep the surviving writer open until the reloaded page commits.
                         state["seed"] = recovery
+                        if victim_tab == 1:
+                            switch_to(process, first.name)
                         post_fixture_shortcut(process, 15)  # Command-R
-                        expect(process, before_b + b"|" + recovery.encode())
+                        previous = before_a if victim_tab == 1 else before_b
+                        expect(process, previous + b"|" + recovery.encode())
                 finally:
                     state["release_writer"].set()
                 original = before_b if victim_tab == 1 else before_a
@@ -1255,6 +1258,11 @@ def exercise_live_opfs(executable):
             "live-survivor-a2", recovery="live-recovered-b",
         )
         verify_files("active-reload", second, b"live-survivor-a2", b"live-recovered-b")
+        crash_renderer(
+            "background-reload", 1, b"live-survivor-a2", b"live-recovered-b",
+            "live-survivor-b2", recovery="live-recovered-a",
+        )
+        verify_files("background-reload", first.name, b"live-recovered-a", b"live-survivor-b2")
         print("Spaces retained committed OPFS writes after browser and renderer stops", flush=True)
 
 
