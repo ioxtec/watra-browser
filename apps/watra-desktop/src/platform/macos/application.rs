@@ -237,6 +237,17 @@ pub(crate) fn run() {
         eprintln!("WATRA_DEV_PROFILE_DIR must be an absolute path");
         return;
     }
+    let background = match super::fixture::enabled(
+        std::env::var_os("WATRA_BACKGROUND_FIXTURE").is_some(),
+        cfg!(debug_assertions),
+        development_directory.is_some(),
+    ) {
+        Ok(enabled) => enabled,
+        Err(message) => {
+            eprintln!("{message}");
+            return;
+        }
+    };
     let development_directory = development_directory.map(|path| path.join("Development"));
     let stored_session = if development_profile {
         SessionStore::open_development(development_directory.as_deref())
@@ -272,6 +283,16 @@ pub(crate) fn run() {
     cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
     cef_application::install();
     Application::new().run(move |cx: &mut App| {
+        let commands = if background {
+            let Some(commands) = super::fixture::start() else {
+                eprintln!("Cannot disable activation for the background fixture");
+                cx.quit();
+                return;
+            };
+            Some(commands)
+        } else {
+            None
+        };
         // AppKit captures each menu item's key equivalent when GPUI creates the menu.
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),
@@ -544,6 +565,8 @@ pub(crate) fn run() {
         let browser_window = cx
             .open_window(
                 WindowOptions {
+                    show: !background,
+                    focus: !background,
                     // Extend content into the titlebar while keeping native window controls.
                     titlebar: Some(TitlebarOptions {
                         title: Some(title.into()),
@@ -608,6 +631,17 @@ pub(crate) fn run() {
                 if renderer_retry_requested.get()
                     || browser_window
                         .update(cx, |shell, window, cx| {
+                            if let Some(command) =
+                                commands.as_ref().and_then(|rx| rx.try_recv().ok())
+                            {
+                                match command {
+                                    super::fixture::Command::NextSpace => {
+                                        shell.switch_space_relative(1, window)
+                                    }
+                                    super::fixture::Command::Reload => shell.reload_page(),
+                                }
+                                cx.notify();
+                            }
                             let renderer_ready = shell.retry_pending_renderer(window);
                             let surfaces_changed = shell.poll_native_surfaces(window);
                             let media_changed = shell.poll_media();
@@ -943,7 +977,9 @@ pub(crate) fn run() {
             let _ = cx.update(|cx| cx.quit());
         })
         .detach();
-        browser_shell::start_pointer_tracking(cx, browser_window, quitting.clone());
+        if !background {
+            browser_shell::start_pointer_tracking(cx, browser_window, quitting.clone());
+        }
         cx.on_window_closed(move |cx| {
             if cx.windows().is_empty() {
                 // Let the CEF shutdown task finish before terminating the GPUI runtime.
@@ -951,7 +987,9 @@ pub(crate) fn run() {
             }
         })
         .detach();
-        cx.activate(true);
+        if !background {
+            cx.activate(true);
+        }
     });
 }
 
