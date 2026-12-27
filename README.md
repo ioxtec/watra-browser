@@ -93,13 +93,13 @@ Run the CEF crash-recovery smoke test on macOS with:
 python3 script/smoke-session-recovery.py target/watra/watra-desktop.app
 ```
 
-The test starts Watra against a localhost fixture and forcibly stops only the instances it launches. It checks both cookie types after 2 seconds and also requires local storage recovery after 8 and 20 seconds. A second space opens the same origin to check for isolation.
+The test requests a hidden window in an isolated debug profile, rejects older bundles without background fixture support, runs against a localhost fixture and forcibly stops only the instances it launches. It checks both cookie types after 2 seconds and also requires local storage recovery after 8 and 20 seconds. A second space opens the same origin to check for isolation.
 
 - Use `--http-cache`, `--opfs`, `--indexed-db`, or `--service-worker` to test recovery and isolation for the HTTP cache, origin-private files (OPFS), IndexedDB, or service workers and Cache Storage.
 - The `--opfs` check also reloads a page during an exclusive write. The new document must read the last committed data and acquire a fresh write lock without restarting Watra.
 - Use `--split-opfs` to race two Split View panes for one exclusive file lock. Both panes must see the winning write after restart, and a different space must see no file.
 - Use `--all` to run the default recovery cases and all checks except `--live-opfs`.
-- Run `--live-opfs` separately to test overlapping exclusive writes to the same OPFS filename across spaces. It stops the browser or a single renderer and checks that a surviving page can finish its write. After restart it checks the restored space and verifies that each file contains only its last committed data. It also crashes a renderer in the foreground and then in the background. In each case it selects the affected space, reloads the tab and checks that it can read and replace its last committed file while the other space still holds its own lock. Run on an unlocked Mac with Accessibility permission to send Command-Option-Right and Command-R to the test process.
+- Run `--live-opfs` separately to test overlapping exclusive writes to the same OPFS filename across spaces. It stops the browser or a single renderer and checks that a surviving page can finish its write. After restart it checks the restored space and verifies that each file contains only its last committed data. It also crashes a renderer in the foreground and then in the background. In each case it selects the affected space, reloads the tab and checks that it can read and replace its last committed file while the other space still holds its own lock. The test sends Space and reload commands to the child process over standard input. It requires no keyboard event permissions.
 - Use `--delay 1 --cookies-only` to probe the first checkpoint after navigation.
 - Use `--storage-retry` to check recovery when a space's cache becomes available again, or `--temporary-profile` to check the in-memory fallback.
 - Use `--profile-lock` to verify exclusive access to a profile and reopening it after a forced stop.

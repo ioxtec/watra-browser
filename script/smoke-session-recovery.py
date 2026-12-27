@@ -467,6 +467,7 @@ def select_space(directory, space, active_tab_id=None):
 def run_app(executable, root, phase, *, arguments=(), **environment_overrides):
     environment = dict(os.environ, WATRA_DEV_PROFILE_DIR=str(root), TMPDIR=str(root))
     environment.update(environment_overrides)
+    environment["WATRA_BACKGROUND_FIXTURE"] = "1"
     # AppKit can prompt to reopen windows after repeated forced stops of the fixture.
     command = [
         executable, "-ApplePersistenceIgnoreState", "YES", "--watra-dev-profile",
@@ -474,7 +475,8 @@ def run_app(executable, root, phase, *, arguments=(), **environment_overrides):
     ]
     with (root / f"{phase}.log").open("w+") as log:
         with subprocess.Popen(
-            command, env=environment, stdout=log, stderr=log, start_new_session=True,
+            command, env=environment, stdin=subprocess.PIPE, stdout=log, stderr=log,
+            start_new_session=True,
         ) as process:
             try:
                 yield process
@@ -1066,29 +1068,11 @@ def exercise_renderer_crash(executable):
         print("A stopped renderer left Watra running, preserved both tabs, and kept cookies in the original Space", flush=True)
 
 
-def post_fixture_shortcut(process, key_code, *, option=False):
-    import ctypes
-
-    graphics = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
-    if not graphics.CGPreflightPostEventAccess():
-        raise RuntimeError("The live Space test needs macOS permission to post keyboard events")
-    pointer = ctypes.c_void_p
-    graphics.CGEventCreateKeyboardEvent.argtypes = [pointer, ctypes.c_uint16, ctypes.c_bool]
-    graphics.CGEventCreateKeyboardEvent.restype = pointer
-    graphics.CGEventSetFlags.argtypes = [pointer, ctypes.c_uint64]
-    graphics.CGEventPostToPid.argtypes = [ctypes.c_int, pointer]
-    graphics.CFRelease.argtypes = [pointer]
-    for pressed in (True, False):
-        event = graphics.CGEventCreateKeyboardEvent(None, key_code, pressed)
-        if not event:
-            raise RuntimeError("Could not create the fixture shortcut")
-        try:
-            graphics.CGEventSetFlags(event, (1 << 20) | ((1 << 19) if option else 0))
-            if process.poll() is not None:
-                raise RuntimeError("The fixture exited before receiving the shortcut")
-            graphics.CGEventPostToPid(process.pid, event)
-        finally:
-            graphics.CFRelease(event)
+def send_fixture_command(process, command):
+    if process.poll() is not None:
+        raise RuntimeError("The fixture exited before receiving the command")
+    process.stdin.write(command)
+    process.stdin.flush()
 
 
 def exercise_split_opfs(executable):
@@ -1149,18 +1133,16 @@ def exercise_live_opfs(executable):
                 raise RuntimeError(f"Unexpected live OPFS report: {actual!r}, expected {expected!r}")
 
         def switch_to(process, target):
-            # AppKit may miss the first shortcut during startup. Never toggle back
-            # once the session has recorded the switch.
-            for _ in range(2):
-                post_fixture_shortcut(process, 124, option=True)  # Command-Option-Right
-                deadline = time.monotonic() + 2
-                while time.monotonic() < deadline:
-                    latest = max(directory.glob("session-*.json"))
-                    if json.loads(latest.read_text())["active_space_id"] == target:
-                        return
-                    if process.poll() is not None:
-                        break
-                    time.sleep(0.05)
+            # Send one toggle only. A delayed checkpoint must not switch us back.
+            send_fixture_command(process, b"N")
+            deadline = time.monotonic() + 4
+            while time.monotonic() < deadline:
+                latest = max(directory.glob("session-*.json"))
+                if json.loads(latest.read_text())["active_space_id"] == target:
+                    return
+                if process.poll() is not None:
+                    break
+                time.sleep(0.05)
             raise RuntimeError("The live OPFS fixture did not switch to the target Space")
 
         state["seed"] = "live-first"
@@ -1241,7 +1223,7 @@ def exercise_live_opfs(executable):
                         state["seed"] = recovery
                         if victim_tab == 1:
                             switch_to(process, first.name)
-                        post_fixture_shortcut(process, 15)  # Command-R
+                        send_fixture_command(process, b"R")
                         previous = before_a if victim_tab == 1 else before_b
                         expect(process, previous + b"|" + recovery.encode())
                 finally:
@@ -1438,7 +1420,7 @@ def main():
     mode.add_argument("--all", action="store_true", help="run cookie recovery and all checks except --live-opfs")
     mode.add_argument(
         "--live-opfs", dest="check", action="store_const", const=exercise_live_opfs,
-        help="switch Spaces during an OPFS write (requires macOS event access, excluded from --all)",
+        help="switch Spaces during an OPFS write (excluded from --all)",
     )
     checks = [
         ("--invalid-snapshots", "check rejection and repair of a damaged development session", exercise_invalid_snapshots),
@@ -1490,6 +1472,8 @@ def main():
     with executable.open("rb") as binary, mmap(binary.fileno(), 0, access=ACCESS_READ) as contents:
         if contents.find(b"WATRA_DEV_PROFILE_DIR must be an absolute path") < 0:
             parser.error("The bundle does not support isolated development profiles. Rebuild the debug bundle.")
+        if contents.find(b"WATRA_BACKGROUND_FIXTURE requires an isolated debug profile") < 0:
+            parser.error("The bundle lacks background fixture support. Rebuild the debug bundle.")
     if args.check is not None:
         args.check(executable)
         return
