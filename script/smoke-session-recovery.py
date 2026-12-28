@@ -1472,7 +1472,7 @@ def main():
     with executable.open("rb") as binary, mmap(binary.fileno(), 0, access=ACCESS_READ) as contents:
         if contents.find(b"WATRA_DEV_PROFILE_DIR must be an absolute path") < 0:
             parser.error("The bundle does not support isolated development profiles. Rebuild the debug bundle.")
-        if contents.find(b"WATRA_BACKGROUND_FIXTURE requires an isolated debug profile") < 0:
+        if contents.find(b"Cannot prohibit fixture activation before GPUI launch") < 0:
             parser.error("The bundle lacks background fixture support. Rebuild the debug bundle.")
     if args.check is not None:
         args.check(executable)

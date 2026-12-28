@@ -281,11 +281,15 @@ pub(crate) fn run() {
     assert!(loader.load(), "Failed to load CEF framework");
     diagnostics::event("cef.loader.loaded");
     cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
-    cef_application::install();
+    cef_application::install(background);
+    if background && !super::fixture::disable_activation() {
+        eprintln!("Cannot prohibit fixture activation before GPUI launch");
+        return;
+    }
     Application::new().run(move |cx: &mut App| {
         let commands = if background {
             let Some(commands) = super::fixture::start() else {
-                eprintln!("Cannot disable activation for the background fixture");
+                eprintln!("Background fixture became active during launch");
                 cx.quit();
                 return;
             };

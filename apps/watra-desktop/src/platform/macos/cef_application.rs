@@ -6,7 +6,7 @@ use objc2::{
     runtime::{AnyClass, AnyObject, AnyProtocol, Bool, ClassBuilder, Sel},
     sel,
 };
-use objc2_app_kit::NSEvent;
+use objc2_app_kit::{NSApplicationActivationPolicy as Policy, NSEvent};
 use std::cell::Cell;
 
 thread_local! {
@@ -30,13 +30,29 @@ extern "C" fn send_event(app: *mut AnyObject, _: Sel, event: *mut NSEvent) {
     HANDLING_SEND_EVENT.with(|state| state.set(previous));
 }
 
-pub(crate) fn install() {
+// GPUI requests Regular in didFinishLaunching, before Watra's launch callback.
+extern "C" fn set_fixture_policy(app: *mut AnyObject, _: Sel, policy: Policy) -> Bool {
+    if !super::fixture::allows_policy(policy) {
+        return Bool::NO;
+    }
+    let superclass =
+        AnyClass::get(c"GPUIApplication").expect("GPUI application class is registered");
+    unsafe { msg_send![super(app, superclass), setActivationPolicy: policy] }
+}
+
+pub(crate) fn install(background: bool) {
     MainThreadMarker::new().expect("Application setup requires the main thread");
     let superclass =
         AnyClass::get(c"GPUIApplication").expect("GPUI application class is registered");
     let mut builder = ClassBuilder::new(c"WatraApplication", superclass)
         .expect("Watra application class must be registered once");
     unsafe {
+        if background {
+            builder.add_method(
+                sel!(setActivationPolicy:),
+                set_fixture_policy as extern "C" fn(*mut AnyObject, Sel, Policy) -> Bool,
+            );
+        }
         builder.add_method(
             sel!(isHandlingSendEvent),
             is_handling_event as extern "C" fn(*mut AnyObject, Sel) -> Bool,

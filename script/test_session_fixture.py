@@ -19,7 +19,10 @@ class SessionFixtureTests(unittest.TestCase):
         with TemporaryDirectory() as root:
             binary = Path(root) / "Contents/MacOS/watra-desktop"
             binary.parent.mkdir(parents=True)
-            binary.write_bytes(b"WATRA_DEV_PROFILE_DIR must be an absolute path")
+            binary.write_bytes(
+                b"WATRA_DEV_PROFILE_DIR must be an absolute path\0"
+                b"WATRA_BACKGROUND_FIXTURE requires an isolated debug profile"
+            )
             errors = StringIO()
             with patch.object(sys, "argv", ["smoke", root, "--live-opfs"]), \
                     patch.object(subprocess, "Popen") as launch, redirect_stderr(errors):

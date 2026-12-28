@@ -17,10 +17,18 @@ pub(super) fn enabled(requested: bool, debug: bool, isolated: bool) -> Result<bo
     Ok(requested)
 }
 
-pub(super) fn start() -> Option<Receiver<Command>> {
-    // GPUI sets the regular activation policy just before its launch callback.
+pub(super) fn allows_policy(policy: NSApplicationActivationPolicy) -> bool {
+    policy == NSApplicationActivationPolicy::Prohibited
+}
+
+pub(super) fn disable_activation() -> bool {
     let app = NSApplication::sharedApplication(objc2::MainThreadMarker::new().unwrap());
-    if !app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited) {
+    app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited) && !app.isActive()
+}
+
+pub(super) fn start() -> Option<Receiver<Command>> {
+    let app = NSApplication::sharedApplication(objc2::MainThreadMarker::new().unwrap());
+    if !allows_policy(app.activationPolicy()) || app.isActive() {
         return None;
     }
     let (sender, receiver) = sync_channel(1);
@@ -46,6 +54,15 @@ fn commands(input: impl io::BufRead) -> impl Iterator<Item = Command> {
 #[cfg(test)]
 mod tests {
     use super::{Command, commands};
+
+    #[test]
+    fn fixture_rejects_gpui_activation_and_unknown_policies() {
+        use objc2_app_kit::NSApplicationActivationPolicy as Policy;
+        assert!(super::allows_policy(Policy::Prohibited));
+        for policy in [Policy::Regular, Policy::Accessory, Policy(-1)] {
+            assert!(!super::allows_policy(policy));
+        }
+    }
 
     #[test]
     fn only_accept_fixture_commands_until_invalid_input() {
