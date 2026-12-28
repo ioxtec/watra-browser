@@ -93,7 +93,7 @@ Run the CEF crash-recovery smoke test on macOS with:
 python3 script/smoke-session-recovery.py target/watra/watra-desktop.app
 ```
 
-The test requests a hidden window in an isolated debug profile, rejects older bundles without background fixture support, runs against a localhost fixture and forcibly stops only the instances it launches. It checks both cookie types after 2 seconds and also requires local storage recovery after 8 and 20 seconds. A second space opens the same origin to check for isolation.
+Run this test in an isolated macOS session. Watra blocks activation before GPUI starts and checks for activation or visible windows at startup and every 50 ms during the test. Sampling can miss shorter changes. The test requests a hidden window in an isolated debug profile, rejects older bundles without background fixture support, runs against a localhost fixture and forcibly stops only the instances it launches. It checks both cookie types after 2 seconds and also requires local storage recovery after 8 and 20 seconds. A second space opens the same origin to check for isolation.
 
 - Use `--http-cache`, `--opfs`, `--indexed-db`, or `--service-worker` to test recovery and isolation for the HTTP cache, origin-private files (OPFS), IndexedDB, or service workers and Cache Storage.
 - The `--opfs` check also reloads a page during an exclusive write. The new document must read the last committed data and acquire a fresh write lock without restarting Watra.

@@ -26,11 +26,25 @@ pub(super) fn disable_activation() -> bool {
     app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited) && !app.isActive()
 }
 
-pub(super) fn start() -> Option<Receiver<Command>> {
+// Keep this status in sync with the recovery runner, including during teardown.
+const FOREGROUND_EXIT: i32 = 86;
+
+pub(super) fn require_hidden() {
     let app = NSApplication::sharedApplication(objc2::MainThreadMarker::new().unwrap());
-    if !allows_policy(app.activationPolicy()) || app.isActive() {
-        return None;
+    if !allows_policy(app.activationPolicy())
+        || app.isActive()
+        || app
+            .windows()
+            .iter()
+            .any(|window| window.isVisible() || window.isKeyWindow())
+    {
+        eprintln!("Background fixture lost isolation from the desktop");
+        std::process::exit(FOREGROUND_EXIT);
     }
+}
+
+pub(super) fn start() -> Receiver<Command> {
+    require_hidden();
     let (sender, receiver) = sync_channel(1);
     // Never block the UI thread waiting for the parent process.
     std::thread::spawn(move || {
@@ -40,7 +54,7 @@ pub(super) fn start() -> Option<Receiver<Command>> {
             }
         }
     });
-    Some(receiver)
+    receiver
 }
 
 fn commands(input: impl io::BufRead) -> impl Iterator<Item = Command> {

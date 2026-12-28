@@ -31,6 +31,14 @@ class SessionFixtureTests(unittest.TestCase):
                 launch.assert_not_called()
             self.assertIn("background fixture support", errors.getvalue())
 
+    def test_visibility_failure_after_last_report_fails_the_phase(self):
+        with TemporaryDirectory() as directory, patch.object(subprocess, "Popen") as launch:
+            child = launch.return_value.__enter__.return_value
+            child.poll.return_value = child.wait.return_value = fixture["FOREGROUND_EXIT"]
+            with self.assertRaisesRegex(RuntimeError, "restore: Watra became active"):
+                with fixture["run_app"]("watra", Path(directory), "restore"):
+                    pass
+
     def test_commands_use_only_the_isolated_child_pipe(self):
         with TemporaryDirectory() as directory, patch.object(subprocess, "Popen") as launch:
             root = Path(directory).resolve()

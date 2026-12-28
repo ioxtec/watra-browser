@@ -287,16 +287,7 @@ pub(crate) fn run() {
         return;
     }
     Application::new().run(move |cx: &mut App| {
-        let commands = if background {
-            let Some(commands) = super::fixture::start() else {
-                eprintln!("Background fixture became active during launch");
-                cx.quit();
-                return;
-            };
-            Some(commands)
-        } else {
-            None
-        };
+        let commands = background.then(super::fixture::start);
         // AppKit captures each menu item's key equivalent when GPUI creates the menu.
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),
@@ -615,6 +606,9 @@ pub(crate) fn run() {
                 },
             )
             .expect("Failed to create Watra window");
+        if background {
+            super::fixture::require_hidden();
+        }
         diagnostics::event("window.created");
         let checkpoint_requested = Rc::new(Cell::new(false));
         let tab_event_tracker = history::start_event_tracking(
@@ -632,6 +626,9 @@ pub(crate) fn run() {
         cx.spawn(async move |cx| {
             loop {
                 gpui::Timer::after(std::time::Duration::from_millis(50)).await;
+                if background {
+                    super::fixture::require_hidden();
+                }
                 if renderer_retry_requested.get()
                     || browser_window
                         .update(cx, |shell, window, cx| {

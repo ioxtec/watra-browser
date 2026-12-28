@@ -21,6 +21,7 @@ import time
 from uuid import uuid4
 
 
+FOREGROUND_EXIT = 86
 COOKIE_NAMES = {"watra_persistent", "watra_session"}
 SERVICE_WORKER = """
 self.addEventListener("activate", event => event.waitUntil(self.clients.claim()));
@@ -490,7 +491,9 @@ def run_app(executable, root, phase, *, arguments=(), **environment_overrides):
                         os.killpg(process.pid, signal.SIGKILL)
                     except ProcessLookupError:
                         pass
-                process.wait(timeout=10)
+                status = process.wait(timeout=10)
+                if status == FOREGROUND_EXIT:
+                    raise RuntimeError(f"{phase}: Watra became active or showed a window")
 
 
 def await_report(reports, process):
@@ -1472,7 +1475,10 @@ def main():
     with executable.open("rb") as binary, mmap(binary.fileno(), 0, access=ACCESS_READ) as contents:
         if contents.find(b"WATRA_DEV_PROFILE_DIR must be an absolute path") < 0:
             parser.error("The bundle does not support isolated development profiles. Rebuild the debug bundle.")
-        if contents.find(b"Cannot prohibit fixture activation before GPUI launch") < 0:
+        if any(contents.find(marker) < 0 for marker in (
+            b"Cannot prohibit fixture activation before GPUI launch",
+            b"Background fixture lost isolation from the desktop",
+        )):
             parser.error("The bundle lacks background fixture support. Rebuild the debug bundle.")
     if args.check is not None:
         args.check(executable)
