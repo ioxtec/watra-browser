@@ -1,0 +1,104 @@
+# Watra roadmap
+
+[Next milestones](#next-milestones) · [Browser guide](README.md) · [Release history](https://github.com/ioxtec/watra-browser/releases)
+
+Watra lets people stay signed in to the same site with a different account in each Space. The goal for 1.0 is a dependable everyday browser on Apple silicon Macs.
+
+Checked items describe what is implemented in the tagged source. Future versions are proposed targets. An open item can include work that still needs integration or verification.
+
+## 0.2.0 — Spaces and everyday browsing
+
+### Spaces and sessions
+
+- [x] Give each Space its own tabs, cookies, cache and site sign-ins. Customize its name, icon and colors.
+- [x] Restore the selected Space and tab first. Load other tabs on demand and restore the scroll position for matching pages.
+- [x] Recover from invalid session snapshots, warn about failed saves and offer a temporary session when the profile is unavailable.
+- [x] Reload a failed renderer in the same Space. Test crash recovery and isolation for cookies, local storage, HTTP cache, IndexedDB and service workers.
+
+### Tabs and layout
+
+- [x] Pin, reorder, group, archive and restore tabs. Search open tabs and reopen up to 20 recently closed pages per Space.
+- [x] Switch between vertical and horizontal tabs, preview tabs on hover and suspend idle background tabs after checking for activity.
+- [x] Preview links with Peek, resize two pages in Split View and hide distractions in Focus Mode.
+- [x] Customize toolbar controls, address alignment, tab density, transparency and themes. Darken sites with individual exceptions or use Terminal View.
+
+### Browsing and media
+
+- [x] Navigate or search Google from the address bar, switch to matching tabs, revisit recent pages and find text on a page.
+- [x] Browse local history by Space or tab. Search, import and export Space bookmarks and copy tab lists as Markdown.
+- [x] Choose a download destination, track progress and cancel transfers in the current Space.
+- [x] Mute individual tabs, use Picture in Picture and show playback, PDF and reading progress in the sidebar.
+- [x] Block requests to a small built-in list of ad hosts with site exceptions per Space.
+- [x] Add signed Sparkle updates and automate macOS release packaging.
+
+## 0.2.1 — App identity
+
+- [x] Introduce the campfire icon in the Dock and Finder.
+
+## 0.2.2 — macOS distribution
+
+- [x] Add Developer ID signing, notarization and validation for the app and installer before publishing the Sparkle update.
+
+## Next milestones
+
+### 0.2.3 — Recovery and upgrade checks
+
+- [ ] Integrate the Origin Private File System (OPFS) tests. Check interrupted writes, lock recovery and isolation when two Spaces use the same site.
+- [ ] Run the full recovery suite without stealing focus. Verify that a damaged profile cannot overwrite the last usable session.
+- [ ] Verify a clean install and a Sparkle upgrade from a previous build on Apple silicon. Check signatures, version reporting, saved tabs and both accounts after relaunch.
+- [ ] Finish the illustrated README and move detailed shortcuts and setup instructions into the guide.
+
+### 0.3.0 — Control over browsing data
+
+- [ ] Let users remove individual visits or clear history by time range in one Space. Refresh address suggestions immediately.
+- [ ] Show stored sites and clear cookies, cache and offline data for one site or a whole Space. Explain which accounts will sign out before confirmation.
+- [ ] Test with two accounts on the same site. After clearing one Space and restarting, the other must retain its session and offline files.
+
+### 0.4.0 — Site permissions
+
+- [ ] Show the requesting origin and Space for camera, microphone, location and notification requests. Offer one-time access or denial where supported.
+- [ ] List and revoke saved decisions per site and Space. Explain when macOS blocks access.
+- [ ] Test cross-origin requests, navigation during a prompt and two Spaces with conflicting decisions.
+
+### 0.5.0 — Private Spaces
+
+- [ ] Let users deliberately open a clearly marked, temporary Space with separate in-memory site data.
+- [ ] Exclude private activity from persistent history, suggestions, archives, session restore and recently closed tabs.
+- [ ] Explain which downloaded files remain. Verify normal exit and forced restart with a regular Space still open.
+
+### 0.6.0 — Everyday website compatibility
+
+- [ ] Offer a default search engine selector and show the selected provider in address suggestions.
+- [ ] Add page zoom controls with reset and remember zoom by site within each Space.
+- [ ] Test sign-in pop-ups, dialogs, file uploads and full-screen video. Keep child windows in the originating Space and block unsolicited pop-ups.
+- [ ] Provide an Inspect Element action that opens DevTools for the intended page, including in Split View.
+
+### 0.7.0 — Links and windows
+
+- [ ] Support opening external web links as the default browser. Let users choose the destination Space when the target is ambiguous.
+- [ ] Open a second browser window and move tabs between windows of the same Space without reloading them.
+- [ ] Restore window layouts after restart and verify that closing one window preserves the others.
+
+### 0.8.0 — Content blocking and engine maintenance
+
+- [ ] Expand blocking beyond the built-in hosts. Show what was blocked and let users disable filtering for a broken site in one Space.
+- [ ] Validate filter updates and fall back to the last working rules if an update fails.
+- [ ] Automate CEF version checks and run navigation, sandbox, media and Space isolation tests for each engine upgrade.
+
+### 0.9.0 — Release candidate
+
+- [ ] Measure startup, memory and tab switching with 10, 50 and 100 tabs. Check that suspension preserves active calls, playback, edits and downloads.
+- [ ] Complete keyboard, VoiceOver and localization checks for browsing, permissions, recovery and settings.
+- [ ] Review process isolation, profile access, third-party notices and update verification in the packaged app.
+- [ ] Publish a compatibility matrix for media formats, DRM and extensions based on tested behavior.
+
+### 1.0.0 — Stable macOS release
+
+- [ ] Pass a full daily-use scenario with two accounts, Split View, downloads, a renderer crash and a restart without losing or mixing Space data.
+- [ ] Verify clean installation, upgrade from the release candidate and recovery from an interrupted update on every supported macOS version.
+- [ ] Resolve release-blocking issues and publish the supported system requirements, known limitations and recovery instructions.
+
+## Scope to evaluate
+
+- [ ] Decide whether to support extensions and protected media after reviewing compatibility, licensing and isolation between Spaces.
+- [ ] Evaluate Windows and Linux desktop hosts after macOS stabilization. Test native embedding, packaging and updates before assigning release versions.

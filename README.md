@@ -1,5 +1,7 @@
 # Watra Browser
 
+[Roadmap](TODO.md)
+
 A Rust desktop browser built with GPUI and prebuilt Chromium Embedded Framework (CEF) binaries.
 
 ## Workspace
