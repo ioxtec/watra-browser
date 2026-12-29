@@ -165,6 +165,7 @@ def expected_service_worker_report(before, after):
 def serve_fixture(*, storage="cookies"):
     storage_page = {
         "opfs": opfs_page,
+        "account": account_page,
         "indexed-db": indexed_db_page,
         "service-worker": service_worker_page,
         "http-cache": http_cache_page,
@@ -379,6 +380,8 @@ window.addEventListener("load", () => {{
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
             if storage_page is not None:
+                if storage == "account" and state["seed"]:
+                    self.send_header("Set-Cookie", f"account={state['seed']}; Path=/; HttpOnly; Max-Age=86400")
                 self.end_headers()
                 seed = state["seed"]
                 if storage == "opfs" and seed == "live-reload":
@@ -405,7 +408,10 @@ fetch("/report", {{ method: "POST", body: localStorage.getItem("watra_recovery")
                 self.send_error(400)
                 return
             payload = self.rfile.read(length)
-            if storage_page is not None or storage in ("navigation", "history-titles", "tab-scroll"):
+            if storage == "account":
+                cookie = SimpleCookie(self.headers.get("Cookie", "")).get("account")
+                state["reports"].put((cookie.value if cookie else "", payload))
+            elif storage_page is not None or storage in ("navigation", "history-titles", "tab-scroll"):
                 state["reports"].put(payload)
             elif storage == "split-view":
                 state["reports"].put((json.loads(payload), self.headers.get("Cookie", "")))
@@ -454,13 +460,15 @@ def write_snapshot(directory, generation, session):
     return snapshot
 
 
-def select_space(directory, space, active_tab_id=None):
+def select_space(directory, space, active_tab_id=None, *, first_url=None):
     latest = max(directory.glob("session-*.json"))
     generation = int(latest.stem.removeprefix("session-"))
     session = json.loads(latest.read_text())
     session["active_space_id"] = space
+    selected = next(saved for saved in session["spaces"] if saved["id"] == space)
+    if first_url is not None:
+        selected["tabs"][0]["url"] = first_url
     if active_tab_id is not None:
-        selected = next(saved for saved in session["spaces"] if saved["id"] == space)
         selected["active_tab_id"] = active_tab_id
     write_snapshot(directory, generation + 1, session)
 
@@ -1255,6 +1263,97 @@ def exercise_live_opfs(executable):
         print("Spaces retained committed OPFS writes after browser and renderer stops", flush=True)
 
 
+def account_page(seed):
+    return """<!doctype html><title>Account storage</title><script>
+(async () => {
+    const seed = %s;
+    const root = await navigator.storage.getDirectory();
+    if (seed) {
+        localStorage.setItem("account", seed);
+        const file = await root.getFileHandle("account", {create: true});
+        const writer = await file.createWritable();
+        await writer.write(seed);
+        await writer.close();
+    }
+    let saved = "";
+    try {
+        const handle = await root.getFileHandle("account");
+        saved = await (await handle.getFile()).text();
+    } catch (error) {
+        if (error.name !== "NotFoundError") throw error;
+    }
+    const cache = await caches.open("account");
+    if (seed) await cache.put("/offline", new Response(seed));
+    const cached = await (await cache.match("/offline"))?.text();
+    const indexed = await new Promise((resolve, reject) => {
+        const open = indexedDB.open("account", 1);
+        open.onerror = reject;
+        open.onupgradeneeded = () => open.result.createObjectStore("data");
+        open.onsuccess = () => {
+            const db = open.result;
+            const tx = db.transaction("data", "readwrite", {durability: "strict"});
+            tx.onabort = reject;
+            const store = tx.objectStore("data");
+            if (seed) store.put(seed, "account");
+            const read = store.get("account");
+            tx.oncomplete = () => {
+                db.close();
+                resolve(read.result);
+            };
+        };
+    });
+    const body = [localStorage.getItem("account"), saved, cached, indexed].join("|");
+    await fetch("/report", {method:"POST", body});
+})();
+</script>""" % json.dumps(seed)
+
+
+def exercise_site_data(executable):
+    with TemporaryDirectory(prefix="watra-data-") as temporary, serve_fixture(storage="account") as (url, state):
+        root = Path(temporary).resolve()
+        directory = root / "Development"
+        first, second = seed_session(directory, url)
+        log = directory / "Logs/watra.log"
+
+        def check(phase, space, expected, *, seed=None, command=None, address=url):
+            select_space(directory, space, first_url=address)
+            state["seed"] = seed
+            state["reports"] = Queue()
+            with run_app(executable, root, phase) as process:
+                actual = await_report(state["reports"], process)
+                if actual != (expected, "|".join([expected] * 4).encode()):
+                    raise RuntimeError(f"{phase}: unexpected cookie, local storage or file {actual!r}")
+                if seed:
+                    time.sleep(8)
+                if command == b"C":
+                    offset = log.stat().st_size
+                    send_fixture_command(process, b"S")
+                    await_log_event(log, "fixture.sites offline=2 cookies=2", process, offset=offset)
+                if command:
+                    offset = log.stat().st_size
+                    send_fixture_command(process, command)
+                    if command == b"Q":
+                        if process.wait(timeout=20) or "space.clear.complete" not in log.read_text()[offset:]:
+                            raise RuntimeError("Scheduled Space reset failed")
+                    else:
+                        await_log_event(log, "site.data.cleared", process, offset=offset)
+
+        other_site = url.replace("127.0.0.1", "localhost")
+        check("other-site", first.name, "other", seed="other", address=other_site)
+        check("personal", first.name, "personal", seed="personal")
+        check("work", second, "work", seed="work")
+        check("clear-site", first.name, "personal", command=b"C")
+        check("site-empty", first.name, "")
+        check("work-after-site", second, "work")
+        check("other-site-preserved", first.name, "other", address=other_site)
+        check("restore-personal", first.name, "personal", seed="personal")
+        check("clear-space", first.name, "personal", command=b"Q")
+        check("space-empty", first.name, "")
+        check("other-site-empty", first.name, "", address=other_site)
+        check("work-after-space", second, "work")
+        print("Site and Space clearing removed only the selected account's cookies, local storage, OPFS, Cache Storage and IndexedDB", flush=True)
+
+
 def exercise_site_storage(executable, storage, expected_report):
     with (
         TemporaryDirectory(prefix=f"watra-{storage}-") as temporary,
@@ -1270,6 +1369,12 @@ def exercise_site_storage(executable, storage, expected_report):
             ("restore-first-space", first_space, None, "first", "first"),
             ("restore-second-space", second_space, None, "second", "second"),
         ]
+        if storage == "http-cache":
+            phases.extend([
+                ("clear-cache", first_space, None, "first", "first"),
+                ("fresh-cache", first_space, "refetched", None, "refetched"),
+                ("intact-cache", second_space, None, "second", "second"),
+            ])
         if storage == "opfs":
             phases.extend([
                 ("interrupt-first-write", first_space, "interrupt", "first", "first|pending"),
@@ -1295,6 +1400,11 @@ def exercise_site_storage(executable, storage, expected_report):
                     raise RuntimeError(
                         f"Unexpected {storage} values during {phase}: {report!r}, expected {expected!r}"
                     )
+                if phase == "clear-cache":
+                    log = directory / "Logs/watra.log"
+                    offset = log.stat().st_size
+                    send_fixture_command(process, b"H")
+                    await_log_event(log, "site.data.cleared", process, offset=offset)
                 if storage == "opfs" and seed == "live-reload":
                     recovered = await_report(state["reports"], process)
                     if recovered != b"updated|live-recovered":
@@ -1441,6 +1551,7 @@ def main():
         ("--checkpoint-retry", "check recovery after a failed automatic save", exercise_checkpoint_retry),
         ("--history-titles", "check that reloading a URL keeps both history titles", exercise_history_titles),
         ("--renderer-crash", "check recovery after stopping the selected page renderer", exercise_renderer_crash),
+        ("--site-data", "verify clearing site and Space data with two accounts", exercise_site_data),
         ("--split-opfs", "check exclusive OPFS writes across split panes", exercise_split_opfs),
         ("--split-view", "check Split View restores both panes within their original Space", exercise_split_view),
         ("--tab-scroll", "check tab scroll recovery and isolation across two spaces", exercise_tab_scroll),

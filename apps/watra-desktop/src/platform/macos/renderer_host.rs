@@ -790,6 +790,33 @@ impl CefRendererHost {
 }
 
 impl RendererHost for CefRendererHost {
+    fn site_task(
+        &self,
+        space: &str,
+        request: crate::site_data::Request,
+    ) -> Option<crate::site_data::Task> {
+        let context = self.space_contexts.get(space)?;
+        if context.verified.get() != Some(true) {
+            return None;
+        }
+        let tab = self
+            .tabs
+            .iter()
+            .find(|tab| Some(tab.id) == self.active_tab && tab.space_id == space)?;
+        super::site_data::start(&context.context, &tab.browser, request)
+    }
+
+    fn prepare_space_clear(&self, space: &str) -> Option<crate::site_data::ScheduledClear> {
+        let context = self.space_contexts.get(space)?;
+        let root = self.profile_cache_root.as_deref()?;
+        if context.verified.get() != Some(true)
+            || context.expected_cache_path.as_ref()? != &root.join(space)
+        {
+            return None;
+        }
+        crate::site_data::ScheduledClear::new(root, space).ok()
+    }
+
     fn initialize(
         &mut self,
         parent: RawWindowHandle,
@@ -1351,6 +1378,12 @@ impl RendererHost for CefRendererHost {
         }
         if let Some(peek) = &mut self.peek {
             Self::resize_browser(peek, layout, true, false);
+        }
+    }
+
+    fn refresh_address_candidates(&self, candidates: Vec<AddressCandidate>) {
+        if let Some(editor) = &self.address_editor {
+            editor.refresh_candidates(candidates, false);
         }
     }
 

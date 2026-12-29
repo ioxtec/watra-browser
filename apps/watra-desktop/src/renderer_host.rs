@@ -69,6 +69,12 @@ pub(crate) enum PdfStep {
 
 /// Native surface lifecycle boundary between shared UI and rendering backends.
 pub(crate) trait RendererHost {
+    fn site_task(
+        &self,
+        space: &str,
+        request: crate::site_data::Request,
+    ) -> Option<crate::site_data::Task>;
+    fn prepare_space_clear(&self, space: &str) -> Option<crate::site_data::ScheduledClear>;
     fn initialize(
         &mut self,
         parent: RawWindowHandle,
@@ -144,6 +150,7 @@ pub(crate) trait RendererHost {
         saved: Option<ScrollPosition>,
     ) -> Option<ScrollPosition>;
     fn sync_layout(&mut self, parent: RawWindowHandle, layout: RendererLayout);
+    fn refresh_address_candidates(&self, candidates: Vec<AddressCandidate>);
     fn focus_address(&self, candidates: Vec<AddressCandidate>, tabs_only: bool);
     fn focus_find(&mut self, parent: RawWindowHandle, page_top: f32);
     fn step_find(&self, forward: bool);

@@ -649,6 +649,16 @@ impl AddressEditor {
         }
     }
 
+    pub(crate) fn refresh_candidates(&self, candidates: Vec<AddressCandidate>, tabs_only: bool) {
+        let state = self.target.ivars();
+        state
+            .suggestions
+            .borrow_mut()
+            .reset(candidates, &self.query(), tabs_only);
+        state.results_dirty.set(true);
+        self.update_frame();
+    }
+
     pub(crate) fn focus(&self, candidates: Vec<AddressCandidate>, tabs_only: bool) {
         let state = self.target.ivars();
         if !state.editing.get() {
@@ -673,12 +683,7 @@ impl AddressEditor {
                 self.field.setStringValue(&value);
             }
         }
-        state
-            .suggestions
-            .borrow_mut()
-            .reset(candidates, &self.query(), tabs_only);
-        state.results_dirty.set(true);
-        self.update_frame();
+        self.refresh_candidates(candidates, tabs_only);
         let Some(window) = self.field.window() else {
             return;
         };

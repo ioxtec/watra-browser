@@ -1,11 +1,16 @@
+mod removal;
+
 use crate::{
     address_input::web_url_without_user_info,
     browser_session::{TabEvent, TabEventQueue},
     browser_shell::{BrowserShell, SpaceNavigationTarget},
     diagnostics,
+    localization::Localization,
     session_store::SavedSession,
 };
 use gpui::{prelude::*, *};
+use removal::Period;
+pub(crate) use removal::Removal;
 use rusqlite::{Connection, params};
 use std::{
     cell::{Cell, RefCell},
@@ -427,7 +432,7 @@ impl HistoryVisits {
 }
 
 pub(crate) fn open(browser_window: WindowHandle<BrowserShell>, scope: Scope, cx: &mut App) {
-    let Ok(Some((space_id, tab_id, heading, visits, refresh_label))) =
+    let Ok(Some((space_id, tab_id, heading, visits, locale))) =
         browser_window.read_with(cx, |shell, _| {
             let (label, tab_id, tab_title) = match scope {
                 Scope::Space => (shell.localization.text("history-title"), None, None),
@@ -451,7 +456,7 @@ pub(crate) fn open(browser_window: WindowHandle<BrowserShell>, scope: Scope, cx:
                     tab_title,
                 },
                 visits,
-                shell.localization.text("history-refresh"),
+                shell.localization.locale().clone(),
             ))
         })
     else {
@@ -473,6 +478,8 @@ pub(crate) fn open(browser_window: WindowHandle<BrowserShell>, scope: Scope, cx:
             view.heading = heading;
             view.tab_id = tab_id;
             view.visits = visits;
+            view.clear = None;
+            view.failed = false;
             window.activate_window();
             cx.notify();
         });
@@ -515,7 +522,9 @@ pub(crate) fn open(browser_window: WindowHandle<BrowserShell>, scope: Scope, cx:
                     tab_id,
                     browser_window,
                     heading,
-                    refresh_label,
+                    localization: Localization::for_locale(locale),
+                    clear: None,
+                    failed: false,
                     _browser_subscription: browser_subscription,
                 }
             })
@@ -529,11 +538,115 @@ struct HistoryView {
     tab_id: Option<String>,
     browser_window: WindowHandle<BrowserShell>,
     heading: HistoryHeading,
-    refresh_label: String,
+    localization: Localization,
+    clear: Option<Period>,
+    failed: bool,
     _browser_subscription: Subscription,
 }
 
+fn button(id: impl Into<ElementId>, text: String) -> Stateful<Div> {
+    styled_button(id, text, 0x30353d, 0x414854)
+}
+
+fn styled_button(
+    id: impl Into<ElementId>,
+    text: String,
+    background: u32,
+    hover: u32,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_shrink_0()
+        .rounded_md()
+        .px_3()
+        .py_1()
+        .bg(rgb(background))
+        .hover(move |style| style.bg(rgb(hover)))
+        .cursor_pointer()
+        .text_sm()
+        .child(text)
+}
+
 impl HistoryView {
+    fn remove(&mut self, removal: Removal<'_>, cx: &mut Context<Self>) {
+        let result = self.browser_window.update(cx, |shell, _, cx| {
+            let removed = shell.remove_history(&self.space_id, self.tab_id.as_deref(), removal);
+            if removed {
+                cx.notify();
+            }
+            removed
+        });
+        if matches!(result, Ok(true)) {
+            self.refresh(cx);
+        } else {
+            self.failed = true;
+            cx.notify();
+        }
+    }
+
+    fn clear_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let text = |key| self.localization.text(key);
+        let mut bar = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .px_5()
+            .pb_3()
+            .text_sm();
+        for period in Period::OPTIONS {
+            let key = period.label();
+            bar = bar.child(
+                button(key, text(key))
+                    .when(self.clear == Some(period), |b| b.bg(rgb(0x405a74)))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.clear = Some(period);
+                        cx.notify();
+                    })),
+            );
+        }
+        let scope = if self.tab_id.is_some() {
+            "history-clear-tab"
+        } else {
+            "history-clear-space"
+        };
+        div().flex().flex_col().child(bar).child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .px_5()
+                .pb_3()
+                .text_sm()
+                .child(div().flex_1().child(text(scope)))
+                .child(
+                    button("history-cancel", text("space-cancel")).on_click(cx.listener(
+                        |view, _, _, cx| {
+                            view.clear = None;
+                            cx.notify();
+                        },
+                    )),
+                )
+                .child(
+                    styled_button(
+                        "history-confirm",
+                        text("history-confirm"),
+                        0x993636,
+                        0xb64444,
+                    )
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        if let Some(removal) = view.clear.and_then(Period::removal) {
+                            view.remove(removal, cx);
+                        } else {
+                            view.failed = true;
+                            cx.notify();
+                        }
+                    })),
+                ),
+        )
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let Ok(Some(visits)) = self.browser_window.read_with(cx, |shell, _| {
             shell
@@ -542,6 +655,8 @@ impl HistoryView {
         }) else {
             return;
         };
+        self.failed = false;
+        self.clear = None;
         self.visits = visits;
         cx.notify();
     }
@@ -571,21 +686,35 @@ impl Render for HistoryView {
                             .text_ellipsis()
                             .child(self.heading.text()),
                     )
+                    .when(
+                        !self.visits.rows.is_empty() && self.clear.is_none(),
+                        |bar| {
+                            bar.child(
+                                button("history-clear", self.localization.text("history-clear"))
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.clear = Some(Period::Hour);
+                                        cx.notify();
+                                    })),
+                            )
+                        },
+                    )
                     .child(
-                        div()
-                            .id("history-refresh")
-                            .flex_shrink_0()
-                            .rounded_md()
-                            .px_3()
-                            .py_1()
-                            .bg(rgb(0x30353d))
-                            .hover(|style| style.bg(rgb(0x353a42)))
-                            .cursor_pointer()
-                            .text_sm()
-                            .child(self.refresh_label.clone())
+                        button("history-refresh", self.localization.text("history-refresh"))
                             .on_click(cx.listener(|view, _, _, cx| view.refresh(cx))),
                     ),
-            );
+            )
+            .when(self.clear.is_some(), |list| {
+                list.child(self.clear_controls(cx))
+            })
+            .when(self.failed, |list| {
+                list.child(
+                    div()
+                        .px_5()
+                        .pb_2()
+                        .text_color(rgb(0xffaaaa))
+                        .child(self.localization.text("history-remove-failed")),
+                )
+            });
         if self.visits.rows.is_empty() {
             return list.child(
                 div()
@@ -595,6 +724,7 @@ impl Render for HistoryView {
             );
         }
         let mut rows = div().id("history-rows").flex_1().overflow_y_scroll();
+        let remove_label = self.localization.text("history-remove");
         for (index, visit) in self.visits.rows.iter().enumerate() {
             let url = visit.url.clone();
             let space_id = self.space_id.clone();
@@ -612,39 +742,55 @@ impl Render for HistoryView {
                 });
             };
             let open_new_tab = open_visit.clone();
+            let visit_id = visit.id.clone();
             rows = rows.child(
                 div()
-                    .id(("history-row", index))
-                    .mx_3()
-                    .mb_1()
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .hover(|style| style.bg(rgb(0x353a42)))
-                    .on_click(move |event, _, cx| {
-                        let target = if event.modifiers().platform {
-                            SpaceNavigationTarget::NewTab
-                        } else {
-                            SpaceNavigationTarget::CurrentTab
-                        };
-                        open_visit(target, cx);
-                    })
-                    .on_mouse_up(MouseButton::Middle, move |_, _, cx| {
-                        open_new_tab(SpaceNavigationTarget::NewTab, cx);
-                    })
+                    .flex()
+                    .items_center()
+                    .pr_5()
                     .child(
                         div()
-                            .text_size(px(14.))
-                            .text_ellipsis()
-                            .child(visit.title.clone()),
+                            .flex_1()
+                            .min_w(px(0.))
+                            .id(("history-row", index))
+                            .mx_3()
+                            .mb_1()
+                            .px_3()
+                            .py_2()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .hover(|style| style.bg(rgb(0x353a42)))
+                            .on_click(move |event, _, cx| {
+                                let target = if event.modifiers().platform {
+                                    SpaceNavigationTarget::NewTab
+                                } else {
+                                    SpaceNavigationTarget::CurrentTab
+                                };
+                                open_visit(target, cx);
+                            })
+                            .on_mouse_up(MouseButton::Middle, move |_, _, cx| {
+                                open_new_tab(SpaceNavigationTarget::NewTab, cx);
+                            })
+                            .child(
+                                div()
+                                    .text_size(px(14.))
+                                    .text_ellipsis()
+                                    .child(visit.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(0xa6abb4))
+                                    .text_ellipsis()
+                                    .child(visit.url.clone()),
+                            ),
                     )
                     .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(rgb(0xa6abb4))
-                            .text_ellipsis()
-                            .child(visit.url.clone()),
+                        button(("remove-visit", index), remove_label.clone()).on_click(
+                            cx.listener(move |view, _, _, cx| {
+                                view.remove(Removal::Visit(&visit_id), cx);
+                            }),
+                        ),
                     ),
             );
         }

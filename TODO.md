@@ -51,9 +51,10 @@ Checked items describe what is implemented in the tagged source or verified on t
 
 ### 0.3.0 — Control over browsing data
 
-- [ ] Let users remove individual visits or clear history by time range in one Space. Refresh address suggestions immediately.
-- [ ] Show stored sites and clear cookies, cache and offline data for one site or a whole Space. Explain which accounts will sign out before confirmation.
-- [ ] Test with two accounts on the same site. After clearing one Space and restarting, the other must retain its session and offline files.
+- [x] Let users remove individual visits or clear history by time range in one Space. Refresh address suggestions immediately.
+- [x] Show cookie domains, offline storage and recent sites. Explain sign-out scope before clearing cookies and offline data (including Cache Storage) for one origin or a whole Space.
+- [x] Clear the HTTP cache independently for the selected Space. Allow canceling a full Space reset before quit.
+- [x] Test with two accounts on the same site. After clearing one Space and restarting, the other must retain its session and offline files.
 
 ### 0.4.0 — Site permissions
 

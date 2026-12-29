@@ -11,6 +11,7 @@ mod sidebar;
 #[cfg(target_os = "macos")]
 #[path = "platform/macos/sidebar_tracking.rs"]
 mod sidebar_tracking;
+mod site_data;
 mod spaces;
 mod split_view;
 mod tab_closing;
@@ -35,7 +36,7 @@ use crate::{
     browser_session::NavigationCore,
     chrome_theme::{ChromePalette, ChromeTone, ColorScheme},
     content_blocking::SiteExceptions,
-    history::{HistoryStore, Visit},
+    history::{HistoryStore, Removal, Visit},
     localization::Localization,
     motion::Transition,
     renderer_host::{InitialPage, RendererHost, RendererLayout, TerminalPresentation},
@@ -193,6 +194,7 @@ struct PendingSpaceNavigation {
 }
 
 pub(crate) struct BrowserShell {
+    site_data: site_data::SiteData,
     renderer: Box<dyn RendererHost>,
     sidebar_open: bool,
     sidebar_width: f32,
@@ -374,6 +376,7 @@ impl BrowserShell {
             split_drag_origin: None,
             tab_switcher: None,
             next_tab_id: saved.next_tab_id,
+            site_data: Default::default(),
             profile_id: saved.profile_id.clone(),
             history,
             bookmark_bar: BookmarkBar::new(bookmarks, &space.id),
@@ -616,7 +619,7 @@ impl BrowserShell {
         }
     }
 
-    pub(crate) fn focus_renderer_address(&self) {
+    fn address_candidates(&self) -> Vec<AddressCandidate> {
         let mut tabs: Vec<_> = self
             .tabs
             .iter()
@@ -655,8 +658,33 @@ impl BrowserShell {
                     .filter_map(|visit| AddressCandidate::visit(&visit.title, &visit.url)),
             );
         }
+        candidates
+    }
+
+    pub(crate) fn focus_renderer_address(&self) {
         self.renderer
-            .focus_address(candidates, self.address_tabs_only);
+            .focus_address(self.address_candidates(), self.address_tabs_only);
+    }
+
+    pub(crate) fn remove_history(
+        &mut self,
+        space: &str,
+        tab: Option<&str>,
+        removal: Removal<'_>,
+    ) -> bool {
+        let Some(store) = self.history.as_ref().filter(|_| self.has_space(space)) else {
+            return false;
+        };
+        if let Err(error) = store.remove(&self.profile_id, space, tab, removal) {
+            crate::diagnostics::event(&format!("history.remove.failed={error}"));
+            return false;
+        }
+        self.invalidate_site_list(space);
+        if space == self.space_id && self.address_editing.get() && !self.address_tabs_only {
+            self.renderer
+                .refresh_address_candidates(self.address_candidates());
+        }
+        true
     }
 
     pub(crate) fn set_renderer_address(&mut self, url: &str) {

@@ -642,18 +642,25 @@ pub(crate) fn run() {
                             if let Some(command) =
                                 commands.as_ref().and_then(|rx| rx.try_recv().ok())
                             {
-                                match command {
-                                    super::fixture::Command::NextSpace => {
-                                        shell.switch_space_relative(1, window)
-                                    }
-                                    super::fixture::Command::Reload => shell.reload_page(),
-                                }
+                                command.apply(shell, window, &renderer_retry_requested);
                                 cx.notify();
                             }
                             let renderer_ready = shell.retry_pending_renderer(window);
                             let surfaces_changed = shell.poll_native_surfaces(window);
                             let media_changed = shell.poll_media();
-                            if renderer_ready
+                            let data_changed = shell.poll_site_data();
+                            if background && data_changed {
+                                let data = shell.site_overview();
+                                let offline =
+                                    data.sites.values().filter(|site| site.offline).count();
+                                let cookies: usize =
+                                    data.sites.values().map(|site| site.cookies).sum();
+                                diagnostics::event(&format!(
+                                    "fixture.sites offline={offline} cookies={cookies}"
+                                ));
+                            }
+                            if data_changed
+                                || renderer_ready
                                 || surfaces_changed
                                 || media_changed
                                 || shell.chrome_backdrop_needs_refresh()
@@ -939,7 +946,9 @@ pub(crate) fn run() {
                     gpui::Timer::after(Duration::from_millis(10)).await;
                 }
             }
+            let mut clears = Vec::new();
             let _ = browser_window.update(cx, |shell, window, cx| {
+                clears = shell.take_space_clears();
                 // Capture completed loads and titles before releasing their tab identities.
                 tab_event_tracker
                     .borrow_mut()
@@ -977,6 +986,13 @@ pub(crate) fn run() {
             cef_pump.stop();
             cef::shutdown();
             diagnostics::event("shutdown.cef.stopped");
+            for clear in clears {
+                if let Err(error) = clear.after_shutdown(&profile) {
+                    diagnostics::event(&format!("space.clear.failed={error}"));
+                } else {
+                    diagnostics::event("space.clear.complete");
+                }
+            }
             if let Some(profile) = ephemeral_profile
                 && let Err(error) = fs::remove_dir_all(profile)
             {

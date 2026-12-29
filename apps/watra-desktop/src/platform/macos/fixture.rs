@@ -6,8 +6,39 @@ use std::sync::mpsc::{Receiver, sync_channel};
 
 #[derive(Debug, PartialEq)]
 pub(super) enum Command {
+    ScanSites,
+    ClearCache,
+    ClearSite,
+    ClearSpaceAndQuit,
     NextSpace,
     Reload,
+}
+
+impl Command {
+    pub(super) fn apply(
+        self,
+        shell: &mut crate::browser_shell::BrowserShell,
+        window: &mut gpui::Window,
+        quitting: &std::cell::Cell<bool>,
+    ) {
+        use crate::site_data::{Request, origin};
+        let space = shell.active_space_id().to_owned();
+        match self {
+            Self::NextSpace => shell.switch_space_relative(1, window),
+            Self::Reload => shell.reload_page(),
+            Self::ScanSites => shell.scan_sites(&space),
+            Self::ClearCache => shell.start_site_task(&space, Request::Cache),
+            Self::ClearSite => {
+                if let Some(site) = shell.current_page_url().as_deref().and_then(origin) {
+                    shell.start_site_task(&space, Request::Clear(site));
+                }
+            }
+            Self::ClearSpaceAndQuit => {
+                shell.schedule_space_clear(&space, true);
+                quitting.set(true);
+            }
+        }
+    }
 }
 
 pub(super) fn enabled(requested: bool, debug: bool, isolated: bool) -> Result<bool, &'static str> {
@@ -74,6 +105,10 @@ pub(super) fn start() -> Receiver<Command> {
 
 fn commands(input: impl io::BufRead) -> impl Iterator<Item = Command> {
     input.bytes().map_while(|byte| match byte.ok()? {
+        b'S' => Some(Command::ScanSites),
+        b'H' => Some(Command::ClearCache),
+        b'C' => Some(Command::ClearSite),
+        b'Q' => Some(Command::ClearSpaceAndQuit),
         b'N' => Some(Command::NextSpace),
         b'R' => Some(Command::Reload),
         _ => None,
@@ -95,8 +130,18 @@ mod tests {
 
     #[test]
     fn only_accept_fixture_commands_until_invalid_input() {
-        let received: Vec<_> = commands(&b"NR?N"[..]).collect();
-        assert_eq!(received, [Command::NextSpace, Command::Reload]);
+        let received: Vec<_> = commands(&b"NRSHCQ?N"[..]).collect();
+        assert_eq!(
+            received,
+            [
+                Command::NextSpace,
+                Command::Reload,
+                Command::ScanSites,
+                Command::ClearCache,
+                Command::ClearSite,
+                Command::ClearSpaceAndQuit
+            ]
+        );
     }
 
     #[test]

@@ -1,3 +1,4 @@
+mod privacy;
 use crate::{
     address_layout::{AddressAlignment, ToolbarLayout},
     browser_shell::BrowserShell,
@@ -111,6 +112,7 @@ impl Section {
 
 #[derive(Default)]
 struct BrowserSettingsState {
+    site_data: crate::site_data::Overview,
     sidebar_open: bool,
     translucent_chrome: bool,
     color_scheme: ColorScheme,
@@ -145,6 +147,7 @@ struct BrowserSettingsState {
 
 /// Settings only calls existing browser actions; the browser owns persisted state.
 pub(crate) struct SettingsView {
+    privacy: privacy::Privacy,
     browser_window: WindowHandle<BrowserShell>,
     localization: Localization,
     section: Section,
@@ -165,6 +168,7 @@ impl SettingsView {
             .map(|browser| cx.observe(&browser, |_, _, cx| cx.notify()));
         Self {
             browser_window,
+            privacy: Default::default(),
             localization: Localization::from_system(),
             section,
             palette: ChromePalette::default(),
@@ -178,6 +182,7 @@ impl SettingsView {
                 let spaces = shell.spaces();
                 let active = spaces.iter().find(|(_, _, _, selected)| *selected);
                 BrowserSettingsState {
+                    site_data: shell.site_overview(),
                     sidebar_open: shell.sidebar_open(),
                     translucent_chrome: shell.translucent_chrome(),
                     color_scheme: shell.color_scheme(),
@@ -261,6 +266,7 @@ impl SettingsView {
                         self.palette.muted
                     }))
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        this.privacy = Default::default();
                         this.section = section;
                         cx.notify();
                     }))
@@ -791,14 +797,7 @@ impl SettingsView {
                 .child(self.value_row("settings-open-tabs", state.tab_count.to_string()))
                 .into_any_element(),
             Section::Spaces => self.spaces_content(state, cx).into_any_element(),
-            Section::Privacy => div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(self.card("settings-history", "settings-history-detail"))
-                .child(self.card("settings-profile", "settings-profile-detail"))
-                .child(self.value_row("settings-space-count", state.space_count.to_string()))
-                .into_any_element(),
+            Section::Privacy => self.privacy_content(state, cx).into_any_element(),
             Section::Shortcuts => div()
                 .flex()
                 .flex_col()

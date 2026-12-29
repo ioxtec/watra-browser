@@ -324,6 +324,28 @@ mod tests {
     }
 
     #[test]
+    fn refreshing_after_deletion_drops_the_selected_visit_but_keeps_open_tabs() {
+        let tab = || {
+            AddressCandidate::tab(TabTarget::Open(7), "Notes", "https://notes.example/").unwrap()
+        };
+        let visit = AddressCandidate::visit("Old notes", "https://archive.example/").unwrap();
+        let mut results = AddressSuggestions::default();
+        results.reset(vec![tab(), visit], "notes", false);
+        assert!(results.move_selection(-1));
+        assert_eq!(
+            results.action(results.selected),
+            Some(AddressAction::Navigate("https://archive.example/".into()))
+        );
+        results.reset(vec![tab()], "notes", false);
+        assert_eq!(results.selected, 0);
+        assert_eq!(
+            results.action(1),
+            Some(AddressAction::Tab(TabTarget::Open(7)))
+        );
+        assert_eq!(results.action(2), None);
+    }
+
+    #[test]
     fn address_history_matches_after_open_tabs_and_hides_duplicate_visits() {
         let mut results = AddressSuggestions::default();
         results.reset(

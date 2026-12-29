@@ -70,7 +70,19 @@ If an automatic session save fails, Watra shows a notice while it retries.
 
 Completed web page loads are recorded in a profile-local SQLite history database. Use **Command-Y** for the current space's history or **Command-Shift-Y** for visits recorded by the current tab, including visits from previous runs. Both actions are available from the Watra menu. Selecting a visit navigates in that window's space, even if another space has since become active. **Command-click** or middle-click a visit to open it in a new tab in that space. Restoring a tab does not create a new visit. History stays on this device.
 
-Select **Refresh** in a History window to reload visits for the space or tab in its heading.
+Select **Refresh** to reload visits for the Space or tab named in the window. **Remove** deletes just one visit, even if you visited the same address several times.
+
+Choose **Clear…**, select the last hour, 24 hours, 7 days or all time, then confirm. The range covers matching visits beyond the 100 displayed rows. The window keeps its original scope when you switch Spaces. History suggestions update immediately. Open tabs, recently closed tabs, bookmarks and site sign-ins stay intact.
+
+## Site data
+
+Open **Settings → Privacy & data** and check the Space name before making a change. **Show sites** combines cookie domains, offline storage and addresses from the current page and the last 200 visits. Cookie counts are per domain. The offline list uses a temporary read-only snapshot of Chromium's storage index when available. It can miss partitioned storage and recently changed data. Reopen a missing address and refresh the list to select it.
+
+- **Clear…** beside an address removes cookies and offline data such as IndexedDB, Cache Storage and local files for that origin. Cookies can be shared across ports and related subdomains. Open pages can store data again.
+- **Clear HTTP cache…** affects the whole selected Space. It leaves sign-ins and offline storage intact.
+- **Clear Space data…** signs out every account in that Space and removes its site data after the browser engine stops on the next normal quit. Cancel the request in the same panel before quitting. A forced stop before shutdown discards the request.
+
+These controls leave other Spaces, tabs, bookmarks and browsing history intact. Clearing history alone keeps site data.
 
 ## Development
 
@@ -105,6 +117,7 @@ python3 script/smoke-session-recovery.py target/watra-fixture/watra-desktop.app 
 
 Run this test in an isolated macOS session. Watra blocks activation before GPUI starts and checks for activation or visible windows at startup and every 50 ms during the test. Sampling can miss shorter changes. The test requests a hidden window in an isolated debug profile, rejects older bundles without background fixture support, runs against a localhost fixture and forcibly stops only the instances it launches. It checks both cookie types after 2 seconds and also requires local storage recovery after 8 and 20 seconds. A second space opens the same origin to check for isolation.
 
+- Use `--site-data` to verify sign-ins, local storage, OPFS, IndexedDB and Cache Storage across two Spaces and a second site. The HTTP cache test also checks that clearing one Space leaves the other intact.
 - Use `--http-cache`, `--opfs`, `--indexed-db`, or `--service-worker` to test recovery and isolation for the HTTP cache, origin-private files (OPFS), IndexedDB, or service workers and Cache Storage.
 - The `--opfs` check also reloads a page during an exclusive write. The new document must read the last committed data and acquire a fresh write lock without restarting Watra.
 - Use `--split-opfs` to race two Split View panes for one exclusive file lock. Both panes must see the winning write after restart, and a different space must see no file.

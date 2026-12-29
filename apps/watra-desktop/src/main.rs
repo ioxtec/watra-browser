@@ -20,6 +20,7 @@ mod profile_database;
 mod renderer_host;
 mod session_store;
 mod settings;
+mod site_data;
 mod space_appearance;
 mod split_view;
 
