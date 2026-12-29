@@ -25,6 +25,13 @@ pub(crate) struct SitePermission {
     pub(crate) allowed: bool,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum PageZoom {
+    In,
+    Out,
+    Reset,
+}
+
 pub(crate) enum PeekEvent {
     Cancel,
     RendererAvailability(bool),
@@ -141,6 +148,7 @@ pub(crate) trait RendererHost {
     fn cancel_download(&self, space: &str, id: DownloadId);
     fn site_permissions(&self, space: &str) -> Option<Vec<SitePermission>>;
     fn reset_permission(&self, space: &str, row: &SitePermission) -> bool;
+    fn sync_fullscreen(&self);
     fn poll_permissions(
         &self,
         window: &Window,
@@ -173,6 +181,8 @@ pub(crate) trait RendererHost {
     ) -> Option<ScrollPosition>;
     fn sync_layout(&mut self, parent: RawWindowHandle, layout: RendererLayout);
     fn refresh_address_candidates(&self, candidates: Vec<AddressCandidate>);
+    fn zoom_page(&self, command: PageZoom);
+    fn set_search_engine(&mut self, engine: crate::address_input::SearchEngine);
     fn focus_address(&self, candidates: Vec<AddressCandidate>, tabs_only: bool);
     fn focus_find(&mut self, parent: RawWindowHandle, page_top: f32);
     fn step_find(&self, forward: bool);

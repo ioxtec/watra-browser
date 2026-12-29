@@ -217,6 +217,7 @@ define_class! {
 #[derive(Clone)]
 pub(crate) struct AddressLabels {
     pub(crate) placeholder: String,
+    pub(crate) engine: crate::address_input::SearchEngine,
     pub(crate) search: String,
     pub(crate) open: String,
     pub(crate) dismiss: String,
@@ -320,7 +321,7 @@ impl AddressEditor {
         let target = AddressTarget::alloc(mtm).set_ivars(AddressState {
             editing,
             pending_action,
-            suggestions: RefCell::new(AddressSuggestions::default()),
+            suggestions: RefCell::new(AddressSuggestions::new(labels.engine)),
             submit_requested: Cell::new(false),
             results_dirty: Cell::new(true),
         });
@@ -594,19 +595,25 @@ impl AddressEditor {
         )
     }
 
+    pub(crate) fn set_search_engine(&self, engine: crate::address_input::SearchEngine) {
+        self.target.ivars().suggestions.borrow_mut().engine = engine;
+        self.update_results();
+    }
+
     fn update_results(&self) {
         let results = self.target.ivars().suggestions.borrow();
         let overlay = self.layout.get().chrome_tone.palette().overlay;
         let kind = (!results.tabs_only)
-            .then(|| navigation_target(&self.query()))
+            .then(|| navigation_target(&self.query(), results.engine))
             .flatten()
             .map(|target| matches!(target, Destination::Location(_)));
+        let search = format!("{} {}", self.labels.search, results.engine.name());
         let (label, image) = if results.tabs_only {
             (&self.labels.no_tabs, None)
         } else if kind == Some(true) {
             (&self.labels.open, self.open_image.as_deref())
         } else {
-            (&self.labels.search, self.search_image.as_deref())
+            (&search, self.search_image.as_deref())
         };
         self.suggestion.setTitle(&NSString::from_str(label));
         self.suggestion.setImage(image);

@@ -55,6 +55,8 @@ pub(crate) struct SavedSession {
     #[serde(default = "default_translucent_chrome")]
     pub(crate) translucent_chrome: bool,
     #[serde(default)]
+    pub(crate) search_engine: crate::address_input::SearchEngine,
+    #[serde(default)]
     pub(crate) color_scheme: crate::chrome_theme::ColorScheme,
     #[serde(default)]
     pub(crate) page_darkening: crate::page_darkening::PageDarkening,
@@ -168,6 +170,7 @@ impl SavedSession {
             top_tabs: false,
             automatic_picture_in_picture: false,
             translucent_chrome: DEFAULT_TRANSLUCENT_CHROME,
+            search_engine: Default::default(),
             color_scheme: Default::default(),
             page_darkening: Default::default(),
             translucent_menus: false,
@@ -773,6 +776,7 @@ mod tests {
         legacy.as_object_mut().unwrap().remove("translucent_chrome");
         legacy.as_object_mut().unwrap().remove("translucent_menus");
         legacy.as_object_mut().unwrap().remove("roomy_tabs");
+        legacy.as_object_mut().unwrap().remove("search_engine");
         legacy.as_object_mut().unwrap().remove("color_scheme");
         legacy.as_object_mut().unwrap().remove("page_darkening");
         legacy.as_object_mut().unwrap().remove("toolbar_visibility");
@@ -809,6 +813,11 @@ mod tests {
                 .large_tab_labels()
         );
         session.large_tab_labels = Some(false);
+        assert_eq!(
+            restored.search_engine,
+            crate::address_input::SearchEngine::Google
+        );
+        session.search_engine = crate::address_input::SearchEngine::DuckDuckGo;
         session.color_scheme = crate::chrome_theme::ColorScheme::Light;
         session.page_darkening.enabled = true;
         session
@@ -830,6 +839,10 @@ mod tests {
         assert!(restored.translucent_menus);
         assert!(restored.roomy_tabs);
         assert!(!restored.large_tab_labels());
+        assert_eq!(
+            restored.search_engine,
+            crate::address_input::SearchEngine::DuckDuckGo
+        );
         assert_eq!(
             restored.color_scheme,
             crate::chrome_theme::ColorScheme::Light

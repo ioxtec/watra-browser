@@ -10,6 +10,9 @@ pub(super) enum Command {
     ClearCache,
     ClearSite,
     ClearSpaceAndQuit,
+    ZoomIn,
+    ZoomOut,
+    ResetZoom,
     PrivateSpace,
     Quit,
     NextSpace,
@@ -26,6 +29,9 @@ impl Command {
         use crate::site_data::{Request, origin};
         let space = shell.active_space_id().to_owned();
         match self {
+            Self::ZoomIn => shell.zoom_page(crate::renderer_host::PageZoom::In),
+            Self::ZoomOut => shell.zoom_page(crate::renderer_host::PageZoom::Out),
+            Self::ResetZoom => shell.zoom_page(crate::renderer_host::PageZoom::Reset),
             Self::Quit => quitting.set(true),
             Self::PrivateSpace => {
                 let Some(mut url) = shell
@@ -138,6 +144,9 @@ fn commands(input: impl io::BufRead) -> impl Iterator<Item = Command> {
         b'H' => Some(Command::ClearCache),
         b'C' => Some(Command::ClearSite),
         b'Q' => Some(Command::ClearSpaceAndQuit),
+        b'+' => Some(Command::ZoomIn),
+        b'-' => Some(Command::ZoomOut),
+        b'0' => Some(Command::ResetZoom),
         b'P' => Some(Command::PrivateSpace),
         b'X' => Some(Command::Quit),
         b'N' => Some(Command::NextSpace),

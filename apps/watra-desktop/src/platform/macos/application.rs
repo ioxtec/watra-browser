@@ -56,6 +56,9 @@ actions!(
         GoBack,
         GoForward,
         ReloadPage,
+        ZoomIn,
+        ZoomOut,
+        ResetZoom,
         TogglePictureInPicture,
         ReturnToVideoTab,
         PasteAndGo,
@@ -188,11 +191,11 @@ fn paste_and_go(cx: &mut App) {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
-        let Some(destination) = navigation_target(&text) else {
-            return;
-        };
-        let url = destination.into_url();
         let _ = browser.update(cx, |shell, window, cx| {
+            let Some(destination) = navigation_target(&text, shell.search_engine()) else {
+                return;
+            };
+            let url = destination.into_url();
             shell.dismiss_address_editor();
             shell.navigate_from_address(url.as_str(), window);
             shell.sync_renderer_layout(window);
@@ -326,6 +329,10 @@ pub(crate) fn run() {
             KeyBinding::new("cmd-[", GoBack, None),
             KeyBinding::new("cmd-]", GoForward, None),
             KeyBinding::new("cmd-r", ReloadPage, None),
+            KeyBinding::new("cmd-=", ZoomIn, None),
+            KeyBinding::new("cmd-+", ZoomIn, None),
+            KeyBinding::new("cmd--", ZoomOut, None),
+            KeyBinding::new("cmd-0", ResetZoom, None),
             KeyBinding::new("cmd-shift-d", ToggleTabPin, None),
             KeyBinding::new("cmd-shift-m", ToggleTabMute, None),
             KeyBinding::new("cmd-alt-r", ReturnToPinnedAddress, None),
@@ -420,6 +427,11 @@ pub(crate) fn run() {
                 MenuItem::action(localization.text("toolbar-back"), GoBack),
                 MenuItem::action(localization.text("toolbar-forward"), GoForward),
                 MenuItem::action(localization.text("toolbar-reload"), ReloadPage),
+                MenuItem::separator(),
+                MenuItem::action(localization.text("zoom-in"), ZoomIn),
+                MenuItem::action(localization.text("zoom-out"), ZoomOut),
+                MenuItem::action(localization.text("zoom-reset"), ResetZoom),
+                MenuItem::separator(),
                 MenuItem::action(
                     localization.text("menu-picture-in-picture"),
                     TogglePictureInPicture,
@@ -524,6 +536,7 @@ pub(crate) fn run() {
         let tab_events: TabEventQueue = Rc::new(RefCell::new(Vec::new()));
         let address_labels = AddressLabels {
             placeholder: localization.text("address-placeholder"),
+            engine: saved_session.search_engine,
             search: localization.text("address-search"),
             open: localization.text("address-open"),
             dismiss: localization.text("address-dismiss"),
@@ -551,6 +564,7 @@ pub(crate) fn run() {
             link_menu_labels: watra_engine_cef::LinkMenuLabels {
                 background: localization.text("menu-open-link-in-background"),
                 peek: localization.text("menu-peek-at-link"),
+                inspect: localization.text("inspect-element"),
             },
             terminal_view_label: localization.text("menu-terminal-view"),
             tab_events: tab_events.clone(),
@@ -796,6 +810,16 @@ pub(crate) fn run() {
         });
         cx.on_action(|_: &GoBack, cx| update_front_browser(cx, |shell, _| shell.go_back()));
         cx.on_action(|_: &GoForward, cx| update_front_browser(cx, |shell, _| shell.go_forward()));
+        use crate::renderer_host::PageZoom;
+        cx.on_action(|_: &ZoomIn, cx| {
+            update_front_browser(cx, |shell, _| shell.zoom_page(PageZoom::In))
+        });
+        cx.on_action(|_: &ZoomOut, cx| {
+            update_front_browser(cx, |shell, _| shell.zoom_page(PageZoom::Out))
+        });
+        cx.on_action(|_: &ResetZoom, cx| {
+            update_front_browser(cx, |shell, _| shell.zoom_page(PageZoom::Reset))
+        });
         cx.on_action(|_: &ReloadPage, cx| update_front_browser(cx, |shell, _| shell.reload_page()));
         cx.on_action(move |_: &TogglePictureInPicture, cx| {
             cx.defer(move |cx| match front_window(cx) {

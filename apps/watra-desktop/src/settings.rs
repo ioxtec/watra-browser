@@ -120,6 +120,7 @@ struct BrowserSettingsState {
     site_data: crate::site_data::Overview,
     sidebar_open: bool,
     translucent_chrome: bool,
+    search_engine: crate::address_input::SearchEngine,
     color_scheme: ColorScheme,
     page_darkening: crate::page_darkening::PageDarkening,
     page_darkening_host: Option<String>,
@@ -157,6 +158,7 @@ pub(crate) struct SettingsView {
     localization: Localization,
     section: Section,
     palette: ChromePalette,
+    search_save_failed: bool,
     permission_error: Option<String>,
     _browser_subscription: Option<Subscription>,
 }
@@ -178,6 +180,7 @@ impl SettingsView {
             localization: Localization::from_system(),
             section,
             palette: ChromePalette::default(),
+            search_save_failed: false,
             permission_error: None,
             _browser_subscription: browser_subscription,
         }
@@ -192,6 +195,7 @@ impl SettingsView {
                     site_data: shell.site_overview(),
                     sidebar_open: shell.sidebar_open(),
                     translucent_chrome: shell.translucent_chrome(),
+                    search_engine: shell.search_engine(),
                     color_scheme: shell.color_scheme(),
                     page_darkening: shell.page_darkening().clone(),
                     page_darkening_host: shell
@@ -378,6 +382,42 @@ impl SettingsView {
                     .px_1()
                     .child(div().size(px(18.)).rounded_full().bg(rgb(0xffffff))),
             )
+    }
+
+    fn search_picker(&self, state: &BrowserSettingsState, cx: &mut Context<Self>) -> Div {
+        let browser = self.browser_window;
+        let choices = crate::address_input::SearchEngine::ALL
+            .into_iter()
+            .map(|engine| {
+                let selected = state.search_engine == engine;
+                appearance_button(self.palette, engine.name())
+                    .when(selected, |button| button.bg(rgb(self.palette.selected)))
+                    .child(if selected {
+                        format!("✓ {}", engine.name())
+                    } else {
+                        engine.name().to_owned()
+                    })
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.search_save_failed = !browser
+                            .update(cx, |shell, _, cx| {
+                                let saved = shell.set_search_engine(engine);
+                                cx.notify();
+                                saved
+                            })
+                            .unwrap_or(false);
+                        cx.notify();
+                    }))
+            });
+        self.card("settings-search", "settings-search-detail")
+            .child(div().mt_2().flex().flex_wrap().gap_2().children(choices))
+            .when(self.search_save_failed, |card| {
+                card.child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(self.palette.warning))
+                        .child(self.text("settings-search-failed")),
+                )
+            })
     }
 
     fn color_scheme_picker(&self, current: ColorScheme, cx: &mut Context<Self>) -> Div {
@@ -576,6 +616,7 @@ impl SettingsView {
                 .flex()
                 .flex_col()
                 .gap_3()
+                .child(self.search_picker(state, cx))
                 .child(self.card("settings-language", "settings-language-detail"))
                 .child(self.value_row(
                     "settings-current-language",
@@ -818,6 +859,9 @@ impl SettingsView {
                 .child(self.value_row("toolbar-back", "⌘ [".into()))
                 .child(self.value_row("toolbar-forward", "⌘ ]".into()))
                 .child(self.value_row("toolbar-reload", "⌘ R".into()))
+                .child(self.value_row("zoom-in", "⌘ +".into()))
+                .child(self.value_row("zoom-out", "⌘ −".into()))
+                .child(self.value_row("zoom-reset", "⌘ 0".into()))
                 .child(self.value_row("address-tab-search", "⌘ ⇧ A".into()))
                 .child(self.value_row("menu-copy-page-url", "⌘ ⇧ C".into()))
                 .child(self.value_row("menu-copy-page-markdown", "⌘ ⌥ ⇧ C".into()))

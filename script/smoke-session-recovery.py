@@ -342,6 +342,21 @@ window.addEventListener("load", () => {{
 </script>"""
                 self.wfile.write(page.encode())
                 return
+            if storage == "zoom" and self.path == "/":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(b"""<!doctype html><title>Page zoom</title><script>
+let previous;
+setInterval(() => {
+    if (previous !== devicePixelRatio) {
+        previous = devicePixelRatio;
+        fetch("/report", {method:"POST", body:String(previous)});
+    }
+}, 100);
+</script>""")
+                return
             if storage == "popup" and self.path in ("/", "/popup"):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -350,7 +365,8 @@ window.addEventListener("load", () => {{
                     self.send_header("Set-Cookie", "watra_session=fixture; Path=/; HttpOnly")
                 self.end_headers()
                 script = (
-                    'window.open("/popup", "watra-fixture", "width=420,height=300");'
+                    'if (!window.open("/popup", "watra-fixture", "width=420,height=300")) '
+                    'fetch("/report", {method:"POST", body:"blocked"});'
                     if self.path == "/" and state["seed"]
                     else 'fetch("/report", {method:"POST", body:"fixture"});'
                 )
@@ -411,7 +427,7 @@ fetch("/report", {{ method: "POST", body: localStorage.getItem("watra_recovery")
             if storage == "account":
                 cookie = SimpleCookie(self.headers.get("Cookie", "")).get("account")
                 state["reports"].put((cookie.value if cookie else "", payload))
-            elif storage_page is not None or storage in ("navigation", "history-titles", "tab-scroll"):
+            elif storage_page is not None or storage in ("navigation", "history-titles", "tab-scroll", "zoom"):
                 state["reports"].put(payload)
             elif storage == "split-view":
                 state["reports"].put((json.loads(payload), self.headers.get("Cookie", "")))
@@ -848,6 +864,48 @@ def exercise_profile_files(executable):
         print("Watra bypassed invalid snapshot entries and refused shared history and lock files", flush=True)
 
 
+def exercise_zoom(executable):
+    with TemporaryDirectory(prefix="watra-zoom-") as temporary, serve_fixture(storage="zoom") as (url, state):
+        root = Path(temporary).resolve()
+        directory = root / "Development"
+        first, second = seed_session(directory, url)
+
+        def measure(process, command=None):
+            if command:
+                send_fixture_command(process, command)
+            return float(await_report(state["reports"], process))
+
+        def quit_app(process):
+            send_fixture_command(process, b"X")
+            if process.wait(timeout=20):
+                raise RuntimeError("Normal exit failed")
+
+        with run_app(executable, root, "zoom-in") as process:
+            base = measure(process)
+            larger = measure(process, b"+")
+            if larger <= base:
+                raise RuntimeError("Zoom In did not increase the page scale")
+            quit_app(process)
+        for phase, space, address, expected in [
+            ("other-space", second, url, base),
+            ("other-host", first.name, url.replace("127.0.0.1", "localhost"), base),
+            ("same-host", first.name, url, larger),
+            ("after-reset", first.name, url, base),
+        ]:
+            select_space(directory, space, first_url=address)
+            with run_app(executable, root, phase) as process:
+                actual = measure(process)
+                if actual != expected:
+                    raise RuntimeError(f"{phase}: expected scale {expected}, got {actual}")
+                if phase == "same-host":
+                    if measure(process, b"-") != base or measure(process, b"-") >= base:
+                        raise RuntimeError("Zoom Out did not reduce the page scale")
+                    if measure(process, b"0") != base:
+                        raise RuntimeError("Reset did not restore the page scale")
+                quit_app(process)
+        print("Page zoom persisted per host and Space and reset to the default", flush=True)
+
+
 def exercise_popup(executable):
     with TemporaryDirectory(prefix="watra-popup-") as temporary, serve_fixture(storage="popup") as (url, state):
         root = Path(temporary).resolve()
@@ -855,6 +913,10 @@ def exercise_popup(executable):
         first_cache, second_space = seed_session(directory, url)
         state["seed"] = True
         popup_cookie = {"watra_session"}
+        with run_app(executable, root, "unsolicited-popup") as process:
+            _, cookies = await_report(state["reports"], process)
+            if cookies:
+                raise RuntimeError("The unsolicited popup was allowed to load")
         with run_app(executable, root, "popup", arguments=("--disable-popup-blocking",)) as process:
             _, cookies = await_report(state["reports"], process)
             if cookies != popup_cookie:
@@ -1596,6 +1658,7 @@ def main():
         ("--temporary-profile", "check in-memory fallback when the profile is unavailable", exercise_temporary_profile),
         ("--profile-lock", "check exclusive profile ownership across Watra instances", exercise_profile_lock),
         ("--profile-files", "check that linked profile files are rejected", exercise_profile_files),
+        ("--zoom", "verify page zoom isolation and reset", exercise_zoom),
         ("--popup", "check popup cookie recovery and opener history isolation", exercise_popup),
         ("--navigation", "check the early checkpoint for a page with resources still loading", exercise_navigation),
         ("--checkpoint-retry", "check recovery after a failed automatic save", exercise_checkpoint_retry),

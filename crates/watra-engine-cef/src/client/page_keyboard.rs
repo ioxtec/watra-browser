@@ -1,8 +1,8 @@
 use cef::rc::Rc as _;
 use cef::sys::cef_event_flags_t as Flags;
 use cef::{
-    Browser, CefString, ImplBrowser, ImplFrame, ImplKeyboardHandler, KeyEvent, KeyEventType,
-    KeyboardHandler, WrapKeyboardHandler,
+    Browser, CefString, ImplBrowser, ImplBrowserHost, ImplFrame, ImplKeyboardHandler, KeyEvent,
+    KeyEventType, KeyboardHandler, WrapKeyboardHandler,
 };
 use std::rc::Rc;
 use watra_engine_api::PageEvent;
@@ -40,7 +40,17 @@ cef::wrap_keyboard_handler! {
             _os_event: *mut u8,
             _is_keyboard_shortcut: Option<&mut i32>,
         ) -> i32 {
-            if self.preview && event.is_some_and(is_escape) && browser.is_some_and(|browser| browser.is_popup() == 0) {
+            if !event.is_some_and(is_escape) {
+                return 0;
+            }
+            let Some(browser) = browser else {
+                return 0;
+            };
+            if let Some(host) = browser.host().filter(|host| host.is_fullscreen() != 0) {
+                host.exit_fullscreen(0);
+                return 1;
+            }
+            if self.preview && browser.is_popup() == 0 {
                 (self.page_event)(PageEvent::CancelPressed);
                 return 1;
             }

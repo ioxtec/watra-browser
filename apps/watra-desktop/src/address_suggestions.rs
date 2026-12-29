@@ -83,6 +83,7 @@ impl AddressCandidate {
 /// State shared by keyboard handling and rendering. Row zero is the web action.
 #[derive(Default)]
 pub(crate) struct AddressSuggestions {
+    pub(crate) engine: crate::address_input::SearchEngine,
     candidates: Vec<AddressCandidate>,
     matches: Vec<usize>,
     quick_switch_row: Option<usize>,
@@ -92,6 +93,13 @@ pub(crate) struct AddressSuggestions {
 }
 
 impl AddressSuggestions {
+    pub(crate) fn new(engine: crate::address_input::SearchEngine) -> Self {
+        Self {
+            engine,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn reset(
         &mut self,
         candidates: Vec<AddressCandidate>,
@@ -231,7 +239,7 @@ impl AddressSuggestions {
             if self.tabs_only {
                 return None;
             }
-            return navigation_target(&self.query)
+            return navigation_target(&self.query, self.engine)
                 .map(|destination| AddressAction::Navigate(destination.into_url().to_string()));
         }
         self.candidate_at_row(row)

@@ -71,10 +71,11 @@ Checked items describe what is implemented in the tagged source or verified on t
 
 ### 0.6.0 — Everyday website compatibility
 
-- [ ] Offer a default search engine selector and show the selected provider in address suggestions.
-- [ ] Add page zoom controls with reset and remember zoom by site within each Space.
-- [ ] Test sign-in pop-ups, dialogs, file uploads and full-screen video. Keep child windows in the originating Space and block unsolicited pop-ups.
-- [ ] Provide an Inspect Element action that opens DevTools for the intended page, including in Split View.
+- [x] Offer a default search engine selector and show the selected provider in address suggestions.
+- [x] Add page zoom controls with reset and remember zoom by site within each Space.
+- [x] Test sign-in pop-ups, dialogs, file uploads and video using the Fullscreen API. Keep child windows in the originating Space and block unsolicited pop-ups.
+- [x] Provide an Inspect Element action that opens DevTools for the intended page, including in Split View.
+- [x] Expand full-screen video beyond the page pane to the entire display and restore the previous layout on exit.
 
 ### 0.7.0 — Links and windows
 

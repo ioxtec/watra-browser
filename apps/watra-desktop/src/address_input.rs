@@ -1,3 +1,32 @@
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SearchEngine {
+    #[default]
+    Google,
+    DuckDuckGo,
+    Bing,
+}
+
+impl SearchEngine {
+    pub(crate) const ALL: [Self; 3] = [Self::Google, Self::DuckDuckGo, Self::Bing];
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Google => "Google",
+            Self::DuckDuckGo => "DuckDuckGo",
+            Self::Bing => "Bing",
+        }
+    }
+
+    fn endpoint(self) -> &'static str {
+        match self {
+            Self::Google => "https://www.google.com/search",
+            Self::DuckDuckGo => "https://duckduckgo.com/",
+            Self::Bing => "https://www.bing.com/search",
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Destination {
     Location(url::Url),
@@ -25,7 +54,7 @@ pub(crate) fn web_url_without_user_info(address: &str) -> Option<url::Url> {
 }
 
 /// Turn address-bar input into a web destination without accepting local or script URLs.
-pub(crate) fn navigation_target(input: &str) -> Option<Destination> {
+pub(crate) fn navigation_target(input: &str, engine: SearchEngine) -> Option<Destination> {
     let value = input.trim();
     if value.is_empty() {
         return None;
@@ -36,7 +65,7 @@ pub(crate) fn navigation_target(input: &str) -> Option<Destination> {
         }
         // A dotted scheme can be a host with a port, such as example.com:8080.
         if !parsed.scheme().contains('.') && parsed.scheme() != "localhost" {
-            return search_target(value);
+            return search_target(value, engine);
         }
     }
     if !value.contains('@')
@@ -52,18 +81,41 @@ pub(crate) fn navigation_target(input: &str) -> Option<Destination> {
     {
         return Some(Destination::Location(parsed));
     }
-    search_target(value)
+    search_target(value, engine)
 }
 
-fn search_target(value: &str) -> Option<Destination> {
-    let mut target = url::Url::parse("https://www.google.com/search").ok()?;
+fn search_target(value: &str, engine: SearchEngine) -> Option<Destination> {
+    let mut target = url::Url::parse(engine.endpoint()).ok()?;
     target.query_pairs_mut().append_pair("q", value);
     Some(Destination::Search(target))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Destination, navigation_target};
+    use super::{Destination, SearchEngine};
+
+    fn navigation_target(input: &str) -> Option<Destination> {
+        super::navigation_target(input, SearchEngine::default())
+    }
+
+    #[test]
+    fn providers_encode_one_query_and_leave_web_addresses_alone() {
+        for engine in SearchEngine::ALL {
+            let query = "Łódź & Rust #1 + ?q=two";
+            let Some(Destination::Search(target)) = super::navigation_target(query, engine) else {
+                panic!()
+            };
+            assert_eq!(target.as_str().split('?').next(), Some(engine.endpoint()));
+            assert_eq!(
+                target.query_pairs().collect::<Vec<_>>(),
+                vec![("q".into(), query.into())]
+            );
+            assert_eq!(
+                super::navigation_target("example.org", engine),
+                navigation_target("example.org")
+            );
+        }
+    }
 
     fn url(input: &str) -> url::Url {
         navigation_target(input).unwrap().into_url()

@@ -29,6 +29,14 @@ Press **Escape** to close an empty New Tab when another tab is open in the curre
 
 Use **Command-Shift-A** to find open and recently closed tabs in the current space. When the search is empty, the most recently used open tabs appear first. Use the arrow keys to select a result and press **Return** to switch to it or reopen it. As you type in the regular address editor (**Command-L**), matching open tabs and recent visits from the current space appear below the web action. Press **Control-Return** to switch directly to the top matching open tab.
 
+Choose Google (the default), DuckDuckGo or Bing under **Settings → General**. The address editor shows the provider for searches. The choice applies to all Spaces, including **Paste and Go**. Web addresses still open directly.
+
+Use **Command-Plus** (or **Command-=**), **Command-Minus** and **Command-0** to zoom in, zoom out or reset. Pages on the same host in one Space share their zoom level. Regular Spaces remember it across restarts.
+
+Full-screen video uses the display containing the page. Press **Escape** to restore the previous window and Split View layout.
+
+Right-click a page and choose **Inspect Element** to open DevTools at that point. In Split View, the clicked pane determines which page opens in DevTools.
+
 Use **Command-F** to find text on the current page. Use **Command-G** and **Command-Shift-G** to move between matches, or **Escape** to close the search field. Switching tabs or loading a different document clears the search.
 
 Use **Command-Option-Up/Down** to reorder the active tab within its pinned or unpinned group. In **Settings → Tabs**, turn on **New tabs at top** to place new and reopened tabs before the other unpinned tabs in the current space.
@@ -153,7 +161,8 @@ Run this test in an isolated macOS session. Watra blocks activation before GPUI 
 - Use `--storage-retry` to check recovery when a space's cache becomes available again, or `--temporary-profile` to check the in-memory fallback.
 - Use `--profile-lock` to verify exclusive access to a profile and reopening it after a forced stop.
 - Use `--profile-files` to check handling of linked files and non-regular snapshot entries.
-- Use `--popup` to verify popup cookie recovery in the opener's space and check that popup visits are absent from the opener tab's history.
+- Use `--zoom` to check zoom isolation across hosts and Spaces, persistence after restart and reset.
+- Use `--popup` to check unsolicited popup blocking, then verify popup cookie recovery in the opener's space and check that popup visits are absent from the opener tab's history.
 - Use `--navigation` to check recovery after redirects, same-document address changes, and a failed destination that later comes back online.
 - Use `--history-titles` to check that reloading an address keeps each visit's title in the original space and tab.
 - Use `--renderer-crash` to stop a fixture renderer and check tab recovery and cookie isolation after restart.

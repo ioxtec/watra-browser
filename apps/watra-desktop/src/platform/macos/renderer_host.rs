@@ -87,6 +87,15 @@ impl BrowserTab {
         unsafe { Retained::retain(host.window_handle().cast()) }
     }
 
+    fn leave_fullscreen(&self) {
+        if let Some(host) = self.browser.host().filter(|host| host.is_fullscreen() != 0) {
+            host.exit_fullscreen(0);
+        }
+        if let Some(view) = self.view().filter(|view| view.isInFullScreenMode()) {
+            unsafe { view.exitFullScreenModeWithOptions(None) };
+        }
+    }
+
     fn sample_scroll(&self) {
         if let Some(scroll) = &self.scroll {
             scroll.sample(&self.browser, &self.scroll_observer);
@@ -680,6 +689,10 @@ impl CefRendererHost {
             return;
         }
         let native_view = unsafe { &*view.cast::<objc2_app_kit::NSView>() };
+        // AppKit owns the frame until it restores the view to the original pane.
+        if native_view.isInFullScreenMode() {
+            return;
+        }
         if restore_page_focus && !native_view.isHidden() {
             host.set_focus(1);
         }
@@ -733,6 +746,7 @@ impl CefRendererHost {
             self.close_find();
         }
         let tab = self.tabs.remove(index);
+        tab.leave_fullscreen();
         if self.active_tab == Some(tab_id) {
             self.focus_after_close = focus_replacement.filter(|_| tab.has_page_focus());
             self.active_tab = None;
@@ -779,6 +793,7 @@ impl CefRendererHost {
     fn set_tab_visible(tab: &BrowserTab, visible: bool) {
         if let Some(view) = tab.view() {
             if !visible && !view.isHidden() {
+                tab.leave_fullscreen();
                 tab.sample_scroll();
             }
             view.setHidden(!visible);
@@ -1215,6 +1230,47 @@ impl RendererHost for CefRendererHost {
         })
     }
 
+    fn sync_fullscreen(&self) {
+        use objc2_app_kit::NSFullScreenModeAllScreens;
+        use objc2_foundation::{NSDictionary, NSNumber};
+        for tab in self.pane_tabs() {
+            let Some(host) = tab.browser.host() else {
+                continue;
+            };
+            let Some(view) = tab.view() else { continue };
+            if host.is_fullscreen() == 0 {
+                if view.isInFullScreenMode() {
+                    tab.leave_fullscreen();
+                    host.set_focus(1);
+                }
+                continue;
+            }
+            if view.isInFullScreenMode() {
+                continue;
+            }
+            let Some(window) = view
+                .window()
+                .filter(|w| w.isKeyWindow() && !view.isHidden())
+            else {
+                host.exit_fullscreen(0);
+                continue;
+            };
+            let Some(screen) = window.screen() else {
+                continue;
+            };
+            // Only take over the display containing the requesting page.
+            let options = NSDictionary::from_slices(
+                &[unsafe { NSFullScreenModeAllScreens }],
+                &[&*NSNumber::new_bool(false) as &objc2::runtime::AnyObject],
+            );
+            if unsafe { view.enterFullScreenMode_withOptions(&screen, Some(&options)) } {
+                host.set_focus(1);
+            } else {
+                host.exit_fullscreen(0);
+            }
+        }
+    }
+
     fn poll_permissions(
         &self,
         window: &Window,
@@ -1439,6 +1495,32 @@ impl RendererHost for CefRendererHost {
     fn refresh_address_candidates(&self, candidates: Vec<AddressCandidate>) {
         if let Some(editor) = &self.address_editor {
             editor.refresh_candidates(candidates, false);
+        }
+    }
+
+    fn zoom_page(&self, command: crate::renderer_host::PageZoom) {
+        use crate::renderer_host::PageZoom;
+        let command = match command {
+            PageZoom::In => cef::ZoomCommand::IN,
+            PageZoom::Out => cef::ZoomCommand::OUT,
+            PageZoom::Reset => cef::ZoomCommand::RESET,
+        };
+        // Chromium scopes its host zoom map to the browser's request context.
+        let target = self
+            .peek
+            .as_ref()
+            .or_else(|| self.tabs.iter().find(|tab| Some(tab.id) == self.active_tab));
+        if let Some(host) = target.and_then(|tab| tab.browser.host())
+            && host.can_zoom(command) != 0
+        {
+            host.zoom(command);
+        }
+    }
+
+    fn set_search_engine(&mut self, engine: crate::address_input::SearchEngine) {
+        self.address_labels.engine = engine;
+        if let Some(editor) = &self.address_editor {
+            editor.set_search_engine(engine);
         }
     }
 

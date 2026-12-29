@@ -206,6 +206,7 @@ pub(crate) struct BrowserShell {
     focus_mode: bool,
     automatic_picture_in_picture: bool,
     translucent_chrome: bool,
+    search_engine: crate::address_input::SearchEngine,
     color_scheme: ColorScheme,
     page_darkening: crate::page_darkening::PageDarkening,
     chrome_tone: ChromeTone,
@@ -340,6 +341,7 @@ impl BrowserShell {
             focus_mode: false,
             automatic_picture_in_picture: saved.automatic_picture_in_picture,
             translucent_chrome: saved.translucent_chrome,
+            search_engine: saved.search_engine,
             color_scheme: saved.color_scheme,
             page_darkening: saved.page_darkening.clone(),
             chrome_tone: ChromeTone::default(),
@@ -732,6 +734,10 @@ impl BrowserShell {
                 core.reload()
             }
         });
+    }
+
+    pub(crate) fn zoom_page(&self, command: crate::renderer_host::PageZoom) {
+        self.renderer.zoom_page(command);
     }
 
     pub(crate) fn reload_page(&mut self) {
@@ -1959,6 +1965,7 @@ impl BrowserShell {
             top_tabs: self.top_tabs,
             automatic_picture_in_picture: self.automatic_picture_in_picture,
             translucent_chrome: self.translucent_chrome,
+            search_engine: self.search_engine,
             color_scheme: self.color_scheme,
             page_darkening: self.page_darkening.clone(),
             translucent_menus: self.translucent_menus,
@@ -1985,6 +1992,23 @@ impl BrowserShell {
 
     pub(crate) fn cancel_download(&self, space: &str, id: crate::downloads::DownloadId) {
         self.renderer.cancel_download(space, id);
+    }
+
+    pub(crate) fn search_engine(&self) -> crate::address_input::SearchEngine {
+        self.search_engine
+    }
+
+    pub(crate) fn set_search_engine(&mut self, engine: crate::address_input::SearchEngine) -> bool {
+        if let Some(store) = &self.session_store {
+            let mut session = self.saved_session();
+            session.search_engine = engine;
+            if store.write_now(|store| store.checkpoint(session)).is_err() {
+                return false;
+            }
+        }
+        self.search_engine = engine;
+        self.renderer.set_search_engine(engine);
+        true
     }
 
     pub(crate) fn color_scheme(&self) -> ColorScheme {
@@ -2199,6 +2223,7 @@ impl BrowserShell {
     }
 
     pub(crate) fn poll_native_surfaces(&mut self, window: &Window) -> bool {
+        self.renderer.sync_fullscreen();
         self.renderer.sample_terminal_view();
         let permissions_changed = self.renderer.poll_permissions(
             window,
