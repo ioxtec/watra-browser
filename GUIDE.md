@@ -72,6 +72,22 @@ Completed web page loads are recorded in a profile-local SQLite history database
 
 Select **Refresh** in a History window to reload visits for the space or tab in its heading.
 
+## Site permissions
+
+### Camera and microphone
+
+Watra asks before sharing a camera or microphone with the active page. Check the origin and Space in the dialog. **Allow once** covers only this request. A stream can continue until the site stops it or the document closes. **Deny** refuses the request. Neither choice is saved.
+
+Only top-level HTTPS pages and local loopback test pages can request access. Embedded frames, screen capture and background tabs are refused. Navigating to a new document cancels an outstanding request. If macOS blocks access, check Watra under **System Settings → Privacy & Security → Camera** or **Microphone**.
+
+### Location and notifications
+
+When prompted, check the site origin and Space. **Allow** and **Deny** save the decision for that origin in this Space. **Not now** dismisses the request without saving a choice. To let a site ask again, open **Settings → Permissions** and select **Reset** next to the relevant decision. Switch Spaces to manage another account.
+
+A site with location permission can delegate access to embedded content. Chromium can attribute a delegated request to the top-level site. Watra declines new location prompts when it detects frames from another origin or frames whose origin it cannot verify. This also affects requests from the main page while those frames are present. Previously saved grants still apply until reset.
+
+If macOS restricts access, check **System Settings → Privacy & Security → Location Services** or **System Settings → Notifications**. Granting a website permission does not change system settings.
+
 ## Development
 
 Run the macOS application with:

@@ -255,6 +255,7 @@ cef::wrap_request_context_handler! {
 
 pub(crate) struct CefRendererHost {
     tabs: Vec<BrowserTab>,
+    permissions: Rc<super::permissions::Requests>,
     peek: Option<BrowserTab>,
     peek_events: Rc<RefCell<Vec<PeekEvent>>>,
     active_tab: Option<u64>,
@@ -307,6 +308,7 @@ impl CefRendererHost {
     pub(crate) fn new(dependencies: CefRendererDependencies) -> Self {
         Self {
             tabs: Vec::new(),
+            permissions: Rc::default(),
             peek: None,
             peek_events: Rc::default(),
             active_tab: None,
@@ -565,6 +567,7 @@ impl CefRendererHost {
                 }),
             },
             ClientInteractions {
+                permissions: tab_id.map(|_| self.permissions.handler(document_generation.clone())),
                 link_menu_labels: tab_id.map(|_| self.link_menu_labels.clone()),
                 downloads: tab_id.map(|id| self.downloads.handler(id, space_id)),
             },
@@ -1163,6 +1166,45 @@ impl RendererHost for CefRendererHost {
 
     fn cancel_download(&self, space: &str, id: DownloadId) {
         self.downloads.cancel(space, id);
+    }
+
+    fn site_permissions(&self, space: &str) -> Option<Vec<crate::renderer_host::SitePermission>> {
+        let context = self
+            .space_contexts
+            .get(space)
+            .filter(|s| s.verified.get() == Some(true))?;
+        super::permissions::list(&context.context)
+    }
+
+    fn reset_permission(&self, space: &str, row: &crate::renderer_host::SitePermission) -> bool {
+        self.space_contexts.get(space).is_some_and(|s| {
+            s.verified.get() == Some(true) && super::permissions::reset(&s.context, row)
+        })
+    }
+
+    fn poll_permissions(
+        &self,
+        window: &Window,
+        space: &str,
+        name: &str,
+        localization: &crate::localization::Localization,
+    ) -> bool {
+        if !self.permissions.pending() {
+            return false;
+        }
+        let current = self
+            .tabs
+            .iter()
+            .find(|tab| {
+                Some(tab.id) == self.active_tab && tab.space_id == space && tab.lifetime.is_open()
+            })
+            .filter(|tab| {
+                tab.view()
+                    .is_some_and(|view| !view.isHiddenOrHasHiddenAncestor())
+            })
+            .map(|tab| (&tab.browser, tab.document_generation.get()));
+        self.permissions.poll(window, current, name, localization);
+        !self.permissions.pending()
     }
 
     fn poll_downloads(&mut self, window: &Window) -> bool {
