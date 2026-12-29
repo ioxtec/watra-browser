@@ -1006,6 +1006,18 @@ impl BrowserShell {
             .collect()
     }
 
+    pub(crate) fn site_permissions(&self) -> Option<Vec<crate::renderer_host::SitePermission>> {
+        self.renderer.site_permissions(&self.space_id)
+    }
+
+    pub(crate) fn reset_permission(
+        &self,
+        space: &str,
+        row: &crate::renderer_host::SitePermission,
+    ) -> bool {
+        self.space_id == space && self.renderer.reset_permission(space, row)
+    }
+
     pub(crate) fn active_space_id(&self) -> &str {
         &self.space_id
     }
@@ -2131,7 +2143,13 @@ impl BrowserShell {
 
     pub(crate) fn poll_native_surfaces(&mut self, window: &Window) -> bool {
         self.renderer.sample_terminal_view();
-        self.renderer.poll_downloads(window)
+        let permissions_changed = self.renderer.poll_permissions(
+            window,
+            &self.space_id,
+            &self.space_name,
+            &self.localization,
+        );
+        self.renderer.poll_downloads(window) || permissions_changed
     }
 
     pub(crate) fn sample_session_state(&mut self) -> bool {

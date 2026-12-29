@@ -58,9 +58,10 @@ Checked items describe what is implemented in the tagged source or verified on t
 
 ### 0.4.0 — Site permissions
 
-- [ ] Show the requesting origin and Space for camera, microphone, location and notification requests. Offer one-time access or denial where supported.
-- [ ] List and revoke saved decisions per site and Space. Explain when macOS blocks access.
-- [ ] Test cross-origin requests, navigation during a prompt and two Spaces with conflicting decisions.
+- [x] Show the origin and Space for camera and microphone requests. Offer one-time access or denial and explain macOS privacy controls.
+- [x] Show the origin and Space for location and notification requests. Support saved decisions and dismissal without saving.
+- [x] List and revoke saved decisions per site and Space. Explain when macOS blocks access.
+- [x] Test cross-origin requests, navigation during a prompt and two Spaces with conflicting decisions.
 
 ### 0.5.0 — Private Spaces
 

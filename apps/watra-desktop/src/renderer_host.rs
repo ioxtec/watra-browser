@@ -12,6 +12,19 @@ use raw_window_handle::RawWindowHandle;
 use std::num::NonZeroU32;
 use watra_engine_api::BrowserEngine;
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum PermissionKind {
+    Location,
+    Notifications,
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct SitePermission {
+    pub(crate) origin: String,
+    pub(crate) kind: PermissionKind,
+    pub(crate) allowed: bool,
+}
+
 pub(crate) enum PeekEvent {
     Cancel,
     RendererAvailability(bool),
@@ -126,6 +139,15 @@ pub(crate) trait RendererHost {
     fn suspend_tab(&mut self, tab_id: u64, url: &str);
     fn download_rows(&self, space: &str) -> Vec<DownloadRow>;
     fn cancel_download(&self, space: &str, id: DownloadId);
+    fn site_permissions(&self, space: &str) -> Option<Vec<SitePermission>>;
+    fn reset_permission(&self, space: &str, row: &SitePermission) -> bool;
+    fn poll_permissions(
+        &self,
+        window: &Window,
+        space: &str,
+        name: &str,
+        localization: &crate::localization::Localization,
+    ) -> bool;
     fn poll_downloads(&mut self, window: &Window) -> bool;
     fn set_ad_block_exceptions(&mut self, space_id: &str, exceptions: &SiteExceptions);
     fn pdf_position(&self, tab_id: u64, url: &str, saved: Option<NonZeroU32>)

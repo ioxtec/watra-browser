@@ -89,6 +89,7 @@ cef::wrap_client! {
         navigation: Rc<NavigationCallbacks>,
         link_menu: Option<cef::ContextMenuHandler>,
         downloads: Option<cef::DownloadHandler>,
+        permissions: Option<cef::PermissionHandler>,
     }
     impl Client {
         fn life_span_handler(&self) -> Option<cef::LifeSpanHandler> {
@@ -101,6 +102,7 @@ cef::wrap_client! {
                 self.favicon.clone(),
             ))
         }
+        fn permission_handler(&self) -> Option<cef::PermissionHandler> { self.permissions.clone() }
         fn download_handler(&self) -> Option<cef::DownloadHandler> {
             self.downloads.clone()
         }
@@ -123,6 +125,7 @@ cef::wrap_client! {
 }
 
 pub struct ClientInteractions {
+    pub permissions: Option<cef::PermissionHandler>,
     pub link_menu_labels: Option<LinkMenuLabels>,
     pub downloads: Option<cef::DownloadHandler>,
 }
@@ -153,6 +156,7 @@ pub fn create_client(
         Rc::new(navigation),
         link_menu,
         interactions.downloads,
+        interactions.permissions,
     )
 }
 

@@ -12,6 +12,7 @@ pub(crate) mod native_tab_switcher;
 mod offline_sites;
 mod page_scroll;
 mod pdf_reading;
+mod permissions;
 mod picture_in_picture;
 pub(crate) mod renderer_host;
 mod site_data;

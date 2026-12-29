@@ -1,3 +1,4 @@
+mod permissions;
 mod privacy;
 use crate::{
     address_layout::{AddressAlignment, ToolbarLayout},
@@ -70,17 +71,19 @@ enum Section {
     Tabs,
     Spaces,
     Privacy,
+    Permissions,
     Shortcuts,
     About,
 }
 
 impl Section {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::General,
         Self::Appearance,
         Self::Tabs,
         Self::Spaces,
         Self::Privacy,
+        Self::Permissions,
         Self::Shortcuts,
         Self::About,
     ];
@@ -92,6 +95,7 @@ impl Section {
             Self::Tabs => "settings-tabs",
             Self::Spaces => "settings-spaces",
             Self::Privacy => "settings-privacy",
+            Self::Permissions => "settings-permissions",
             Self::Shortcuts => "settings-shortcuts",
             Self::About => "settings-about",
         }
@@ -104,6 +108,7 @@ impl Section {
             Self::Tabs => "▤",
             Self::Spaces => "◈",
             Self::Privacy => "◇",
+            Self::Permissions => "⚿",
             Self::Shortcuts => "⌘",
             Self::About => "ⓘ",
         }
@@ -152,6 +157,7 @@ pub(crate) struct SettingsView {
     localization: Localization,
     section: Section,
     palette: ChromePalette,
+    permission_error: Option<String>,
     _browser_subscription: Option<Subscription>,
 }
 
@@ -172,6 +178,7 @@ impl SettingsView {
             localization: Localization::from_system(),
             section,
             palette: ChromePalette::default(),
+            permission_error: None,
             _browser_subscription: browser_subscription,
         }
     }
@@ -798,6 +805,7 @@ impl SettingsView {
                 .into_any_element(),
             Section::Spaces => self.spaces_content(state, cx).into_any_element(),
             Section::Privacy => self.privacy_content(state, cx).into_any_element(),
+            Section::Permissions => self.permissions_content(state, cx).into_any_element(),
             Section::Shortcuts => div()
                 .flex()
                 .flex_col()
