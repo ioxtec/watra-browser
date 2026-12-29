@@ -195,6 +195,9 @@ impl SpaceRequestContext {
                             .is_sharing_with(Some(&mut peer.context.clone()))
                             == 0
                     });
+            if crate::session_store::is_private_space(space_id) {
+                return valid;
+            }
             if !valid {
                 diagnostics::event(&format!("space.context.storage_mismatch id={space_id}"));
             } else {
@@ -378,6 +381,7 @@ impl CefRendererHost {
         let context = match self
             .profile_cache_root
             .as_deref()
+            .filter(|_| !crate::session_store::is_private_space(space_id))
             .map(|root| SessionStore::space_cache_path(root, space_id))
             .transpose()
             .and_then(|path| {
@@ -395,7 +399,9 @@ impl CefRendererHost {
                 return None;
             }
         };
-        diagnostics::event(&format!("space.context.created id={space_id}"));
+        if !crate::session_store::is_private_space(space_id) {
+            diagnostics::event(&format!("space.context.created id={space_id}"));
+        }
         self.space_contexts.insert(space_id.to_owned(), context);
         // Reuse the same readiness and isolation checks even if CEF initializes inline.
         self.context_for_space(space_id)
@@ -1230,7 +1236,13 @@ impl RendererHost for CefRendererHost {
                     .is_some_and(|view| !view.isHiddenOrHasHiddenAncestor())
             })
             .map(|tab| (&tab.browser, tab.document_generation.get()));
-        self.permissions.poll(window, current, name, localization);
+        self.permissions.poll(
+            window,
+            current,
+            name,
+            crate::session_store::is_private_space(space),
+            localization,
+        );
         !self.permissions.pending()
     }
 
@@ -1343,7 +1355,8 @@ impl RendererHost for CefRendererHost {
     fn checkpoint_cookies(&self) {
         let now = Instant::now();
         for (space_id, space) in &self.space_contexts {
-            if space.verified.get() == Some(true)
+            if space.expected_cache_path.is_some()
+                && space.verified.get() == Some(true)
                 && space.cookie_checkpoint.take_due(now)
                 && !space
                     .context

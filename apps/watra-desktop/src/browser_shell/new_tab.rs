@@ -25,7 +25,7 @@ body {
 }
 .fire svg { position: absolute; inset: 7px; width: 86px; height: 86px; overflow: visible }
 h1 { margin: 0 0 8px; font-size: 23px; font-weight: 500 }
-p { margin: 0 0 28px; color: #c3b9ab }
+p { max-width: 500px; padding: 0 20px; line-height: 1.5; margin: 0 auto 28px; color: #c3b9ab }
 .links { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; padding: 0 16px }
 .links a {
   min-width: 96px; padding: 12px 14px; border: 1px solid #ffffff15;
@@ -59,7 +59,7 @@ p { margin: 0 0 28px; color: #c3b9ab }
         <path d="M53 50C58 57 64 63 61 71C58 81 45 84 38 77C31 71 34 62 41 57C45 54 50 53 53 50Z" fill="url(#core)"/>
       </svg>
     </div>
-    <h1>Watra</h1>
+    <h1>{{heading}}</h1>
     <p>{{new-tab-subtitle}}</p>
     <nav class="links" aria-label="{{shortcuts-label}}">
       <a href="https://www.google.com"><span class="symbol">⌕</span>Google</a>
@@ -70,14 +70,24 @@ p { margin: 0 0 28px; color: #c3b9ab }
 </body>
 </html>"##;
 
-pub(super) fn url(localization: &Localization, background: u32) -> String {
+pub(super) fn url(localization: &Localization, background: u32, private: bool) -> String {
     // Keep the generated page self-contained while sourcing visible copy from Fluent.
+    let heading = if private {
+        localization.text("private-space")
+    } else {
+        "Watra".to_owned()
+    };
     let html = HTML
+        .replace("{{heading}}", &escape_html(&heading))
         .replace("{{theme-background}}", &format!("#{background:06x}"))
         .replace("{{new-tab}}", &escape_html(&localization.text("new-tab")))
         .replace(
             "{{new-tab-subtitle}}",
-            &escape_html(&localization.text("new-tab-subtitle")),
+            &escape_html(&localization.text(if private {
+                "private-detail"
+            } else {
+                "new-tab-subtitle"
+            })),
         )
         .replace(
             "{{shortcuts-label}}",
@@ -132,8 +142,13 @@ mod tests {
     #[test]
     fn embeds_the_new_tab_page_as_a_safe_data_url() {
         let localization = Localization::for_locale(LanguageIdentifier::from_str("en-US").unwrap());
-        let page_url = url(&localization, SpaceTheme::Slate.background());
+        let page_url = url(&localization, SpaceTheme::Slate.background(), false);
 
+        let private = url(&localization, SpaceTheme::Lavender.background(), true);
+        assert!(is_new_tab_url(&private));
+        assert!(private.contains("Private%20Space"));
+        assert!(private.contains("Downloaded%20files"));
+        assert!(!page_url.contains("Private%20Space"));
         assert!(is_new_tab_url(&page_url));
         assert!(page_url.contains("%3C%21doctype%20html%3E"));
         assert!(!is_new_tab_url(

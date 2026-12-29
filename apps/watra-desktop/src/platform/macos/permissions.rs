@@ -176,7 +176,13 @@ impl Request {
         })
     }
 
-    fn poll(&mut self, parent: &NSWindow, name: &str, l: &Localization) -> Option<Answer> {
+    fn poll(
+        &mut self,
+        parent: &NSWindow,
+        name: &str,
+        private: bool,
+        l: &Localization,
+    ) -> Option<Answer> {
         if let Some(sheet) = &self.sheet {
             return sheet.answer.get().map(|answer| {
                 if parent.isKeyWindow() {
@@ -209,7 +215,11 @@ impl Request {
         }
         if saved {
             detail.push_str("\n\n");
-            detail.push_str(&l.text("permission-save"));
+            detail.push_str(&l.text(if private {
+                "permission-private"
+            } else {
+                "permission-save"
+            }));
         }
         alert.setInformativeText(&NSString::from_str(&detail));
         let button = |key| alert.addButtonWithTitle(&NSString::from_str(&l.text(key)));
@@ -262,6 +272,7 @@ impl Requests {
         window: &Window,
         current: Option<(&Browser, u64)>,
         name: &str,
+        private: bool,
         l: &Localization,
     ) {
         // Release the borrow before calling AppKit or resuming Chromium.
@@ -281,7 +292,7 @@ impl Requests {
                 .flatten()
         });
         match parent.map_or(Some(Answer::Dismiss), |parent| {
-            request.poll(&parent, name, l)
+            request.poll(&parent, name, private, l)
         }) {
             Some(Answer::Allow)
                 if request.label == "permission-location"

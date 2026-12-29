@@ -196,6 +196,7 @@ impl SettingsView {
                     page_darkening: shell.page_darkening().clone(),
                     page_darkening_host: shell
                         .current_page_url()
+                        .filter(|_| !shell.is_private())
                         .as_deref()
                         .and_then(crate::page_darkening::hostname),
                     palette: shell.chrome(),
@@ -836,6 +837,7 @@ impl SettingsView {
                 .child(self.value_row("settings-shortcut-history", "⌘ Y".into()))
                 .child(self.value_row("settings-shortcut-tab-history", "⇧ ⌘ Y".into()))
                 .child(self.value_row("settings-shortcut-new-space", "⌘ ⌥ N".into()))
+                .child(self.value_row("new-private-space", "⌘ ⇧ N".into()))
                 .child(self.value_row("settings-shortcut-switch-space", "⌘ ⌥ ← / →".into()))
                 .into_any_element(),
             Section::About => div()

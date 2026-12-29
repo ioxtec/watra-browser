@@ -140,7 +140,7 @@ pub(super) fn picker(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> im
     let close_cancel = shell.localization.text("space-cancel");
     let space_name = shell.space_name.clone();
     let space_id = shell.space_id.clone();
-    let can_close = shell.space_order.len() > 1;
+    let can_close = shell.can_close_space(&space_id);
 
     div()
         .id("space-appearance-picker")

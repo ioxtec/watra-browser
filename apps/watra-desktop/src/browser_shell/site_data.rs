@@ -22,13 +22,21 @@ impl BrowserShell {
         Overview {
             busy: data.task.is_some(),
             scheduled: data.scheduled.contains_key(&self.space_id),
-            persistent: self.session_store.is_some(),
+            persistent: self.session_store.is_some() && !self.is_private(),
             sites: if current {
                 data.sites.clone()
             } else {
                 Rc::default()
             },
             message: if current { data.message } else { None },
+        }
+    }
+
+    pub(super) fn release_site_data(&mut self, space: &str) {
+        if self.site_data.space == space {
+            self.site_data.task = None;
+            self.site_data.message = None;
+            self.invalidate_site_list(space);
         }
     }
 

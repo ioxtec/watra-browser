@@ -367,3 +367,12 @@ permissions-blocked = Blocked
 permissions-failed = Could not reset this permission. Check the current Space and try again.
 permission-notification-system = If notifications don’t appear, check System Settings → Notifications.
 permission-delegation = This site can also share access with embedded content.
+
+new-private-space = New Private Space
+private-space = Private Space
+private-badge = Private
+private-detail = Tabs and site data disappear when you close this Space or quit Watra. Downloaded files stay where you saved them. Websites and your network can still see your activity.
+private-no-archive = Private tabs cannot be archived.
+permission-private = This choice applies only while this private Space is open. Reset it in Settings → Permissions.
+private-history = Watra does not save private visits or include them in suggestions, archives or recently closed tabs.
+private-sites = Show cookie domains and the current site. Close this Space to discard all of its site data.

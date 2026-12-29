@@ -85,6 +85,7 @@ actions!(
         CheckForUpdates,
         OpenSettings,
         NewSpace,
+        NewPrivateSpace,
         NextSpace,
         PreviousSpace,
         ToggleSidebar,
@@ -210,7 +211,11 @@ fn open_history(cx: &mut App, browser: WindowHandle<BrowserShell>, scope: histor
 
 fn open_bookmarks(cx: &mut App, store: Option<Rc<BookmarkStore>>, add_current: bool) {
     cx.defer(move |cx| {
-        if let Some(browser) = front_browser_window(cx) {
+        if let Some(browser) = front_browser_window(cx)
+            && browser
+                .read_with(cx, |shell, _| !shell.is_private())
+                .unwrap_or(false)
+        {
             bookmarks::open(browser, store, add_current, cx);
         }
     });
@@ -301,6 +306,7 @@ pub(crate) fn run() {
             KeyBinding::new("cmd-w", CloseTab, None),
             KeyBinding::new("cmd-t", NewTab, None),
             KeyBinding::new("cmd-alt-n", NewSpace, None),
+            KeyBinding::new("cmd-shift-n", NewPrivateSpace, None),
             KeyBinding::new("cmd-shift-t", ReopenTab, None),
             KeyBinding::new("cmd-y", OpenHistory, None),
             KeyBinding::new("cmd-d", BookmarkCurrentPage, None),
@@ -337,6 +343,7 @@ pub(crate) fn run() {
                 ),
                 MenuItem::action(localization.text("new-tab"), NewTab),
                 MenuItem::action(localization.text("new-space"), NewSpace),
+                MenuItem::action(localization.text("new-private-space"), NewPrivateSpace),
                 MenuItem::action(localization.text("address-menu-open"), FocusAddress),
                 MenuItem::action(localization.text("address-tab-search"), SearchTabs),
                 MenuItem::action(localization.text("menu-copy-page-url"), CopyPageUrl),
@@ -868,6 +875,9 @@ pub(crate) fn run() {
             update_front_browser(cx, BrowserShell::toggle_focus_mode)
         });
         cx.on_action(|_: &NewTab, cx| update_front_browser(cx, BrowserShell::create_tab));
+        cx.on_action(|_: &NewPrivateSpace, cx| {
+            update_front_browser(cx, BrowserShell::create_private_space)
+        });
         cx.on_action(|_: &NewSpace, cx| update_front_browser(cx, BrowserShell::create_space));
         cx.on_action(|_: &NextSpace, cx| {
             update_front_browser(cx, |shell, window| shell.switch_space_relative(1, window))

@@ -10,6 +10,8 @@ pub(super) enum Command {
     ClearCache,
     ClearSite,
     ClearSpaceAndQuit,
+    PrivateSpace,
+    Quit,
     NextSpace,
     Reload,
 }
@@ -24,6 +26,33 @@ impl Command {
         use crate::site_data::{Request, origin};
         let space = shell.active_space_id().to_owned();
         match self {
+            Self::Quit => quitting.set(true),
+            Self::PrivateSpace => {
+                let Some(mut url) = shell
+                    .current_page_url()
+                    .and_then(|s| url::Url::parse(&s).ok())
+                else {
+                    return;
+                };
+                if url.host_str() != Some("127.0.0.1") {
+                    return;
+                }
+                url.set_fragment(Some("private-fixture-only"));
+                let count = shell.spaces().len();
+                shell.create_private_space(window);
+                let spaces = shell.spaces();
+                if spaces.len() > count
+                    && let Some((id, ..)) = spaces.last()
+                {
+                    let id = id.to_string();
+                    shell.navigate_in_space(
+                        &id,
+                        url.as_str(),
+                        crate::browser_shell::SpaceNavigationTarget::CurrentTab,
+                        window,
+                    );
+                }
+            }
             Self::NextSpace => shell.switch_space_relative(1, window),
             Self::Reload => shell.reload_page(),
             Self::ScanSites => shell.scan_sites(&space),
@@ -109,6 +138,8 @@ fn commands(input: impl io::BufRead) -> impl Iterator<Item = Command> {
         b'H' => Some(Command::ClearCache),
         b'C' => Some(Command::ClearSite),
         b'Q' => Some(Command::ClearSpaceAndQuit),
+        b'P' => Some(Command::PrivateSpace),
+        b'X' => Some(Command::Quit),
         b'N' => Some(Command::NextSpace),
         b'R' => Some(Command::Reload),
         _ => None,
@@ -130,10 +161,12 @@ mod tests {
 
     #[test]
     fn only_accept_fixture_commands_until_invalid_input() {
-        let received: Vec<_> = commands(&b"NRSHCQ?N"[..]).collect();
+        let received: Vec<_> = commands(&b"PXNRSHCQ?N"[..]).collect();
         assert_eq!(
             received,
             [
+                Command::PrivateSpace,
+                Command::Quit,
                 Command::NextSpace,
                 Command::Reload,
                 Command::ScanSites,

@@ -140,6 +140,16 @@ fn default_translucent_chrome() -> bool {
     DEFAULT_TRANSLUCENT_CHROME
 }
 
+// Persistent Space IDs must be UUIDs. Runtime-only IDs cannot be restored
+// from a snapshot or used to allocate a persistent CEF directory.
+pub(crate) fn private_space_id() -> String {
+    format!("private-{}", Uuid::new_v4())
+}
+
+pub(crate) fn is_private_space(id: &str) -> bool {
+    id.starts_with("private-")
+}
+
 impl SavedSession {
     pub(crate) fn large_tab_labels(&self) -> bool {
         // Older profiles used the same preference for spacing and label size.
@@ -454,14 +464,34 @@ impl SessionStore {
         self.save(session)
     }
 
+    fn persistent_session(&self, mut session: SavedSession) -> io::Result<SavedSession> {
+        session.spaces.retain(|space| !is_private_space(&space.id));
+        if is_private_space(&session.active_space_id) {
+            let previous = self.last_saved.as_ref().map(|s| &s.active_space_id);
+            let active = session
+                .spaces
+                .iter()
+                .find(|space| Some(&space.id) == previous)
+                .or_else(|| session.spaces.first())
+                .ok_or_else(|| io::Error::other("A regular Space is required"))?;
+            session.active_space_id.clone_from(&active.id);
+        }
+        Ok(session)
+    }
+
     pub(crate) fn checkpoint(&mut self, session: SavedSession) -> io::Result<()> {
+        let session = self.persistent_session(session)?;
         if self.last_saved.as_ref() == Some(&session) {
             return Ok(());
         }
-        self.save(session)
+        self.write_snapshot(session)
     }
 
     pub(crate) fn save(&mut self, session: SavedSession) -> io::Result<()> {
+        self.write_snapshot(self.persistent_session(session)?)
+    }
+
+    fn write_snapshot(&mut self, session: SavedSession) -> io::Result<()> {
         session.validate()?;
         let mut generation = self.generation;
         loop {
@@ -1125,6 +1155,42 @@ mod tests {
             store.save(session.clone()).unwrap();
         }
         assert_eq!(snapshot_files(&root).unwrap().len(), 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn private_tabs_never_reach_explicit_saves_or_checkpoints() {
+        let root = std::env::temp_dir().join(format!("watra-private-{}", Uuid::new_v4()));
+        let (mut store, mut session) = SessionStore::open_at(root.clone()).unwrap();
+        add_second_space(&mut session);
+        session.active_space_id = session.spaces[1].id.clone();
+        let regular = session.clone();
+        store.save(regular.clone()).unwrap();
+        let generation = store.generation;
+        let mut private = session.active_space().clone();
+        private.id = private_space_id();
+        private.tabs[0].url = Some("https://private.example/hidden".into());
+        session.active_space_id = private.id.clone();
+        session.spaces.push(private);
+        assert!(session.validate().is_err());
+        store.checkpoint(session.clone()).unwrap();
+        assert_eq!(store.generation, generation);
+        store.save(session.clone()).unwrap();
+        session.sidebar_open = !regular.sidebar_open;
+        store.checkpoint(session).unwrap();
+        drop(store);
+        let (_, restored) = SessionStore::open_at(root.clone()).unwrap();
+        assert_eq!(restored.active_space_id, regular.active_space_id);
+        assert_eq!(restored.spaces, regular.spaces);
+        for file in fs::read_dir(&root).unwrap().flatten() {
+            if file.path().extension().is_some_and(|ext| ext == "json") {
+                assert!(
+                    !fs::read_to_string(file.path())
+                        .unwrap()
+                        .contains("private.example")
+                );
+            }
+        }
         fs::remove_dir_all(root).unwrap();
     }
 

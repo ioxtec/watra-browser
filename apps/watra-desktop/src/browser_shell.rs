@@ -42,7 +42,8 @@ use crate::{
     renderer_host::{InitialPage, RendererHost, RendererLayout, TerminalPresentation},
     session_store::{
         MAX_SIDEBAR_WIDTH, MAX_TABS_PER_SPACE, MIN_SIDEBAR_WIDTH, SavedClosedTab, SavedSession,
-        SavedSpace, SavedTab, SavedTabGroup, ScrollPosition, SessionPersistence,
+        SavedSpace, SavedTab, SavedTabGroup, ScrollPosition, SessionPersistence, is_private_space,
+        private_space_id,
     },
     space_appearance::{
         CustomSpaceIcon, RgbColor, SpaceAppearance, SpaceBackground, SpaceIcon, SpaceTheme,
@@ -541,7 +542,11 @@ impl BrowserShell {
                 self.active_tab,
                 InitialPage {
                     url: &tab.restored_url.clone().unwrap_or_else(|| {
-                        new_tab::url(&self.localization, self.appearance.background())
+                        new_tab::url(
+                            &self.localization,
+                            self.appearance.background(),
+                            self.is_private(),
+                        )
                     }),
                     scroll_position: tab.restored_scroll,
                     pdf_page: tab.restored_pdf_page,
@@ -565,6 +570,9 @@ impl BrowserShell {
     }
 
     pub(crate) fn toggle_bookmark_bar(&mut self, window: &Window) {
+        if self.is_private() {
+            return;
+        }
         if let Err(message) = self.bookmark_bar.toggle(&self.space_id) {
             self.session_save_error = Some(message);
             return;
@@ -620,6 +628,9 @@ impl BrowserShell {
     }
 
     fn address_candidates(&self) -> Vec<AddressCandidate> {
+        if self.is_private() {
+            return Vec::new();
+        }
         let mut tabs: Vec<_> = self
             .tabs
             .iter()
@@ -1190,13 +1201,30 @@ impl BrowserShell {
         true
     }
 
+    pub(crate) fn is_private(&self) -> bool {
+        is_private_space(&self.space_id)
+    }
+
     pub(crate) fn create_space(&mut self, window: &Window) {
+        self.create_space_with_mode(window, false);
+    }
+
+    pub(crate) fn create_private_space(&mut self, window: &Window) {
+        self.create_space_with_mode(window, true);
+    }
+
+    fn create_space_with_mode(&mut self, window: &Window, private: bool) {
         self.session_save_error = None;
         if self.space_order.len() >= 20 {
             return;
         }
+        let label = self.localization.text(if private {
+            "private-space"
+        } else {
+            "space-name"
+        });
         let Some(name) = (1..=20)
-            .map(|number| format!("{} {number}", self.localization.text("space-name")))
+            .map(|number| format!("{label} {number}"))
             .find(|name| {
                 self.spaces()
                     .iter()
@@ -1210,11 +1238,20 @@ impl BrowserShell {
             self.session_save_error = Some("space-create-save-failed");
             return;
         };
-        let space_id = Uuid::new_v4().to_string();
+        let space_id = if private {
+            private_space_id()
+        } else {
+            Uuid::new_v4().to_string()
+        };
+        let mut appearance = SpaceAppearance::for_new_space(self.space_order.len());
+        if private {
+            appearance.icon = SpaceIcon::Moon;
+            appearance.theme = SpaceTheme::Lavender;
+        }
         let space = SavedSpace {
             id: space_id.clone(),
             name,
-            appearance: SpaceAppearance::for_new_space(self.space_order.len()),
+            appearance,
             ad_block_exceptions: Default::default(),
             active_tab_id: id,
             split_view: None,
@@ -1224,7 +1261,8 @@ impl BrowserShell {
             archived_tabs: Vec::new(),
         };
         // A persistent CEF directory must have a Space ID that is already on disk.
-        if let Some(store) = &self.session_store
+        if !private
+            && let Some(store) = &self.session_store
             && let Err(error) = store
                 .write_now(|store| store.save_new_space(self.saved_session(), &space, next_tab_id))
         {
@@ -1238,11 +1276,13 @@ impl BrowserShell {
         self.space_picker_open = false;
         self.switch_space(&space_id, window);
         if self.space_id == space_id {
-            self.focus_address();
-            self.space_picker_open = true;
+            if !private {
+                self.focus_address();
+            }
+            self.space_picker_open = !private;
         } else {
-            self.pending_space_focus = true;
-            self.pending_space_picker = true;
+            self.pending_space_focus = !private;
+            self.pending_space_picker = !private;
         }
     }
 
@@ -1298,6 +1338,7 @@ impl BrowserShell {
                     new_tab::url(
                         &self.localization,
                         self.inactive_spaces[index].appearance.background(),
+                        is_private_space(id),
                     )
                 });
             let Some(engine) = self.renderer.create_tab(
@@ -1487,9 +1528,15 @@ impl BrowserShell {
         }
     }
 
+    fn can_close_space(&self, id: &str) -> bool {
+        self.space_order
+            .iter()
+            .any(|other| other != id && !is_private_space(other))
+    }
+
     pub(crate) fn close_space(&mut self, id: &str, window: &Window) {
         self.session_save_error = None;
-        if self.space_order.len() <= 1 {
+        if !self.can_close_space(id) {
             return;
         }
         if id == self.space_id {
@@ -1537,6 +1584,7 @@ impl BrowserShell {
             self.renderer.close_tab(tab.id, id, &tab.stable_id, None);
             self.favicons.borrow_mut().remove(&tab.id);
         }
+        self.release_site_data(id);
         self.renderer.release_space(id);
         self.space_order.retain(|space_id| space_id != id);
     }
@@ -1570,7 +1618,13 @@ impl BrowserShell {
             let initial_url = self.tabs[next_index]
                 .restored_url
                 .clone()
-                .unwrap_or_else(|| new_tab::url(&self.localization, self.appearance.background()));
+                .unwrap_or_else(|| {
+                    new_tab::url(
+                        &self.localization,
+                        self.appearance.background(),
+                        self.is_private(),
+                    )
+                });
             let Some(engine) = self.renderer.create_tab(
                 handle.as_raw(),
                 self.renderer_layout(window),
@@ -1948,6 +2002,9 @@ impl BrowserShell {
     }
 
     pub(crate) fn set_page_darkening_exception(&mut self, hostname: String, excepted: bool) {
+        if self.is_private() && excepted {
+            return;
+        }
         let mut settings = self.page_darkening.clone();
         let changed = if excepted {
             settings.exceptions.insert(hostname)

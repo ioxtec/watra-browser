@@ -10,6 +10,10 @@ pub(super) enum TabRestore {
 
 impl BrowserShell {
     pub(crate) fn archive_active_tab(&mut self, window: &Window) {
+        if self.is_private() {
+            self.session_save_error = Some("private-no-archive");
+            return;
+        }
         let Some(tab) = self.tabs.iter().find(|tab| tab.id == self.active_tab) else {
             return;
         };
@@ -246,6 +250,9 @@ impl BrowserShell {
     }
 
     fn closed_tab_record(&self, tab: &BrowserTab) -> Option<SavedClosedTab> {
+        if self.is_private() {
+            return None;
+        }
         self.page_url_for_tab(tab)
             .filter(|url| url.len() <= 8192 && is_web_url(url))
             .map(|url| SavedClosedTab {

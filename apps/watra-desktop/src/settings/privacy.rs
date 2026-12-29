@@ -128,6 +128,10 @@ impl SettingsView {
             .flex_col()
             .gap_3()
             .child(self.value_row("settings-profile", state.active_space_name.clone()));
+        let private = crate::session_store::is_private_space(&space);
+        if private {
+            content = content.child(self.card("private-space", "private-detail"));
+        }
         if data.busy {
             return content.child(self.text("sites-busy"));
         }
@@ -176,7 +180,12 @@ impl SettingsView {
             .when(!data.scheduled && data.persistent, |row| {
                 row.child(self.request_clear(&space, Target::Space, "sites-space", cx))
             });
-        content = content.child(self.card("sites-title", "sites-detail").child(actions));
+        let detail = if private {
+            "private-sites"
+        } else {
+            "sites-detail"
+        };
+        content = content.child(self.card("sites-title", detail).child(actions));
         if let Some(key) = data.message {
             content = content.child(div().text_sm().child(self.text(key)));
         }
@@ -241,8 +250,13 @@ impl SettingsView {
             }
             content = content.child(pages);
         }
+        let history = if private {
+            "private-history"
+        } else {
+            "settings-history-detail"
+        };
         content
-            .child(self.card("settings-history", "settings-history-detail"))
+            .child(self.card("settings-history", history))
             .child(self.card("settings-profile", "settings-profile-detail"))
     }
 }

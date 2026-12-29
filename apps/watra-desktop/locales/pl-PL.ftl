@@ -367,3 +367,12 @@ permissions-blocked = Zablokowano
 permissions-failed = Nie udało się cofnąć decyzji. Sprawdź bieżącą przestrzeń i spróbuj ponownie.
 permission-notification-system = Jeśli powiadomienia się nie pojawiają, sprawdź Ustawienia systemowe → Powiadomienia.
 permission-delegation = Ta witryna może też udostępnić lokalizację osadzonym treściom.
+
+new-private-space = Nowa przestrzeń prywatna
+private-space = Przestrzeń prywatna
+private-badge = Prywatna
+private-detail = Karty i dane witryn znikną po zamknięciu tej przestrzeni lub zakończeniu Watry. Pobrane pliki zostaną w miejscu zapisu. Witryny i operator sieci nadal mogą widzieć Twoją aktywność.
+private-no-archive = Kart prywatnych nie można archiwizować.
+permission-private = Wybór obowiązuje tylko do zamknięcia tej przestrzeni prywatnej. Możesz go cofnąć w Ustawieniach → Uprawnienia.
+private-history = Watra nie zapisuje prywatnych odwiedzin ani nie pokazuje ich w podpowiedziach, archiwum i ostatnio zamkniętych kartach.
+private-sites = Pokaż domeny z ciasteczkami i bieżącą witrynę. Zamknij tę przestrzeń, aby usunąć wszystkie jej dane witryn.

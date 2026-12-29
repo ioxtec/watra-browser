@@ -28,6 +28,11 @@ pub(super) fn render(
     } else {
         address_display::location_label(&shell.address_editor_url)
     };
+    let title = if shell.is_private() {
+        format!("{} · {title}", shell.localization.text("private-badge"))
+    } else {
+        title
+    };
     let hover = shell.address_hover_progress;
     let full_address = shell.address_url.clone();
     let show_shortcut = blank && !shell.address_editing.get() && bounds.width >= 275.;

@@ -71,10 +71,13 @@ impl BrowserShell {
         let Ok(handle) = HasWindowHandle::window_handle(window) else {
             return;
         };
-        let destination = self.tabs[index]
-            .restored_url
-            .clone()
-            .unwrap_or_else(|| new_tab::url(&self.localization, self.appearance.background()));
+        let destination = self.tabs[index].restored_url.clone().unwrap_or_else(|| {
+            new_tab::url(
+                &self.localization,
+                self.appearance.background(),
+                self.is_private(),
+            )
+        });
         if let Some(engine) = self.renderer.create_tab(
             handle.as_raw(),
             self.renderer_layout(window),

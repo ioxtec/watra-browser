@@ -50,7 +50,7 @@ Use **Command-[** or **Command-]** to move through a tab's live navigation histo
 
 ## Spaces and session recovery
 
-The desktop app saves spaces, each space's open tabs and active tab, its icon and color theme, and the selected space to a private application data directory. The centered icon dock at the bottom of the sidebar switches spaces; hover over an icon to see its name, right-click it to edit its appearance or close the space, and use `+` at the right to add one. On restart the app loads the selected page first and creates other CEF browsers when their tabs or spaces are selected. Session snapshots are stored under `~/Library/Application Support/Watra` on macOS, `%LOCALAPPDATA%\Watra` on Windows, and the XDG data directory on Linux.
+The desktop app saves regular Spaces, each space's open tabs and active tab, its icon and color theme, and the selected space to a private application data directory. The centered icon dock at the bottom of the sidebar switches spaces; hover over an icon to see its name, right-click it to edit its appearance or close the space, and use `+` at the right to add one. On restart the app loads the selected page first and creates other CEF browsers when their tabs or spaces are selected. Session snapshots are stored under `~/Library/Application Support/Watra` on macOS, `%LOCALAPPDATA%\Watra` on Windows, and the XDG data directory on Linux.
 
 On macOS Watra restores a tab's saved main-document scroll position when the same web address loads after restart or renderer recovery. Watra can wait briefly for the page to finish laying out its content. Form contents and Back and Forward entries are still limited to the running session.
 
@@ -58,13 +58,21 @@ On macOS, use **Command-Option-N** to create a space and **Command-Option-Left/R
 
 Open a space's sidebar menu and choose **Rename…** to give it a name. The name is saved together with the space's appearance and tabs.
 
-Each space has its own persistent CEF request context and cache directory. Cookies, local storage, and site sign-ins stay within that space; switching spaces restores its own tabs and web session. The profile-local history database also filters visits by space.
+Each regular Space has its own persistent CEF request context and cache directory. Cookies, local storage, and site sign-ins stay within that space; switching spaces restores its own tabs and web session. The profile-local history database also filters visits by space.
 
 If a page's renderer stops, its tab offers **Reload page** to retry using the same space's web session.
 
 If Watra cannot open the saved profile and starts a temporary session, it shows a notice in the sidebar. Each temporary space keeps its site data in memory until Watra exits.
 
 If an automatic session save fails, Watra shows a notice while it retries.
+
+## Private Spaces
+
+Choose **Watra → New Private Space** or press **Command-Shift-N**. Look for **Private** in the address bar. Each private Space starts with a separate in-memory website session, including cookies, storage and permissions. Switching to another Space keeps the private tabs open.
+
+Right-click the Space icon in the sidebar and choose **Close Space** to discard that session. Quitting Watra ends all private Spaces. Restarting restores regular Spaces only, even after a forced stop. At least one regular Space stays open.
+
+Private visits stay out of history, address suggestions, archives and recently closed tabs. Bookmarks are unavailable in private Spaces. Files you download remain where you saved them. Private browsing does not hide traffic from websites or your network operator.
 
 ## History
 
@@ -133,6 +141,7 @@ python3 script/smoke-session-recovery.py target/watra-fixture/watra-desktop.app 
 
 Run this test in an isolated macOS session. Watra blocks activation before GPUI starts and checks for activation or visible windows at startup and every 50 ms during the test. Sampling can miss shorter changes. The test requests a hidden window in an isolated debug profile, rejects older bundles without background fixture support, runs against a localhost fixture and forcibly stops only the instances it launches. It checks both cookie types after 2 seconds and also requires local storage recovery after 8 and 20 seconds. A second space opens the same origin to check for isolation.
 
+- Use `--private-spaces` to check two in-memory Spaces against a regular account after a clean quit and a forced restart.
 - Use `--site-data` to verify sign-ins, local storage, OPFS, IndexedDB and Cache Storage across two Spaces and a second site. The HTTP cache test also checks that clearing one Space leaves the other intact.
 - Use `--http-cache`, `--opfs`, `--indexed-db`, or `--service-worker` to test recovery and isolation for the HTTP cache, origin-private files (OPFS), IndexedDB, or service workers and Cache Storage.
 - The `--opfs` check also reloads a page during an exclusive write. The new document must read the last committed data and acquire a fresh write lock without restarting Watra.

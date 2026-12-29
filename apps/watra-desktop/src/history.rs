@@ -44,7 +44,7 @@ impl Visit {
         title: String,
         http_status: i32,
     ) -> Option<Self> {
-        if url.len() > 8192 {
+        if crate::session_store::is_private_space(space_id) || url.len() > 8192 {
             return None;
         }
         let url = web_url_without_user_info(url)?;
@@ -851,6 +851,22 @@ mod tests {
         assert!(HistoryStore::open(&hard).is_err());
         assert_eq!(fs::read(&original).unwrap(), initial);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn private_visits_are_rejected_even_for_already_closed_tabs() {
+        let space = crate::session_store::private_space_id();
+        assert!(
+            Visit::new(
+                "profile",
+                &space,
+                "tab",
+                "https://example.org",
+                String::new(),
+                200
+            )
+            .is_none()
+        );
     }
 
     #[test]

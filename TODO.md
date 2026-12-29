@@ -65,9 +65,9 @@ Checked items describe what is implemented in the tagged source or verified on t
 
 ### 0.5.0 — Private Spaces
 
-- [ ] Let users deliberately open a clearly marked, temporary Space with separate in-memory site data.
-- [ ] Exclude private activity from persistent history, suggestions, archives, session restore and recently closed tabs.
-- [ ] Explain which downloaded files remain. Verify normal exit and forced restart with a regular Space still open.
+- [x] Let users deliberately open a clearly marked, temporary Space with separate in-memory site data.
+- [x] Exclude private activity from persistent history, suggestions, archives, session restore and recently closed tabs.
+- [x] Explain which downloaded files remain. Verify normal exit and forced restart with a regular Space still open.
 
 ### 0.6.0 — Everyday website compatibility
 

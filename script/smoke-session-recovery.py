@@ -1308,6 +1308,56 @@ def account_page(seed):
 </script>""" % json.dumps(seed)
 
 
+def exercise_private_spaces(executable):
+    with TemporaryDirectory(prefix="watra-private-") as temporary, serve_fixture(storage="account") as (url, state):
+        root = Path(temporary).resolve()
+        directory = root / "Development"
+        first, second = seed_session(directory, url)
+        history = first.parent.parent / "history.sqlite3"
+
+        def report(process, expected):
+            actual = await_report(state["reports"], process)
+            if actual != (expected, "|".join([expected] * 4).encode()):
+                raise RuntimeError(f"Unexpected private Space storage: {actual!r}")
+
+        def check_profile():
+            for path in directory.glob("session-*.json"):
+                raw = path.read_text()
+                saved = json.loads(raw)
+                if ("private-fixture-only" in raw or saved["active_space_id"] != first.name
+                        or [s["id"] for s in saved["spaces"]] != [first.name, second]):
+                    raise RuntimeError("Private activity escaped into a session snapshot")
+            with closing(sqlite3.connect(history.as_uri() + "?mode=ro", uri=True)) as db:
+                if db.execute("SELECT COUNT(*) FROM visits WHERE space_id LIKE 'private-%' OR url LIKE '%private-fixture-only%'").fetchone()[0]:
+                    raise RuntimeError("Private activity escaped into history")
+            if list(first.parent.glob("private-*")):
+                raise RuntimeError("A private Space created a profile on disk")
+
+        state["seed"] = "regular"
+        for phase in ("normal", "forced", "recovered"):
+            with run_app(executable, root, phase) as process:
+                report(process, "regular")
+                state["seed"] = None
+                if phase != "recovered":
+                    send_fixture_command(process, b"P")
+                    report(process, "")
+                    state["seed"] = "temporary"
+                    send_fixture_command(process, b"R")
+                    report(process, "temporary")
+                    state["seed"] = None
+                    send_fixture_command(process, b"R")
+                    report(process, "temporary")
+                    send_fixture_command(process, b"P")
+                    report(process, "")
+                    time.sleep(2)
+                if phase != "forced":
+                    send_fixture_command(process, b"X")
+                    if process.wait(timeout=20):
+                        raise RuntimeError("Normal exit failed")
+            check_profile()
+        print("Private Spaces isolated site data and left regular sessions intact after quit and forced stop", flush=True)
+
+
 def exercise_site_data(executable):
     with TemporaryDirectory(prefix="watra-data-") as temporary, serve_fixture(storage="account") as (url, state):
         root = Path(temporary).resolve()
@@ -1551,6 +1601,7 @@ def main():
         ("--checkpoint-retry", "check recovery after a failed automatic save", exercise_checkpoint_retry),
         ("--history-titles", "check that reloading a URL keeps both history titles", exercise_history_titles),
         ("--renderer-crash", "check recovery after stopping the selected page renderer", exercise_renderer_crash),
+        ("--private-spaces", "verify private isolation on normal exit and forced restart", exercise_private_spaces),
         ("--site-data", "verify clearing site and Space data with two accounts", exercise_site_data),
         ("--split-opfs", "check exclusive OPFS writes across split panes", exercise_split_opfs),
         ("--split-view", "check Split View restores both panes within their original Space", exercise_split_view),
