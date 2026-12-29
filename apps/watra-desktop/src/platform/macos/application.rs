@@ -237,6 +237,17 @@ pub(crate) fn run() {
         eprintln!("WATRA_DEV_PROFILE_DIR must be an absolute path");
         return;
     }
+    let background = match super::fixture::enabled(
+        std::env::var_os("WATRA_BACKGROUND_FIXTURE").is_some(),
+        cfg!(debug_assertions),
+        development_directory.is_some(),
+    ) {
+        Ok(enabled) => enabled,
+        Err(message) => {
+            eprintln!("{message}");
+            return;
+        }
+    };
     let development_directory = development_directory.map(|path| path.join("Development"));
     let stored_session = if development_profile {
         SessionStore::open_development(development_directory.as_deref())
@@ -270,8 +281,13 @@ pub(crate) fn run() {
     assert!(loader.load(), "Failed to load CEF framework");
     diagnostics::event("cef.loader.loaded");
     cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
-    cef_application::install();
+    cef_application::install(background);
+    if background && !super::fixture::activation_disabled() {
+        eprintln!("Cannot prohibit fixture activation before GPUI launch");
+        return;
+    }
     Application::new().run(move |cx: &mut App| {
+        let commands = background.then(super::fixture::start);
         // AppKit captures each menu item's key equivalent when GPUI creates the menu.
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),
@@ -487,7 +503,11 @@ pub(crate) fn run() {
             cef_pump::CefPump::new(runtime_stopped.clone(), quitting.clone(), pump_schedule);
         let bounds = Bounds::centered(None, size(px(1100.), px(760.)), cx);
         let runtime_browsers = Rc::new(RefCell::new(Vec::new()));
-        let browser_tracker = Rc::new(BrowserTracker::default());
+        let browser_tracker = Rc::new(if background {
+            BrowserTracker::with_hidden_popups()
+        } else {
+            BrowserTracker::default()
+        });
         let navigation_core = Rc::new(RefCell::new(None));
         let shell_core = navigation_core.clone();
         let address_editing = Rc::new(Cell::new(false));
@@ -544,6 +564,8 @@ pub(crate) fn run() {
         let browser_window = cx
             .open_window(
                 WindowOptions {
+                    show: !background,
+                    focus: !background,
                     // Extend content into the titlebar while keeping native window controls.
                     titlebar: Some(TitlebarOptions {
                         title: Some(title.into()),
@@ -588,6 +610,9 @@ pub(crate) fn run() {
                 },
             )
             .expect("Failed to create Watra window");
+        if background {
+            super::fixture::require_hidden();
+        }
         diagnostics::event("window.created");
         let checkpoint_requested = Rc::new(Cell::new(false));
         let tab_event_tracker = history::start_event_tracking(
@@ -605,9 +630,26 @@ pub(crate) fn run() {
         cx.spawn(async move |cx| {
             loop {
                 gpui::Timer::after(std::time::Duration::from_millis(50)).await;
+                if background {
+                    super::fixture::require_hidden();
+                }
                 if renderer_retry_requested.get()
                     || browser_window
                         .update(cx, |shell, window, cx| {
+                            if background && browser_shell::sync_page(shell, window) {
+                                cx.notify();
+                            }
+                            if let Some(command) =
+                                commands.as_ref().and_then(|rx| rx.try_recv().ok())
+                            {
+                                match command {
+                                    super::fixture::Command::NextSpace => {
+                                        shell.switch_space_relative(1, window)
+                                    }
+                                    super::fixture::Command::Reload => shell.reload_page(),
+                                }
+                                cx.notify();
+                            }
                             let renderer_ready = shell.retry_pending_renderer(window);
                             let surfaces_changed = shell.poll_native_surfaces(window);
                             let media_changed = shell.poll_media();
@@ -943,7 +985,9 @@ pub(crate) fn run() {
             let _ = cx.update(|cx| cx.quit());
         })
         .detach();
-        browser_shell::start_pointer_tracking(cx, browser_window, quitting.clone());
+        if !background {
+            browser_shell::start_pointer_tracking(cx, browser_window, quitting.clone());
+        }
         cx.on_window_closed(move |cx| {
             if cx.windows().is_empty() {
                 // Let the CEF shutdown task finish before terminating the GPUI runtime.
@@ -951,7 +995,9 @@ pub(crate) fn run() {
             }
         })
         .detach();
-        cx.activate(true);
+        if !background {
+            cx.activate(true);
+        }
     });
 }
 

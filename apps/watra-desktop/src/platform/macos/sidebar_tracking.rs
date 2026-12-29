@@ -53,9 +53,7 @@ pub(crate) fn spawn(
                     }
                 }
                 redraw |= shell.flush_address_action(window);
-                shell.initialize_renderer(window);
-                redraw |= shell.update_space_storage_issue();
-                redraw |= update_page_chrome(shell);
+                redraw |= sync_page(shell, window);
 
                 let favicon_revision = shell.favicon_revision.get();
                 if shell.rendered_favicon_revision != favicon_revision {
@@ -151,6 +149,13 @@ pub(crate) fn spawn(
         }
     })
     .detach();
+}
+
+// Hidden recovery windows need the same renderer and navigation updates without input tracking.
+pub(crate) fn sync_page(shell: &mut BrowserShell, window: &gpui::Window) -> bool {
+    shell.initialize_renderer(window);
+    let storage_changed = shell.update_space_storage_issue();
+    update_page_chrome(shell) || storage_changed
 }
 
 fn update_page_chrome(shell: &mut BrowserShell) -> bool {

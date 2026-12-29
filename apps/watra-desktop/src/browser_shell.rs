@@ -24,7 +24,7 @@ mod toolbar;
 
 pub(crate) use page_link::LinkFormat;
 #[cfg(target_os = "macos")]
-pub(crate) use sidebar_tracking::spawn as start_pointer_tracking;
+pub(crate) use sidebar_tracking::{spawn as start_pointer_tracking, sync_page};
 use tab_closing::TabRestore;
 pub(crate) use tab_order::TabMoveDirection;
 

@@ -22,8 +22,17 @@ if [ -z "${CEF_PATH:-}" ]; then
     echo "CEF runtime not found. Build the CEF runtime first or set CEF_PATH." >&2
     exit 1
 fi
-bundle-cef-app watra-desktop -o "$ROOT_DIR/target/watra" -i com.ioxtec.watra -d 'Watra'
-APP_BUNDLE="$ROOT_DIR/target/watra/watra-desktop.app"
+output="$ROOT_DIR/target/watra"
+identifier=com.ioxtec.watra
+if [ "${1:-}" = --build-fixture ]; then
+    output="$ROOT_DIR/target/watra-fixture"
+    identifier=com.ioxtec.watra.fixture
+fi
+bundle-cef-app watra-desktop -o "$output" -i "$identifier" -d 'Watra'
+APP_BUNDLE="$output/watra-desktop.app"
+if [ "${1:-}" = --build-fixture ]; then
+    plutil -replace LSBackgroundOnly -bool YES "$APP_BUNDLE/Contents/Info.plist"
+fi
 # AppKit uses the bundle name for the application menu.
 /usr/bin/plutil -replace CFBundleName -string Watra "$APP_BUNDLE/Contents/Info.plist"
 package_id=$(cargo pkgid --locked --package watra-desktop)
@@ -32,7 +41,7 @@ version="${version##*@}"
 /usr/bin/plutil -replace CFBundleShortVersionString -string "$version" "$APP_BUNDLE/Contents/Info.plist"
 bash script/app_icon.sh "$APP_BUNDLE"
 codesign --force --deep --sign - "$APP_BUNDLE"
-if [ "${1:-}" != --build-only ]; then
+if [ "${1:-}" != --build-only ] && [ "${1:-}" != --build-fixture ]; then
     if [ "${1:-}" = --normal-profile ]; then
         open "$APP_BUNDLE"
     else

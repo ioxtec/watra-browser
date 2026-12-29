@@ -11,11 +11,21 @@ use std::{
 /// Counts all CEF browsers so the host can pump until every native close finishes.
 #[derive(Default)]
 pub struct BrowserTracker {
+    #[cfg(target_os = "macos")]
+    hide_popups: bool,
     created: Cell<usize>,
     closed: Cell<usize>,
 }
 
 impl BrowserTracker {
+    #[cfg(target_os = "macos")]
+    pub fn with_hidden_popups() -> Self {
+        Self {
+            hide_popups: true,
+            ..Self::default()
+        }
+    }
+
     pub fn counts(&self) -> (usize, usize) {
         (self.created.get(), self.closed.get())
     }
@@ -66,6 +76,30 @@ cef::wrap_life_span_handler! {
         lifetime: Rc<TabLifetime>,
     }
     impl LifeSpanHandler {
+        #[cfg(target_os = "macos")]
+        fn on_before_popup(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut cef::Frame>,
+            _popup_id: i32,
+            _target_url: Option<&cef::CefString>,
+            _target_frame_name: Option<&cef::CefString>,
+            _target_disposition: cef::WindowOpenDisposition,
+            _user_gesture: i32,
+            _popup_features: Option<&cef::PopupFeatures>,
+            window_info: Option<&mut cef::WindowInfo>,
+            _client: Option<&mut Option<cef::Client>>,
+            _settings: Option<&mut cef::BrowserSettings>,
+            _extra_info: Option<&mut Option<cef::DictionaryValue>>,
+            _no_javascript_access: Option<&mut i32>,
+        ) -> i32 {
+            if self.lifetime.tracker.hide_popups {
+                let Some(info) = window_info else { return 1; };
+                info.hidden = 1;
+            }
+            0
+        }
+
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             let Some(browser) = browser else { return; };
             let tracker = &self.lifetime.tracker;

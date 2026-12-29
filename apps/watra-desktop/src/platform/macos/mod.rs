@@ -4,6 +4,7 @@ pub(crate) mod cef_application;
 pub(crate) mod cef_pump;
 mod content_blocking;
 pub(crate) mod context_menu;
+mod fixture;
 mod media_playback;
 pub(crate) mod native_find;
 pub(crate) mod native_overlay;

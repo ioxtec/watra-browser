@@ -1,10 +1,10 @@
 # Watra roadmap
 
-[Next milestones](#next-milestones) · [Browser guide](README.md) · [Release history](https://github.com/ioxtec/watra-browser/releases)
+[Next milestones](#next-milestones) · [Browser guide](GUIDE.md) · [Release history](https://github.com/ioxtec/watra-browser/releases)
 
 Watra lets people stay signed in to the same site with a different account in each Space. The goal for 1.0 is a dependable everyday browser on Apple silicon Macs.
 
-Checked items describe what is implemented in the tagged source. Future versions are proposed targets. An open item can include work that still needs integration or verification.
+Checked items describe what is implemented in the tagged source or verified on the current branch. Future versions are proposed targets. An open item can include work that still needs integration or verification.
 
 ## 0.2.0 — Spaces and everyday browsing
 
@@ -43,10 +43,11 @@ Checked items describe what is implemented in the tagged source. Future versions
 
 ### 0.2.3 — Recovery and upgrade checks
 
-- [ ] Integrate the Origin Private File System (OPFS) tests. Check interrupted writes, lock recovery and isolation when two Spaces use the same site.
-- [ ] Run the full recovery suite without stealing focus. Verify that a damaged profile cannot overwrite the last usable session.
-- [ ] Verify a clean install and a Sparkle upgrade from a previous build on Apple silicon. Check signatures, version reporting, saved tabs and both accounts after relaunch.
-- [ ] Finish the illustrated README and move detailed shortcuts and setup instructions into the guide.
+- [x] Integrate the Origin Private File System (OPFS) tests. Check interrupted writes, lock recovery and isolation when two Spaces use the same site.
+- [x] Run the full recovery suite without stealing focus. Verify that a damaged profile cannot overwrite the last usable session.
+- [x] Check the 0.2.2 installer and app with Gatekeeper. Verify the Sparkle feed and ZIP signatures with the keys from 0.2.0 and 0.2.1.
+- [ ] Verify a clean install and a Sparkle upgrade on Apple silicon. Check version reporting, saved tabs and both accounts after relaunch.
+- [x] Finish the illustrated README and move detailed shortcuts and setup instructions into the guide.
 
 ### 0.3.0 — Control over browsing data
 

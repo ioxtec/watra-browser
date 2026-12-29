@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from mmap import ACCESS_READ, mmap
 import os
+import plistlib
 from pathlib import Path
 from queue import Empty, Queue
 import signal
@@ -21,6 +22,7 @@ import time
 from uuid import uuid4
 
 
+FOREGROUND_EXIT = 86
 COOKIE_NAMES = {"watra_persistent", "watra_session"}
 SERVICE_WORKER = """
 self.addEventListener("activate", event => event.waitUntil(self.clients.claim()));
@@ -30,6 +32,61 @@ self.addEventListener("fetch", event => {
     }
 });
 """
+
+
+def opfs_page(seed):
+    return """<!doctype html><title>OPFS recovery</title><script type="module">
+const seed = """ + json.dumps(seed) + """;
+let report;
+try {
+    const root = await navigator.storage.getDirectory();
+    const name = "marker.txt";
+    async function read() {
+        try {
+            const file = await root.getFileHandle(name);
+            return await (await file.getFile()).text();
+        } catch (error) {
+            if (error.name === "NotFoundError") return "missing";
+            throw error;
+        }
+    }
+    const before = await read();
+    if (seed === "delete") {
+        await root.removeEntry(name);
+    } else if (seed !== null) {
+        const file = await root.getFileHandle(name, {create: true});
+        const live = seed.startsWith("live-");
+        const writer = await file.createWritable(live ? {mode: "exclusive"} : {});
+        await writer.write(seed);
+        if (seed === "live-first") {
+            // Confirm the engine enforces exclusivity before testing the other Space.
+            try {
+                const duplicate = await file.createWritable({mode: "exclusive"});
+                await duplicate.abort();
+                throw new Error("Exclusive lock was ignored");
+            } catch (error) {
+                if (error.name !== "NoModificationAllowedError") throw error;
+            }
+        }
+        if (seed === "live-first" || seed.startsWith("live-survivor-")) {
+            const response = await fetch("/hold-write");
+            if (!response.ok) throw new Error("Write barrier timed out");
+        }
+        if (seed === "interrupt" || seed === "live-interrupt" || seed === "live-reload") {
+            // Keep the uncommitted write alive until the document is discarded.
+            window.pendingWriter = writer;
+        } else {
+            await writer.close();
+        }
+    }
+    report = before + "|" + await read();
+    if (window.pendingWriter) report += "|pending";
+} catch (error) {
+    report = "error|" + error.name;
+}
+await fetch("/report", {method: "POST", body: report});
+if (seed === "live-reload" && window.pendingWriter) location.reload();
+</script>"""
 
 
 def indexed_db_page(seed):
@@ -107,11 +164,14 @@ def expected_service_worker_report(before, after):
 @contextmanager
 def serve_fixture(*, storage="cookies"):
     storage_page = {
+        "opfs": opfs_page,
         "indexed-db": indexed_db_page,
         "service-worker": service_worker_page,
         "http-cache": http_cache_page,
     }.get(storage)
     state = {"seed": True if storage_page is None else None, "reports": Queue()}
+    if storage == "opfs":
+        state["release_writer"] = Event()
     if storage == "navigation":
         state.update(
             advance=Event(), advance_location=Event(), asset_requested=Event(), release_asset=Event(),
@@ -141,6 +201,11 @@ def serve_fixture(*, storage="cookies"):
             pass
 
         def do_GET(self):
+            if storage == "opfs" and self.path == "/hold-write":
+                state["reports"].put(b"writer-pending")
+                self.send_response(204 if state["release_writer"].wait(20) else 408)
+                self.end_headers()
+                return
             if storage == "split-view" and self.path in ("/seed", "/left", "/right", "/other"):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -315,7 +380,10 @@ window.addEventListener("load", () => {{
             self.send_header("Cache-Control", "no-store")
             if storage_page is not None:
                 self.end_headers()
-                self.wfile.write(storage_page(state["seed"]).encode())
+                seed = state["seed"]
+                if storage == "opfs" and seed == "live-reload":
+                    state["seed"] = "live-recovered"
+                self.wfile.write(storage_page(seed).encode())
                 return
             script = ""
             if state["seed"]:
@@ -401,6 +469,7 @@ def select_space(directory, space, active_tab_id=None):
 def run_app(executable, root, phase, *, arguments=(), **environment_overrides):
     environment = dict(os.environ, WATRA_DEV_PROFILE_DIR=str(root), TMPDIR=str(root))
     environment.update(environment_overrides)
+    environment["WATRA_BACKGROUND_FIXTURE"] = "1"
     # AppKit can prompt to reopen windows after repeated forced stops of the fixture.
     command = [
         executable, "-ApplePersistenceIgnoreState", "YES", "--watra-dev-profile",
@@ -408,13 +477,17 @@ def run_app(executable, root, phase, *, arguments=(), **environment_overrides):
     ]
     with (root / f"{phase}.log").open("w+") as log:
         with subprocess.Popen(
-            command, env=environment, stdout=log, stderr=log, start_new_session=True,
+            command, env=environment, stdin=subprocess.PIPE, stdout=log, stderr=log,
+            start_new_session=True,
         ) as process:
             try:
                 yield process
             except Exception:
                 log.seek(0)
                 print(log.read()[-3000:])
+                diagnostics = root / "Development/Logs/watra.log"
+                if diagnostics.is_file():
+                    print(diagnostics.read_text(errors="replace")[-2000:])
                 raise
             finally:
                 if process.poll() is None:
@@ -422,7 +495,9 @@ def run_app(executable, root, phase, *, arguments=(), **environment_overrides):
                         os.killpg(process.pid, signal.SIGKILL)
                     except ProcessLookupError:
                         pass
-                process.wait(timeout=10)
+                status = process.wait(timeout=10)
+                if status == FOREGROUND_EXIT:
+                    raise RuntimeError(f"{phase}: Watra became active or showed a window")
 
 
 def await_report(reports, process):
@@ -437,11 +512,13 @@ def await_report(reports, process):
     raise TimeoutError("Watra did not load the fixture within 15 seconds")
 
 
-def await_log_event(log, event, process):
+def await_log_event(log, event, process, *, offset=0):
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline and process.poll() is None:
         if log.is_file():
-            match = next((line for line in log.read_text().splitlines() if event in line), None)
+            with log.open() as stream:
+                stream.seek(offset)
+                match = next((line for line in stream if event in line), None)
             if match:
                 return match
         time.sleep(0.05)
@@ -929,19 +1006,23 @@ def exercise_history_titles(executable):
         print("Reloading one URL preserved both visit titles in the original Space and tab", flush=True)
 
 
-def only_renderer_child(process):
-    # The fixture opens a single page and disables Chromium's spare renderer.
+def renderer_children(process):
     listing = subprocess.run(
         ["/bin/ps", "-ax", "-o", "pid=,ppid=,pgid=,command="],
         capture_output=True, text=True, check=True,
     )
-    renderers = []
+    renderers = set()
     for line in listing.stdout.splitlines():
         fields = line.split(None, 3)
         if len(fields) == 4:
             pid, parent, group, command = fields
             if int(parent) == int(group) == process.pid and "--type=renderer" in command.split():
-                renderers.append(int(pid))
+                renderers.add(int(pid))
+    return renderers
+
+
+def only_renderer_child(process):
+    renderers = list(renderer_children(process))
     if len(renderers) != 1 or os.getpgid(renderers[0]) != process.pid:
         raise RuntimeError(f"Expected exactly one renderer in the fixture, found {len(renderers)}")
     return renderers[0]
@@ -994,6 +1075,186 @@ def exercise_renderer_crash(executable):
         print("A stopped renderer left Watra running, preserved both tabs, and kept cookies in the original Space", flush=True)
 
 
+def send_fixture_command(process, command):
+    if process.poll() is not None:
+        raise RuntimeError("The fixture exited before receiving the command")
+    process.stdin.write(command)
+    process.stdin.flush()
+
+
+def exercise_split_opfs(executable):
+    with (
+        TemporaryDirectory(prefix="watra-split-opfs-") as temporary,
+        serve_fixture(storage="opfs") as (url, state),
+    ):
+        root = Path(temporary).resolve()
+        directory = root / "Development"
+        profile, second = seed_session(directory, url)
+        session = json.loads(next(directory.glob("session-*.json")).read_text())
+        first = session["spaces"][0]
+        first["tabs"].append(dict(id=str(uuid4()), runtime_id=3, title="Right", url=url))
+        first["split_view"] = dict(left=1, right=3, left_share=50)
+        session["next_tab_id"] = 4
+        write_snapshot(directory, 2, session)
+
+        # Both panes race for the same lock. Keep the winner open until the
+        # other document has reported its attempt, regardless of load order.
+        state["seed"] = "live-first"
+        with run_app(executable, root, "split-writers") as process:
+            try:
+                reports = {await_report(state["reports"], process) for _ in range(2)}
+                if reports != {b"writer-pending", b"error|NoModificationAllowedError"}:
+                    raise RuntimeError(f"Unexpected split OPFS lock results: {reports!r}")
+            finally:
+                state["release_writer"].set()
+            committed = await_report(state["reports"], process)
+            if committed != b"missing|live-first":
+                raise RuntimeError(f"Unexpected split OPFS commit: {committed!r}")
+
+        state["seed"] = None
+        for space, count, expected in (
+            (second, 1, b"missing|missing"),
+            (profile.name, 2, b"live-first|live-first"),
+        ):
+            select_space(directory, space)
+            with run_app(executable, root, f"restore-{space}") as process:
+                for _ in range(count):
+                    actual = await_report(state["reports"], process)
+                    if actual != expected:
+                        raise RuntimeError(f"Unexpected split OPFS data: {actual!r}, expected {expected!r}")
+        print("Split panes shared one exclusive OPFS lock and kept the file in their Space", flush=True)
+
+
+def exercise_live_opfs(executable):
+    with (
+        TemporaryDirectory(prefix="watra-live-opfs-") as temporary,
+        serve_fixture(storage="opfs") as (url, state),
+    ):
+        root = Path(temporary).resolve()
+        directory = root / "Development"
+        first, second = seed_session(directory, url)
+
+        def expect(process, expected):
+            actual = await_report(state["reports"], process)
+            if actual != expected:
+                raise RuntimeError(f"Unexpected live OPFS report: {actual!r}, expected {expected!r}")
+
+        def switch_to(process, target):
+            # Send one toggle only. A delayed checkpoint must not switch us back.
+            send_fixture_command(process, b"N")
+            deadline = time.monotonic() + 4
+            while time.monotonic() < deadline:
+                latest = max(directory.glob("session-*.json"))
+                if json.loads(latest.read_text())["active_space_id"] == target:
+                    return
+                if process.poll() is not None:
+                    break
+                time.sleep(0.05)
+            raise RuntimeError("The live OPFS fixture did not switch to the target Space")
+
+        state["seed"] = "live-first"
+        with run_app(executable, root, "overlap") as process:
+            try:
+                expect(process, b"writer-pending")
+                state["seed"] = "live-second"
+                switch_to(process, second)
+                expect(process, b"missing|live-second")
+            finally:
+                state["release_writer"].set()
+            expect(process, b"missing|live-first")
+
+        def verify_files(phase, active, first_marker, second_marker):
+            # Leave the crash snapshot untouched so startup must restore the right Space.
+            state["seed"] = None
+            markers = {first.name: first_marker, second: second_marker}
+            other = first.name if active == second else second
+            with run_app(executable, root, f"restore-{phase}") as process:
+                expect(process, markers[active] + b"|" + markers[active])
+                switch_to(process, other)
+                expect(process, markers[other] + b"|" + markers[other])
+
+        verify_files("baseline", second, b"live-first", b"live-second")
+
+        def crash_during_writes(phase, source, target, original, other, update=None):
+            select_space(directory, source)
+            state["seed"] = "live-interrupt"
+            with run_app(executable, root, phase) as process:
+                expect(process, original + b"|" + original + b"|pending")
+                state["seed"] = update or "live-interrupt"
+                switch_to(process, target)
+                result = update.encode() if update else other + b"|pending"
+                expect(process, other + b"|" + result)
+            if process.returncode != -signal.SIGKILL:
+                raise RuntimeError(f"Watra exited before the forced stop during {phase}")
+
+        crash_during_writes("both-pending", first.name, second, b"live-first", b"live-second")
+        verify_files("both-pending", second, b"live-first", b"live-second")
+
+        # Reverse the roles to check that each Space can reacquire its lock after a crash.
+        crash_during_writes("commit-second", first.name, second, b"live-first", b"live-second", "live-new-b")
+        verify_files("commit-second", second, b"live-first", b"live-new-b")
+        crash_during_writes("commit-first", second, first.name, b"live-new-b", b"live-first", "live-new-a")
+        verify_files("commit-first", first.name, b"live-new-a", b"live-new-b")
+
+        def crash_renderer(phase, victim_tab, before_a, before_b, update, *, recovery=None):
+            select_space(directory, first.name)
+            state["release_writer"].clear()
+
+            def writer(tab, before):
+                if tab == victim_tab:
+                    return "live-interrupt", before + b"|" + before + b"|pending"
+                return update, b"writer-pending"
+
+            state["seed"], first_report = writer(1, before_a)
+            arguments = ("--disable-features=SpareRendererForSitePerProcess",)
+            with run_app(executable, root, phase, arguments=arguments) as process:
+                try:
+                    expect(process, first_report)
+                    first_pid = only_renderer_child(process)
+                    state["seed"], second_report = writer(2, before_b)
+                    switch_to(process, second)
+                    expect(process, second_report)
+                    children = renderer_children(process)
+                    if len(children) != 2 or first_pid not in children:
+                        raise RuntimeError("Could not identify both fixture renderers")
+                    second_pid, = children - {first_pid}
+                    victim = first_pid if victim_tab == 1 else second_pid
+                    if os.getpgid(victim) != process.pid:
+                        raise RuntimeError("Renderer is outside the fixture process group")
+                    log = directory / "Logs/watra.log"
+                    offset = log.stat().st_size if log.exists() else 0
+                    os.kill(victim, signal.SIGKILL)
+                    await_log_event(log, f"tab.renderer.stopped id={victim_tab}", process, offset=offset)
+                    if recovery:
+                        # Keep the surviving writer open until the reloaded page commits.
+                        state["seed"] = recovery
+                        if victim_tab == 1:
+                            switch_to(process, first.name)
+                        send_fixture_command(process, b"R")
+                        previous = before_a if victim_tab == 1 else before_b
+                        expect(process, previous + b"|" + recovery.encode())
+                finally:
+                    state["release_writer"].set()
+                original = before_b if victim_tab == 1 else before_a
+                expect(process, original + b"|" + update.encode())
+
+        crash_renderer("background-crash", 1, b"live-new-a", b"live-new-b", "live-survivor-b")
+        verify_files("background-crash", second, b"live-new-a", b"live-survivor-b")
+        crash_renderer("active-crash", 2, b"live-new-a", b"live-survivor-b", "live-survivor-a")
+        verify_files("active-crash", second, b"live-survivor-a", b"live-survivor-b")
+        crash_renderer(
+            "active-reload", 2, b"live-survivor-a", b"live-survivor-b",
+            "live-survivor-a2", recovery="live-recovered-b",
+        )
+        verify_files("active-reload", second, b"live-survivor-a2", b"live-recovered-b")
+        crash_renderer(
+            "background-reload", 1, b"live-survivor-a2", b"live-recovered-b",
+            "live-survivor-b2", recovery="live-recovered-a",
+        )
+        verify_files("background-reload", first.name, b"live-recovered-a", b"live-survivor-b2")
+        print("Spaces retained committed OPFS writes after browser and renderer stops", flush=True)
+
+
 def exercise_site_storage(executable, storage, expected_report):
     with (
         TemporaryDirectory(prefix=f"watra-{storage}-") as temporary,
@@ -1003,12 +1264,27 @@ def exercise_site_storage(executable, storage, expected_report):
         directory = root / "Development"
         first_cache, second_space = seed_session(directory, url)
         first_space = first_cache.name
-        for phase, space, seed, before, after in (
+        phases = [
             ("seed-first-space", first_space, "first", None, "first"),
             ("seed-second-space", second_space, "second", None, "second"),
             ("restore-first-space", first_space, None, "first", "first"),
             ("restore-second-space", second_space, None, "second", "second"),
-        ):
+        ]
+        if storage == "opfs":
+            phases.extend([
+                ("interrupt-first-write", first_space, "interrupt", "first", "first|pending"),
+                ("recover-first-file", first_space, None, "first", "first"),
+                ("check-second-after-interruption", second_space, None, "second", "second"),
+                ("rewrite-after-interruption", first_space, "updated", "first", "updated"),
+                ("check-second-after-rewrite", second_space, None, "second", "second"),
+                ("reload-during-write", first_space, "live-reload", "updated", "updated|pending"),
+                ("verify-reloaded-file", first_space, None, "live-recovered", "live-recovered"),
+                ("check-second-after-reload", second_space, None, "second", "second"),
+                ("delete-first-file", first_space, "delete", "live-recovered", "missing"),
+                ("verify-second-file", second_space, None, "second", "second"),
+                ("verify-first-file-absent", first_space, None, "missing", "missing"),
+            ])
+        for phase, space, seed, before, after in phases:
             select_space(directory, space)
             state["seed"] = seed
             state["reports"] = Queue()
@@ -1019,6 +1295,10 @@ def exercise_site_storage(executable, storage, expected_report):
                     raise RuntimeError(
                         f"Unexpected {storage} values during {phase}: {report!r}, expected {expected!r}"
                     )
+                if storage == "opfs" and seed == "live-reload":
+                    recovered = await_report(state["reports"], process)
+                    if recovered != b"updated|live-recovered":
+                        raise RuntimeError(f"Unexpected OPFS values after reload: {recovered!r}")
         print(f"Both spaces restored their own {storage} data for the same origin", flush=True)
 
 
@@ -1140,11 +1420,15 @@ def exercise_tab_scroll(executable):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("bundle", type=Path, help="debug Watra .app built by script/build_and_run.sh --build-only")
+    parser.add_argument("bundle", type=Path, help="debug Watra .app built by script/build_and_run.sh --build-fixture")
     parser.add_argument("--delay", type=float, action="append", help="seconds after the page sets cookies (default: 2, 8, and 20)")
     parser.add_argument("--cookies-only", action="store_true", help="record localStorage recovery without requiring it")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--all", action="store_true", help="run cookie recovery and every additional check")
+    mode.add_argument("--all", action="store_true", help="run cookie recovery and all checks except --live-opfs")
+    mode.add_argument(
+        "--live-opfs", dest="check", action="store_const", const=exercise_live_opfs,
+        help="switch Spaces during an OPFS write (excluded from --all)",
+    )
     checks = [
         ("--invalid-snapshots", "check rejection and repair of a damaged development session", exercise_invalid_snapshots),
         ("--duplicate-tab", "check recovery from equivalent tab UUIDs across Spaces", exercise_duplicate_tab),
@@ -1157,12 +1441,19 @@ def main():
         ("--checkpoint-retry", "check recovery after a failed automatic save", exercise_checkpoint_retry),
         ("--history-titles", "check that reloading a URL keeps both history titles", exercise_history_titles),
         ("--renderer-crash", "check recovery after stopping the selected page renderer", exercise_renderer_crash),
+        ("--split-opfs", "check exclusive OPFS writes across split panes", exercise_split_opfs),
         ("--split-view", "check Split View restores both panes within their original Space", exercise_split_view),
         ("--tab-scroll", "check tab scroll recovery and isolation across two spaces", exercise_tab_scroll),
         (
             "--http-cache", "check HTTP cache recovery and isolation across two spaces",
             lambda executable: exercise_site_storage(
                 executable, "http-cache", lambda _before, after: after,
+            ),
+        ),
+        (
+            "--opfs", "check OPFS recovery and isolation across two spaces",
+            lambda executable: exercise_site_storage(
+                executable, "opfs", lambda before, after: f"{before or 'missing'}|{after}",
             ),
         ),
         (
@@ -1188,6 +1479,14 @@ def main():
     with executable.open("rb") as binary, mmap(binary.fileno(), 0, access=ACCESS_READ) as contents:
         if contents.find(b"WATRA_DEV_PROFILE_DIR must be an absolute path") < 0:
             parser.error("The bundle does not support isolated development profiles. Rebuild the debug bundle.")
+        if any(contents.find(marker) < 0 for marker in (
+            b"Cannot prohibit fixture activation before GPUI launch",
+            b"Background fixture lost isolation from the desktop",
+        )):
+            parser.error("The bundle lacks background fixture support. Rebuild the debug bundle.")
+    plist = executable.parents[1] / "Info.plist"
+    if not plist.is_file() or plistlib.loads(plist.read_bytes()).get("LSBackgroundOnly") is not True:
+        parser.error("Use the background-only test bundle built with --build-fixture.")
     if args.check is not None:
         args.check(executable)
         return
