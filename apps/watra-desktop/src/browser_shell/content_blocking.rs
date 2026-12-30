@@ -88,6 +88,11 @@ pub(super) fn address_control(
     )
 }
 
+enum ShieldAction {
+    Reset,
+    Toggle,
+}
+
 fn show_blocked_requests(
     shell: &mut BrowserShell,
     event: &MouseDownEvent,
@@ -100,9 +105,22 @@ fn show_blocked_requests(
     };
     let space = shell.space_id.clone();
     let counts = shell.renderer.blocked_requests(&space, &site);
-    let mut entries = vec![Entry::Disabled {
-        title: format!("{} · {site}", shell.localization.text("ad-block-summary")),
-    }];
+    let total = counts
+        .iter()
+        .fold(0u64, |sum, (_, count)| sum.saturating_add(*count));
+    let mut entries = vec![
+        Entry::Action {
+            title: shell.localization.text("ad-block-toggle"),
+            checked: !shell.ad_block_exceptions.contains(&site),
+            action: ShieldAction::Toggle,
+        },
+        Entry::Disabled {
+            title: format!(
+                "{} · {site} · {total}",
+                shell.localization.text("ad-block-summary")
+            ),
+        },
+    ];
     if counts.is_empty() {
         entries.push(Entry::Disabled {
             title: shell.localization.text("ad-block-empty"),
@@ -114,15 +132,21 @@ fn show_blocked_requests(
         entries.push(Entry::Action {
             title: shell.localization.text("ad-block-reset"),
             checked: false,
-            action: (),
+            action: ShieldAction::Reset,
         });
     }
     let entity = cx.weak_entity();
     let mut app = cx.to_async();
-    context_menu::show(window, event.position, entries, cx, move |()| {
-        let _ = entity.update(&mut app, |shell, _| {
+    context_menu::show(window, event.position, entries, cx, move |action| {
+        let _ = entity.update(&mut app, |shell, cx| {
             if shell.space_id == space && shell.ad_block_host().as_deref() == Some(&site) {
-                shell.renderer.reset_blocked_requests(&space, &site);
+                match action {
+                    ShieldAction::Reset => shell.renderer.reset_blocked_requests(&space, &site),
+                    ShieldAction::Toggle => {
+                        shell.toggle_site_ad_blocking(&space, &site);
+                        cx.notify();
+                    }
+                }
             }
         });
     });

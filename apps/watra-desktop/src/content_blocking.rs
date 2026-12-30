@@ -44,7 +44,12 @@ impl BlockedRequests {
         self.0
             .iter()
             .find(|(key, _)| key == site)
-            .map(|(_, counts)| counts.iter().map(|(&host, &count)| (host, count)).collect())
+            .map(|(_, counts)| {
+                let mut rows: Vec<_> = counts.iter().map(|(&host, &count)| (host, count)).collect();
+                // Stable sorting preserves alphabetical order for equal counts.
+                rows.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
+                rows
+            })
             .unwrap_or_default()
     }
 
@@ -69,6 +74,18 @@ mod tests {
         first.reset("a.test");
         assert!(first.counts("a.test").is_empty());
         assert_eq!(first.counts("b.test"), [(AD_HOSTS[1], 1)]);
+    }
+
+    #[test]
+    fn most_frequent_destinations_come_first_with_alphabetical_ties() {
+        let mut stats = BlockedRequests::default();
+        for index in [1, 2, 0, 2] {
+            stats.record("site.test", AD_HOSTS[index]);
+        }
+        assert_eq!(
+            stats.counts("site.test"),
+            [(AD_HOSTS[2], 2), (AD_HOSTS[0], 1), (AD_HOSTS[1], 1)]
+        );
     }
 
     #[test]
