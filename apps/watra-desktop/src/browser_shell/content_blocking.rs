@@ -3,7 +3,11 @@ use super::{
     chrome::{self, Icon, Tooltip},
 };
 use crate::platform::macos::context_menu::{self, Entry};
-use crate::{address_layout::HorizontalBounds, content_blocking::web_host, diagnostics};
+use crate::{
+    address_layout::HorizontalBounds,
+    content_blocking::{SiteExceptions, web_host},
+    diagnostics,
+};
 use gpui::{prelude::*, *};
 use url::Url;
 
@@ -22,7 +26,13 @@ impl BrowserShell {
         if !exceptions.remove(host) {
             exceptions.insert(host.to_owned());
         }
-        if let Some(store) = &self.session_store {
+        self.apply_exceptions(exceptions, true);
+    }
+
+    fn apply_exceptions(&mut self, exceptions: SiteExceptions, reload: bool) {
+        if !self.is_private()
+            && let Some(store) = &self.session_store
+        {
             let mut session = self.saved_session();
             session.active_space_mut().ad_block_exceptions = exceptions.clone();
             if let Err(error) = store.write_now(|store| store.save(session)) {
@@ -35,9 +45,12 @@ impl BrowserShell {
         if self.session_save_error == Some("ad-block-save-failed") {
             self.session_save_error = None;
         }
-        self.renderer.set_ad_block_exceptions(space_id, &exceptions);
+        self.renderer
+            .set_ad_block_exceptions(&self.space_id, &exceptions);
         self.ad_block_exceptions = exceptions;
-        self.reload_page();
+        if reload {
+            self.reload_page();
+        }
     }
 }
 
@@ -91,6 +104,18 @@ pub(super) fn address_control(
 enum ShieldAction {
     Reset,
     Toggle,
+    RemoveException(String),
+}
+
+fn exception_entries(exceptions: &SiteExceptions) -> Vec<Entry<ShieldAction>> {
+    exceptions
+        .iter()
+        .map(|host| Entry::Action {
+            title: host.clone(),
+            checked: false,
+            action: ShieldAction::RemoveException(host.clone()),
+        })
+        .collect()
 }
 
 fn show_blocked_requests(
@@ -135,6 +160,12 @@ fn show_blocked_requests(
             action: ShieldAction::Reset,
         });
     }
+    if !shell.ad_block_exceptions.is_empty() {
+        entries.push(Entry::Submenu {
+            title: shell.localization.text("ad-block-remove-exception"),
+            entries: exception_entries(&shell.ad_block_exceptions),
+        });
+    }
     let entity = cx.weak_entity();
     let mut app = cx.to_async();
     context_menu::show(window, event.position, entries, cx, move |action| {
@@ -142,6 +173,13 @@ fn show_blocked_requests(
             if shell.space_id == space && shell.ad_block_host().as_deref() == Some(&site) {
                 match action {
                     ShieldAction::Reset => shell.renderer.reset_blocked_requests(&space, &site),
+                    ShieldAction::RemoveException(host) => {
+                        let mut exceptions = shell.ad_block_exceptions.clone();
+                        if exceptions.remove(&host) {
+                            shell.apply_exceptions(exceptions, host == site);
+                            cx.notify();
+                        }
+                    }
                     ShieldAction::Toggle => {
                         shell.toggle_site_ad_blocking(&space, &site);
                         cx.notify();
@@ -150,4 +188,30 @@ fn show_blocked_requests(
             }
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Entry, ShieldAction, SiteExceptions, exception_entries};
+
+    #[test]
+    fn exception_menu_pairs_sorted_titles_with_their_own_hosts() {
+        let exceptions = SiteExceptions::from(["z.test".to_owned(), "a.test".to_owned()]);
+        let entries = exception_entries(&exceptions);
+        let mut hosts = Vec::new();
+        for entry in entries {
+            let Entry::Action {
+                title,
+                action: ShieldAction::RemoveException(host),
+                ..
+            } = entry
+            else {
+                panic!("Expected a removal action");
+            };
+            assert_eq!(title, host);
+            hosts.push(host);
+        }
+        assert_eq!(hosts, ["a.test", "z.test"]);
+        assert!(exception_entries(&SiteExceptions::new()).is_empty());
+    }
 }

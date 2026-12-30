@@ -106,7 +106,7 @@ Choose **Clear…**, select the last hour, 24 hours, 7 days or all time, then co
 
 ## Blocked requests
 
-Right-click the shield in the address bar to see blocked destinations and request counts for the current site in this Space. The menu shows the total and lists the most frequently blocked destinations first. Use the checked menu item or left-click the shield to toggle filtering and reload. Counts span tabs and reloads for the same host. Each Space keeps up to 64 recently blocked sites in memory. Counts disappear on exit and can be reset for a site from the same menu.
+Right-click the shield in the address bar to see blocked destinations and request counts for the current site in this Space. The menu shows the total and lists the most frequently blocked destinations first. Use the checked menu item or left-click the shield to toggle filtering and reload. When exceptions exist, choose **Remove exception in this Space** and a domain to restore filtering. Only the current site reloads if it matches the selected domain. Counts span tabs and reloads for the same host. Each Space keeps up to 64 recently blocked sites in memory. Counts disappear on exit and can be reset for a site from the same menu.
 
 ## Site data
 

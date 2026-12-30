@@ -305,6 +305,7 @@ settings-page-darkening-remove = Usuń wyjątek
 ad-block-enable-site = Zablokuj reklamy tej witryny w tej Przestrzeni i odśwież stronę
 ad-block-disable-site = Zezwól na reklamy tej witryny w tej Przestrzeni i odśwież stronę
 ad-block-hint = Kliknij prawym przyciskiem, aby zobaczyć zablokowane żądania
+ad-block-remove-exception = Usuń wyjątek w tej przestrzeni
 ad-block-toggle = Blokuj reklamy w tej witrynie
 ad-block-summary = Zablokowane w tej przestrzeni
 ad-block-empty = Brak zablokowanych żądań

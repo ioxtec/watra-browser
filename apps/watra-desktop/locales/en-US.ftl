@@ -305,6 +305,7 @@ settings-page-darkening-remove = Remove exception
 ad-block-enable-site = Block ads on this site in this Space and reload
 ad-block-disable-site = Allow ads on this site in this Space and reload
 ad-block-hint = Right-click to see blocked requests
+ad-block-remove-exception = Remove exception in this Space
 ad-block-toggle = Block ads on this site
 ad-block-summary = Blocked in this Space
 ad-block-empty = No blocked requests

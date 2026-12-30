@@ -96,6 +96,10 @@ Use patch releases for fixes and small features (0.7.1, 0.7.2). Reserve minor re
 
 - [x] Show the total, rank blocked domains by request count and toggle site filtering from the shield menu.
 
+### 0.7.3 — Site exceptions
+
+- [x] List and remove individual ad blocking exceptions for the active Space from the shield menu.
+
 ### 0.8.0 — Content blocking and engine maintenance
 
 - [ ] Expand blocking beyond the built-in hosts. Test new rules with per-site exceptions in separate Spaces.
