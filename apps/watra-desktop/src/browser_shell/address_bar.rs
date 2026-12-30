@@ -13,15 +13,15 @@ pub(super) fn render(
     bounds: HorizontalBounds,
     cx: &mut Context<BrowserShell>,
 ) -> impl IntoElement {
-    let palette = shell.chrome();
+    let palette = shell.toolbar_palette();
     let blank = shell.address_editor_url.is_empty();
     let insecure = shell.address_editor_url.starts_with("http://");
     let (icon, icon_color) = if blank {
         (Icon::Search, palette.dim)
     } else if insecure {
-        (Icon::Insecure, shell.chrome_accent())
+        (Icon::Insecure, palette.warning)
     } else {
-        (Icon::Site, shell.chrome_accent())
+        (Icon::Site, palette.dim)
     };
     let title = if blank {
         shell.localization.text("address-placeholder")
@@ -55,8 +55,8 @@ pub(super) fn render(
         }))
         .rounded(px(7.))
         .border_1()
-        .border_color(chrome::tint(shell.chrome_accent(), 0.20 + hover * 0.2))
-        .bg(chrome::tint(palette.background, 0.76 + hover * 0.16))
+        .border_color(chrome::tint(palette.overlay, hover * 0.055))
+        .bg(chrome::tint(palette.overlay, hover * 0.07))
         .flex()
         .items_center()
         .cursor_pointer()

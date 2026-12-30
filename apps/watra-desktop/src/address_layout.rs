@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 /// Shared window geometry for GPUI, the AppKit editor and the native CEF view.
-pub(crate) const TOOLBAR_HEIGHT: f32 = 54.;
+pub(crate) const TOOLBAR_HEIGHT: f32 = 48.;
+pub(crate) const TOOLBAR_INSET: f32 = PAGE_INSET + PAGE_FRAME;
 pub(crate) const TAB_STRIP_HEIGHT: f32 = 39.;
 pub(crate) const BOOKMARK_BAR_HEIGHT: f32 = 32.;
 
@@ -16,7 +17,7 @@ pub(crate) fn page_top(top_tabs: bool, bookmark_bar: bool) -> f32 {
 }
 
 pub(crate) const BAR_HEIGHT: f32 = 30.;
-pub(crate) const TOOLBAR_CENTER_Y: f32 = TOOLBAR_HEIGHT / 2.;
+pub(crate) const TOOLBAR_CENTER_Y: f32 = (TOOLBAR_HEIGHT + TOOLBAR_INSET) / 2.;
 pub(crate) const BAR_TOP: f32 = TOOLBAR_CENTER_Y - BAR_HEIGHT / 2.;
 pub(crate) const TRAFFIC_LIGHT_LEFT: f32 = 13.;
 pub(crate) const TRAFFIC_LIGHT_TOP: f32 = TOOLBAR_CENTER_Y - 7.;
@@ -24,7 +25,7 @@ pub(crate) const ADDRESS_ICON_INSET: f32 = 13.;
 pub(crate) const ADDRESS_TEXT_INSET: f32 = 34.;
 pub(crate) const ADDRESS_FONT_SIZE: f32 = 13.;
 pub(crate) const ADDRESS_RESULT_STEP: f32 = 39.;
-pub(crate) const PAGE_INSET: f32 = 8.;
+pub(crate) const PAGE_INSET: f32 = 4.;
 pub(crate) const PAGE_RADIUS: f32 = 13.;
 pub(crate) const PAGE_FRAME: f32 = 2.;
 pub(crate) const TOGGLE_LEFT: f32 = 87.;
@@ -122,8 +123,8 @@ impl ChromeLayout {
         options: ToolbarLayout,
     ) -> Self {
         let page = page_bounds(viewport_width, sidebar_width);
-        let navigation_start = (page.left + PAGE_INSET).max(NAV_MIN_LEFT);
-        let menu_left = viewport_width - PAGE_INSET - PAGE_INSET - CONTROL_SIZE;
+        let navigation_start = (page.left + 8.).max(NAV_MIN_LEFT);
+        let menu_left = viewport_width - PAGE_INSET - 8. - CONTROL_SIZE;
         let settings_left = menu_left - CONTROL_STEP;
         let terminal_left = (!options.hide_terminal).then_some(settings_left - CONTROL_STEP);
         let right_controls_start = terminal_left.unwrap_or(settings_left);
@@ -132,26 +133,17 @@ impl ChromeLayout {
         let trailing_start = space_switcher_left.unwrap_or(right_controls_start);
         let navigation_width = options.navigation_width();
         let leading_navigation = navigation_width.filter(|_| !options.navigation_on_right);
-        // Left-aligned addresses start at the page edge whenever the sidebar can hold navigation.
-        let leading_start = if options.address_alignment == AddressAlignment::Left {
-            NAV_MIN_LEFT
-        } else {
-            navigation_start
-        };
         let trailing_navigation = navigation_width
             .filter(|_| options.navigation_on_right)
             .map(|width| trailing_start - TOOLBAR_SECTION_GAP - width);
-        let address_start = if options.address_alignment == AddressAlignment::Left {
-            page.left.max(NAV_MIN_LEFT)
-        } else {
-            navigation_start
-        };
-        let min_left = address_start
-            .max(leading_navigation.map_or(0., |width| leading_start + width + NAV_LEADING_GAP));
+        let min_left =
+            navigation_start + leading_navigation.map_or(0., |width| width + NAV_LEADING_GAP);
         let max_right = trailing_navigation.unwrap_or(trailing_start) - TOOLBAR_SECTION_GAP;
-        let width = (page.width * 0.54)
-            .clamp(240., 520.)
-            .min((max_right - min_left).max(1.));
+        let available = (max_right - min_left).max(1.);
+        let width = match options.address_alignment {
+            AddressAlignment::Left => available,
+            _ => (page.width * 0.54).clamp(240., 520.).min(available),
+        };
         let max_left = (max_right - width).max(min_left);
         let left = match options.address_alignment {
             AddressAlignment::Left => min_left,
@@ -164,7 +156,7 @@ impl ChromeLayout {
         let bar = HorizontalBounds { left, width };
         Self {
             navigation_left: leading_navigation
-                .map(|_| leading_start)
+                .map(|_| navigation_start)
                 .or(trailing_navigation),
             terminal_left,
             settings_left,
@@ -214,10 +206,10 @@ mod tests {
 
     #[test]
     fn page_top_stacks_the_visible_tab_and_bookmark_bars() {
-        assert_eq!(page_top(false, false), 54.);
-        assert_eq!(page_top(true, false), 93.);
-        assert_eq!(page_top(false, true), 86.);
-        assert_eq!(page_top(true, true), 125.);
+        assert_eq!(page_top(false, false), 48.);
+        assert_eq!(page_top(true, false), 87.);
+        assert_eq!(page_top(false, true), 80.);
+        assert_eq!(page_top(true, true), 119.);
     }
 
     #[test]
@@ -296,7 +288,7 @@ mod tests {
         let right = layout(AddressAlignment::Right);
         assert!(left.bar.left < center.bar.left);
         assert!(center.bar.left < right.bar.left);
-        assert_eq!(left.bar.width, center.bar.width);
+        assert!(left.bar.width > center.bar.width);
         assert_eq!(right.bar.width, center.bar.width);
         assert_eq!(left.editor(1., 0).horizontal.left, left.bar.left);
         assert_eq!(right.editor(1., 0).horizontal.right(), right.bar.right());
@@ -352,12 +344,12 @@ mod tests {
     }
 
     #[test]
-    fn left_aligned_address_lines_up_with_the_page_when_navigation_fits_in_the_sidebar() {
+    fn left_aligned_address_keeps_navigation_inside_the_page() {
         let options = ToolbarLayout::preferred();
         let sidebar = 240.;
         let viewport = 1100.;
         let layout = ChromeLayout::new(viewport, sidebar, false, options);
-        assert_eq!(layout.bar.left, page_bounds(viewport, sidebar).left);
+        assert!(layout.navigation_left.unwrap() >= page_bounds(viewport, sidebar).left);
         assert!(layout.navigation_left.unwrap() + 3. * CONTROL_STEP < layout.bar.left);
 
         let collapsed = ChromeLayout::new(viewport, 0., true, options);

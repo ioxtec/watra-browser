@@ -23,6 +23,27 @@ pub(crate) fn web_host(url: &Url) -> Option<&str> {
 const MAX_SITES: usize = 64;
 type Counts = BTreeMap<&'static str, u64>;
 
+pub(crate) type RankedCounts = Vec<(&'static str, u64)>;
+
+#[derive(Default)]
+pub(crate) struct BlockingSummary {
+    pub(crate) site: RankedCounts,
+    pub(crate) space: RankedCounts,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ResetScope {
+    Site,
+    Space,
+}
+
+fn ranked(counts: &Counts) -> RankedCounts {
+    let mut rows: Vec<_> = counts.iter().map(|(&host, &count)| (host, count)).collect();
+    // Stable sorting preserves alphabetical order for equal counts.
+    rows.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
+    rows
+}
+
 #[derive(Default)]
 pub(crate) struct BlockedRequests(VecDeque<(String, Counts)>);
 
@@ -40,21 +61,34 @@ impl BlockedRequests {
         self.0.truncate(MAX_SITES);
     }
 
-    pub(crate) fn counts(&self, site: &str) -> Vec<(&'static str, u64)> {
+    fn counts(&self, site: &str) -> RankedCounts {
         self.0
             .iter()
             .find(|(key, _)| key == site)
-            .map(|(_, counts)| {
-                let mut rows: Vec<_> = counts.iter().map(|(&host, &count)| (host, count)).collect();
-                // Stable sorting preserves alphabetical order for equal counts.
-                rows.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
-                rows
-            })
+            .map(|(_, counts)| ranked(counts))
             .unwrap_or_default()
     }
 
-    pub(crate) fn reset(&mut self, site: &str) {
-        self.0.retain(|(key, _)| key != site);
+    pub(crate) fn summary(&self, site: &str) -> BlockingSummary {
+        // Aggregate only on menu open so eviction and site resets leave no residual totals.
+        let mut totals = Counts::new();
+        for (_, counts) in &self.0 {
+            for (&host, &count) in counts {
+                let total = totals.entry(host).or_default();
+                *total = total.saturating_add(count);
+            }
+        }
+        BlockingSummary {
+            site: self.counts(site),
+            space: ranked(&totals),
+        }
+    }
+
+    pub(crate) fn reset(&mut self, site: &str, scope: ResetScope) {
+        match scope {
+            ResetScope::Site => self.0.retain(|(key, _)| key != site),
+            ResetScope::Space => self.0.clear(),
+        }
     }
 }
 
@@ -71,9 +105,25 @@ mod tests {
         first.record("a.test", AD_HOSTS[0]);
         assert_eq!(first.counts("a.test"), [(AD_HOSTS[0], 2)]);
         assert!(other.counts("a.test").is_empty());
-        first.reset("a.test");
+        first.reset("a.test", ResetScope::Site);
         assert!(first.counts("a.test").is_empty());
         assert_eq!(first.counts("b.test"), [(AD_HOSTS[1], 1)]);
+    }
+
+    #[test]
+    fn space_summary_merges_destinations_and_tracks_both_reset_scopes() {
+        let mut stats = BlockedRequests::default();
+        stats.record("a.test", AD_HOSTS[1]);
+        stats.record("b.test", AD_HOSTS[0]);
+        stats.record("b.test", AD_HOSTS[1]);
+        let summary = stats.summary("a.test");
+        assert_eq!(summary.site, [(AD_HOSTS[1], 1)]);
+        assert_eq!(summary.space, [(AD_HOSTS[1], 2), (AD_HOSTS[0], 1)]);
+        stats.reset("b.test", ResetScope::Site);
+        assert_eq!(stats.summary("b.test").space, summary.site);
+        stats.reset("b.test", ResetScope::Space);
+        assert!(stats.summary("a.test").space.is_empty());
+        assert!(stats.counts("a.test").is_empty());
     }
 
     #[test]

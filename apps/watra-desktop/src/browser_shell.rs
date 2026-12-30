@@ -2070,6 +2070,16 @@ impl BrowserShell {
         self.chrome_tone.palette()
     }
 
+    fn toolbar_palette(&self) -> ChromePalette {
+        if self.address_editor_url.is_empty() {
+            return ChromePalette::for_page(self.appearance.background());
+        }
+        self.renderer
+            .toolbar_color(self.active_tab)
+            .map(ChromePalette::for_page)
+            .unwrap_or_else(|| self.chrome())
+    }
+
     fn chrome_background(&self) -> u32 {
         match self.chrome_tone {
             ChromeTone::Light => self.appearance.light_background(),
@@ -2236,7 +2246,7 @@ impl BrowserShell {
     }
 
     pub(crate) fn poll_media(&mut self) -> bool {
-        self.renderer.poll_media(&self.space_id) && self.sidebar_open && !self.focus_mode
+        self.renderer.poll_media(&self.space_id) && !self.focus_mode
     }
 
     pub(crate) fn poll_native_surfaces(&mut self, window: &Window) -> bool {
@@ -2320,7 +2330,7 @@ impl Render for BrowserShell {
                 window.child(toolbar::render_focus(self, cx))
             })
             .when(!self.focus_mode, |window| {
-                window.child(toolbar::render(self, layout, cx))
+                window.child(toolbar::render(self, layout, sidebar_width, cx))
             })
             .when(self.show_top_tabs(), |window| {
                 window.child(tab_strip::render(self, cx))

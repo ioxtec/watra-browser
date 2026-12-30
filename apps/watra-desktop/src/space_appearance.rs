@@ -130,7 +130,7 @@ impl RgbColor {
 
 pub(crate) const DARK_CHROME_DIM: u32 = 0xa09aa2;
 
-fn contrast_ratio(first: u32, second: u32) -> f64 {
+pub(crate) fn contrast_ratio(first: u32, second: u32) -> f64 {
     let first = luminance(first);
     let second = luminance(second);
     (first.max(second) + 0.05) / (first.min(second) + 0.05)

@@ -59,6 +59,40 @@ pub(crate) struct ChromePalette {
     pub(crate) warning: u32,
 }
 
+impl ChromePalette {
+    pub(crate) fn for_page(background: u32) -> Self {
+        use crate::space_appearance::contrast_ratio;
+        let (tone, ink) = if contrast_ratio(0, background) >= contrast_ratio(0xffffff, background) {
+            (ChromeTone::Light, 0)
+        } else {
+            (ChromeTone::Dark, 0xffffff)
+        };
+        let mut palette = tone.palette();
+        palette.background = background;
+        for color in [
+            &mut palette.text,
+            &mut palette.muted,
+            &mut palette.dim,
+            &mut palette.warning,
+        ] {
+            if contrast_ratio(*color, background) < 4.5 {
+                *color = ink;
+            }
+        }
+        palette
+    }
+}
+
+#[test]
+fn toolbar_ink_contrasts_with_page_headers() {
+    for bg in [0x000000, 0xf5f5f7, 0x787878, 0x18436a, 0xffcb00, 0xd02261] {
+        let palette = ChromePalette::for_page(bg);
+        for ink in [palette.text, palette.muted, palette.dim, palette.warning] {
+            assert!(crate::space_appearance::contrast_ratio(ink, bg) >= 4.5);
+        }
+    }
+}
+
 impl ChromeTone {
     pub(crate) fn palette(self) -> ChromePalette {
         match self {

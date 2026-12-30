@@ -29,6 +29,10 @@ The second window holds one live tab. Its title shows the site origin and Space.
 
 **Command-Shift-W** closes the front window. While a second window is open, closing the main window hides it until the second window closes. **Command-Q** quits Watra. Regular Spaces restore both window frames and the detached tab after a restart. Private tabs stay out of session snapshots.
 
+## Adaptive toolbar
+
+The toolbar follows the dominant CSS background at the top of the active web page. Hover over the toolbar to reveal the address field. Press Cmd-S to collapse the sidebar and extend the same background behind the window controls. Images, video and gradients may differ from their underlying CSS color.
+
 ## Tabs and shortcuts
 
 Pinned tabs appear as favicon tiles at the top of the sidebar and survive restarts. Use **Command-Shift-D** to pin or unpin the active tab, or right-click a tile to unpin it. When the active pinned tab is away from its original address, its tile shows a return arrow. Click the arrow or press **Command-Option-R** to return. Entering an address outside a pinned tab's host opens a regular tab instead of replacing the pinned shortcut. Settings provide sections for tabs, spaces, privacy, shortcuts, and application details; the browser uses the system language when a translation is available and falls back to English.
@@ -106,7 +110,7 @@ Choose **Clear…**, select the last hour, 24 hours, 7 days or all time, then co
 
 ## Blocked requests
 
-Right-click the shield in the address bar to see blocked destinations and request counts for the current site in this Space. The menu shows the total and lists the most frequently blocked destinations first. Use the checked menu item or left-click the shield to toggle filtering and reload. When exceptions exist, choose **Remove exception in this Space** and a domain to restore filtering. Only the current site reloads if it matches the selected domain. Counts span tabs and reloads for the same host. Each Space keeps up to 64 recently blocked sites in memory. Counts disappear on exit and can be reset for a site from the same menu.
+Right-click the shield in the address bar to see blocked destinations and request counts for the current site in this Space. The menu shows the total and lists the most frequently blocked destinations first. Use the checked menu item or left-click the shield to toggle filtering and reload. When exceptions exist, choose **Remove exception in this Space** and a domain to restore filtering. Only the current site reloads if it matches the selected domain. Counts span tabs and reloads for the same host. Each Space keeps up to 64 recently blocked sites in memory. Choose **Entire Space** to see totals across these sites. Counts disappear on exit. Reset counts for a site or the entire Space without changing filtering exceptions.
 
 ## Site data
 

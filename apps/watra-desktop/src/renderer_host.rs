@@ -168,11 +168,18 @@ pub(crate) trait RendererHost {
         localization: &crate::localization::Localization,
     ) -> bool;
     fn poll_downloads(&mut self, window: &Window) -> bool;
-    fn blocked_requests(&self, space: &str, site: &str) -> Vec<(&'static str, u64)>;
-    fn reset_blocked_requests(&self, space: &str, site: &str);
+    fn blocked_requests(&self, space: &str, site: &str)
+    -> crate::content_blocking::BlockingSummary;
+    fn reset_blocked_requests(
+        &self,
+        space: &str,
+        site: &str,
+        scope: crate::content_blocking::ResetScope,
+    );
     fn set_ad_block_exceptions(&mut self, space_id: &str, exceptions: &SiteExceptions);
     fn pdf_position(&self, tab_id: u64, url: &str, saved: Option<NonZeroU32>)
     -> Option<NonZeroU32>;
+    fn toolbar_color(&self, tab_id: u64) -> Option<u32>;
     fn article_progress(&self, space: &str) -> Vec<(u64, u8)>;
     fn pdf_cards(&self, space: &str) -> Vec<(u64, PdfCard)>;
     fn step_pdf(&self, space: &str, tab_id: u64, document: &str, step: PdfStep);

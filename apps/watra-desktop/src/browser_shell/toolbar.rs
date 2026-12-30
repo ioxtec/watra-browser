@@ -16,9 +16,11 @@ use gpui::{prelude::*, *};
 pub(super) fn render(
     shell: &mut BrowserShell,
     layout: ChromeLayout,
+    sidebar_width: f32,
     cx: &mut Context<BrowserShell>,
 ) -> impl IntoElement {
-    let palette = shell.chrome();
+    let palette = shell.toolbar_palette();
+    let inset = address_layout::PAGE_INSET + address_layout::PAGE_FRAME;
     let toolbar_layout = shell.toolbar_layout();
     let (can_go_back, can_go_forward, is_loading) = shell.navigation_controls.unwrap_or_default();
     let (reload_icon, reload_label) = if is_loading {
@@ -32,10 +34,31 @@ pub(super) fn render(
         "sidebar-show"
     };
     div()
+        .id("page-toolbar")
+        // AppKit tracking also clears this state when the pointer enters the native page.
+        .on_hover(cx.listener(|shell, over: &bool, _, cx| {
+            let hovered = *over && !shell.address_editing.get();
+            if hovered != shell.address_hovered {
+                shell.set_address_hovered(hovered);
+                cx.notify();
+            }
+        }))
         .h(px(address_layout::TOOLBAR_HEIGHT))
         .flex_shrink_0()
         .relative()
         .on_mouse_down(MouseButton::Left, cx.listener(drag_toolbar))
+        .child(
+            div()
+                .absolute()
+                .left(px(sidebar_width + inset))
+                .right(px(inset))
+                .top(px(address_layout::TOOLBAR_INSET))
+                .bottom_0()
+                .rounded_t(px(address_layout::PAGE_RADIUS - address_layout::PAGE_FRAME))
+                .bg(rgb(palette.background))
+                .border_b_1()
+                .border_color(chrome::tint(palette.overlay, 0.055)),
+        )
         .child(
             checkpoint_control(
                 "toggle-sidebar",
@@ -47,7 +70,6 @@ pub(super) fn render(
             .absolute()
             .left(px(address_layout::TOGGLE_LEFT))
             .top(px(address_layout::BAR_TOP))
-            .when(shell.sidebar_open, |button| button.bg(rgba(palette.hover)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|shell, _, _, cx| {
@@ -109,7 +131,7 @@ pub(super) fn render(
         })
         .child(
             control(
-                shell.chrome(),
+                shell.toolbar_palette(),
                 "settings",
                 Icon::Settings,
                 shell.localization.text("toolbar-settings"),
@@ -177,7 +199,7 @@ fn terminal_control(
     cx: &mut Context<BrowserShell>,
 ) -> Stateful<Div> {
     control(
-        shell.chrome(),
+        shell.toolbar_palette(),
         "terminal-menu",
         Icon::Terminal,
         shell.localization.text("menu-terminal-view"),
@@ -261,7 +283,7 @@ fn space_switcher(
     left: f32,
     cx: &mut Context<BrowserShell>,
 ) -> impl IntoElement {
-    let palette = shell.chrome();
+    let palette = shell.toolbar_palette();
     let active_name = shell.active_space_name().to_owned();
     let appearance = shell.appearance;
     div()
@@ -290,7 +312,7 @@ fn space_switcher(
                 .items_center()
                 .justify_center()
                 .text_size(px(17.))
-                .text_color(rgb(shell.chrome_accent()))
+                .text_color(rgb(shell.appearance.accent_text_on(palette.background)))
                 .tooltip(move |_, cx| cx.new(|_| Tooltip(active_name.clone(), palette)).into())
                 .child(appearance.icon_glyph()),
         )
@@ -364,7 +386,18 @@ fn checkpoint_control(
         label.push('\n');
         label.push_str(&shell.localization.text("session-checkpoint-failed"));
     }
-    control(shell.chrome(), id, icon, label, true).when(show_warning, |button| {
+    control(
+        if shell.focus_mode || shell.sidebar_progress > 0.4 {
+            shell.chrome()
+        } else {
+            shell.toolbar_palette()
+        },
+        id,
+        icon,
+        label,
+        true,
+    )
+    .when(show_warning, |button| {
         button.child(
             div()
                 .absolute()
@@ -436,7 +469,7 @@ fn navigation(
     cx: &mut Context<BrowserShell>,
 ) -> Stateful<Div> {
     control(
-        shell.chrome(),
+        shell.toolbar_palette(),
         id,
         icon,
         shell.localization.text(label),

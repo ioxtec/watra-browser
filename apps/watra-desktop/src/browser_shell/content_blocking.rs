@@ -5,7 +5,7 @@ use super::{
 use crate::platform::macos::context_menu::{self, Entry};
 use crate::{
     address_layout::HorizontalBounds,
-    content_blocking::{SiteExceptions, web_host},
+    content_blocking::{RankedCounts, ResetScope, SiteExceptions, web_host},
     diagnostics,
 };
 use gpui::{prelude::*, *};
@@ -71,11 +71,11 @@ pub(super) fn address_control(
         "ad-block-disable-site"
     });
     let label = format!("{label} · {}", shell.localization.text("ad-block-hint"));
-    let palette = shell.chrome();
+    let palette = shell.toolbar_palette();
     let color = if allowed {
         palette.dim
     } else {
-        shell.chrome_accent()
+        shell.appearance.accent_text_on(palette.background)
     };
     Some(
         div()
@@ -102,7 +102,7 @@ pub(super) fn address_control(
 }
 
 enum ShieldAction {
-    Reset,
+    Reset(ResetScope),
     Toggle,
     RemoveException(String),
 }
@@ -118,6 +118,41 @@ fn exception_entries(exceptions: &SiteExceptions) -> Vec<Entry<ShieldAction>> {
         .collect()
 }
 
+fn count_entries(
+    shell: &BrowserShell,
+    counts: RankedCounts,
+    label: &str,
+    scope: ResetScope,
+) -> Vec<Entry<ShieldAction>> {
+    let total = counts
+        .iter()
+        .fold(0u64, |sum, (_, count)| sum.saturating_add(*count));
+    let mut entries = vec![Entry::Disabled {
+        title: format!(
+            "{} · {label} · {total}",
+            shell.localization.text("ad-block-summary")
+        ),
+    }];
+    if counts.is_empty() {
+        entries.push(Entry::Disabled {
+            title: shell.localization.text("ad-block-empty"),
+        });
+    } else {
+        entries.extend(counts.into_iter().map(|(host, count)| Entry::Disabled {
+            title: format!("{host} × {count}"),
+        }));
+        entries.push(Entry::Action {
+            title: shell.localization.text(match scope {
+                ResetScope::Site => "ad-block-reset",
+                ResetScope::Space => "ad-block-reset-space",
+            }),
+            checked: false,
+            action: ShieldAction::Reset(scope),
+        });
+    }
+    entries
+}
+
 fn show_blocked_requests(
     shell: &mut BrowserShell,
     event: &MouseDownEvent,
@@ -129,35 +164,18 @@ fn show_blocked_requests(
         return;
     };
     let space = shell.space_id.clone();
-    let counts = shell.renderer.blocked_requests(&space, &site);
-    let total = counts
-        .iter()
-        .fold(0u64, |sum, (_, count)| sum.saturating_add(*count));
-    let mut entries = vec![
-        Entry::Action {
-            title: shell.localization.text("ad-block-toggle"),
-            checked: !shell.ad_block_exceptions.contains(&site),
-            action: ShieldAction::Toggle,
-        },
-        Entry::Disabled {
-            title: format!(
-                "{} · {site} · {total}",
-                shell.localization.text("ad-block-summary")
-            ),
-        },
-    ];
-    if counts.is_empty() {
-        entries.push(Entry::Disabled {
-            title: shell.localization.text("ad-block-empty"),
-        });
-    } else {
-        entries.extend(counts.into_iter().map(|(host, count)| Entry::Disabled {
-            title: format!("{host} × {count}"),
-        }));
-        entries.push(Entry::Action {
-            title: shell.localization.text("ad-block-reset"),
-            checked: false,
-            action: ShieldAction::Reset,
+    let summary = shell.renderer.blocked_requests(&space, &site);
+    let mut entries = vec![Entry::Action {
+        title: shell.localization.text("ad-block-toggle"),
+        checked: !shell.ad_block_exceptions.contains(&site),
+        action: ShieldAction::Toggle,
+    }];
+    entries.extend(count_entries(shell, summary.site, &site, ResetScope::Site));
+    if !summary.space.is_empty() {
+        let title = shell.localization.text("ad-block-space");
+        entries.push(Entry::Submenu {
+            entries: count_entries(shell, summary.space, &title, ResetScope::Space),
+            title,
         });
     }
     if !shell.ad_block_exceptions.is_empty() {
@@ -172,7 +190,9 @@ fn show_blocked_requests(
         let _ = entity.update(&mut app, |shell, cx| {
             if shell.space_id == space && shell.ad_block_host().as_deref() == Some(&site) {
                 match action {
-                    ShieldAction::Reset => shell.renderer.reset_blocked_requests(&space, &site),
+                    ShieldAction::Reset(scope) => {
+                        shell.renderer.reset_blocked_requests(&space, &site, scope)
+                    }
                     ShieldAction::RemoveException(host) => {
                         let mut exceptions = shell.ad_block_exceptions.clone();
                         if exceptions.remove(&host) {

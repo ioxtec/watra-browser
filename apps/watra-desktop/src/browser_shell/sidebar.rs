@@ -235,25 +235,25 @@ pub(super) fn render(
 
 fn page_surface(shell: &BrowserShell, tab_id: u64, cx: &mut Context<BrowserShell>) -> Div {
     let palette = shell.chrome();
-    let accent = shell.chrome_accent();
+    let joined = !shell.focus_mode
+        && !shell.show_top_tabs()
+        && !shell.show_bookmark_bar()
+        && shell.split_view.is_none();
     div()
         .h_full()
         .relative()
-        .rounded(px(PAGE_RADIUS))
-        .bg(linear_gradient(
-            155.,
-            linear_color_stop(chrome::tint(accent, 0.32), 0.),
-            linear_color_stop(rgb(palette.panel), 1.),
-        ))
-        .border_1()
-        .border_color(chrome::tint(palette.overlay, 0.12))
-        .shadow_md()
         .child(
             div()
                 .absolute()
                 .inset(px(crate::address_layout::PAGE_FRAME))
                 .rounded(px(PAGE_RADIUS - crate::address_layout::PAGE_FRAME))
-                .bg(rgb(palette.background)),
+                .bg(rgb(palette.background))
+                .when(joined, |surface| {
+                    surface
+                        .top_0()
+                        .rounded_t_none()
+                        .bg(rgb(shell.toolbar_palette().background))
+                }),
         )
         .when(
             shell

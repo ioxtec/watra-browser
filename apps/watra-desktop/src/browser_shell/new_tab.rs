@@ -13,7 +13,7 @@ body {
   margin: 0; min-height: 100vh; display: grid; place-items: center;
   --surface: var(--watra-background, {{theme-background}});
   background: var(--surface);
-  background: radial-gradient(ellipse at 50% 32%, var(--surface), color-mix(in srgb, var(--surface) 66%, #120f0c));
+  background: linear-gradient(var(--surface), transparent 22%), radial-gradient(ellipse at 50% 32%, var(--surface), color-mix(in srgb, var(--surface) 66%, #120f0c));
   color: #f3eee6;
   font: 15px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }

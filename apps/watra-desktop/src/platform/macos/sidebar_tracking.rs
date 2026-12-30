@@ -220,12 +220,15 @@ fn track_pointer(
             redraw = true;
         }
     }
-    let hover = !shell.address_editing.get() && in_bar;
+    let hover = !shell.address_editing.get()
+        && !shell.focus_mode
+        && (0.0..width).contains(&x)
+        && (0.0..crate::address_layout::TOOLBAR_HEIGHT).contains(&y);
     if shell.address_hovered != hover {
         shell.set_address_hovered(hover);
         redraw = true;
     }
-    if pressed && hover {
+    if pressed && !shell.address_editing.get() && in_bar {
         shell.focus_address();
         redraw = true;
     }

@@ -1389,7 +1389,11 @@ impl RendererHost for CefRendererHost {
         true
     }
 
-    fn blocked_requests(&self, space: &str, site: &str) -> Vec<(&'static str, u64)> {
+    fn blocked_requests(
+        &self,
+        space: &str,
+        site: &str,
+    ) -> crate::content_blocking::BlockingSummary {
         self.ad_filters
             .get(space)
             .map(|filter| {
@@ -1397,18 +1401,23 @@ impl RendererHost for CefRendererHost {
                     .blocked
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .counts(site)
+                    .summary(site)
             })
             .unwrap_or_default()
     }
 
-    fn reset_blocked_requests(&self, space: &str, site: &str) {
+    fn reset_blocked_requests(
+        &self,
+        space: &str,
+        site: &str,
+        scope: crate::content_blocking::ResetScope,
+    ) {
         if let Some(filter) = self.ad_filters.get(space) {
             filter
                 .blocked
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .reset(site);
+                .reset(site, scope);
         }
     }
 
@@ -1430,6 +1439,15 @@ impl RendererHost for CefRendererHost {
             Some(tab) => tab.pdf_reading.as_ref()?.position_for(url),
             None => saved,
         }
+    }
+
+    fn toolbar_color(&self, tab_id: u64) -> Option<u32> {
+        self.tabs
+            .iter()
+            .find(|tab| tab.id == tab_id)?
+            .media_monitor
+            .as_ref()?
+            .toolbar_color()
     }
 
     fn article_progress(&self, space: &str) -> Vec<(u64, u8)> {

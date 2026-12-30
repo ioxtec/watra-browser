@@ -28,7 +28,8 @@ const ARTWORK_BYTES: usize = (ARTWORK_EDGE * ARTWORK_EDGE * 4) as usize;
 const SCRIPT: &str = concat!(
     include_str!("media_playback.js"),
     include_str!("pdf_page.js"),
-    include_str!("article_progress.js")
+    include_str!("article_progress.js"),
+    include_str!("toolbar_color.js")
 );
 
 #[derive(Default)]
@@ -50,6 +51,7 @@ struct Context {
     main_pdf: bool,
     pdf_page: Option<PdfPage>,
     article_progress: Option<u8>,
+    toolbar_color: Option<u32>,
 }
 
 struct Player {
@@ -169,6 +171,16 @@ impl PlayerState {
         Some((document.to_owned(), page))
     }
 
+    fn toolbar_color(&self) -> Option<u32> {
+        let mut colors = self
+            .root
+            .contexts
+            .values()
+            .filter_map(|context| context.toolbar_color);
+        let color = colors.next()?;
+        colors.next().is_none().then_some(color)
+    }
+
     fn article_progress(&self) -> Option<u8> {
         let mut reports = self
             .root
@@ -214,6 +226,7 @@ impl PlayerState {
                             main_pdf: false,
                             pdf_page: None,
                             article_progress: None,
+                            toolbar_color: None,
                         },
                     );
                 }
@@ -235,6 +248,17 @@ impl PlayerState {
                 }
                 let id = params["executionContextId"].as_i64()?;
                 let payload = params["payload"].as_str()?;
+                if let Some(hex) = payload.strip_prefix("toolbar:") {
+                    if session.is_some()
+                        || hex.len() != 6
+                        || !hex.bytes().all(|c| c.is_ascii_hexdigit())
+                    {
+                        return None;
+                    }
+                    self.root.contexts.get_mut(&id)?.toolbar_color =
+                        Some(u32::from_str_radix(hex, 16).ok()?);
+                    return Some(());
+                }
                 if let Some(progress) = payload.strip_prefix("reading:") {
                     if session.is_some() {
                         return None;
@@ -353,6 +377,10 @@ impl MediaMonitor {
         })
     }
 
+    pub(super) fn toolbar_color(&self) -> Option<u32> {
+        self.state.borrow().toolbar_color()
+    }
+
     pub(super) fn article_progress(&self) -> Option<u8> {
         self.state.borrow().article_progress()
     }
@@ -443,7 +471,7 @@ cef::wrap_dev_tools_message_observer! {
 
         fn on_dev_tools_agent_detached(&self, _browser: Option<&mut Browser>) {
             let mut state = self.state.borrow_mut();
-            if state.visible().is_some() || state.pdf_viewer().is_some() || state.article_progress().is_some() {
+            if state.visible().is_some() || state.pdf_viewer().is_some() || state.article_progress().is_some() || state.toolbar_color().is_some() {
                 self.dirty.set(true);
             }
             *state = PlayerState::default();
@@ -481,6 +509,7 @@ impl MediaObserver {
                     state.visible(),
                     state.visible_pdf(),
                     state.article_progress(),
+                    state.toolbar_color(),
                 );
                 state.detach(session, params["sessionId"].as_str()?);
                 self.dirty.set(
@@ -490,6 +519,7 @@ impl MediaObserver {
                                 state.visible(),
                                 state.visible_pdf(),
                                 state.article_progress(),
+                                state.toolbar_color(),
                             ),
                 );
             }
@@ -501,6 +531,7 @@ impl MediaObserver {
                     state.visible(),
                     state.visible_pdf(),
                     state.article_progress(),
+                    state.toolbar_color(),
                 );
                 state.runtime_event(session, method, params)?;
                 self.dirty.set(
@@ -510,6 +541,7 @@ impl MediaObserver {
                                 state.visible(),
                                 state.visible_pdf(),
                                 state.article_progress(),
+                                state.toolbar_color(),
                             ),
                 );
                 if method == "Runtime.bindingCalled"
@@ -695,6 +727,30 @@ mod tests {
             .runtime_event(None, "Runtime.executionContextsCleared", &Value::Null)
             .unwrap();
         assert!(state.pdf_viewer().is_none());
+    }
+
+    #[test]
+    fn toolbar_color_is_document_scoped_and_only_accepts_rgb() {
+        let mut state = PlayerState::default();
+        context(&mut state, None, "page");
+        let report = |state: &mut PlayerState, session, payload| {
+            state.runtime_event(
+                session,
+                "Runtime.bindingCalled",
+                &json!({
+                    "name": BINDING, "executionContextId": 1, "payload": payload
+                }),
+            )
+        };
+        assert!(report(&mut state, Some("frame"), "toolbar:abc123").is_none());
+        assert!(report(&mut state, None, "toolbar:ffffff00").is_none());
+        assert!(report(&mut state, None, "toolbar:+12345").is_none());
+        report(&mut state, None, "toolbar:f0f0f2").unwrap();
+        assert_eq!(state.toolbar_color(), Some(0xf0f0f2));
+        state
+            .runtime_event(None, "Runtime.executionContextsCleared", &Value::Null)
+            .unwrap();
+        assert!(state.toolbar_color().is_none());
     }
 
     #[test]
