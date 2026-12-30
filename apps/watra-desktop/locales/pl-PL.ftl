@@ -304,6 +304,10 @@ settings-page-darkening-remove = Usuń wyjątek
 
 ad-block-enable-site = Zablokuj reklamy tej witryny w tej Przestrzeni i odśwież stronę
 ad-block-disable-site = Zezwól na reklamy tej witryny w tej Przestrzeni i odśwież stronę
+ad-block-hint = Kliknij prawym przyciskiem, aby zobaczyć zablokowane żądania
+ad-block-summary = Zablokowane w tej przestrzeni
+ad-block-empty = Brak zablokowanych żądań
+ad-block-reset = Wyzeruj liczniki tej witryny
 ad-block-save-failed = Watra nie mogła zapisać wyjątku w blokowaniu reklam.
 
 media-play = Wznów odtwarzanie

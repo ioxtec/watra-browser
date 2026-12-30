@@ -168,6 +168,8 @@ pub(crate) trait RendererHost {
         localization: &crate::localization::Localization,
     ) -> bool;
     fn poll_downloads(&mut self, window: &Window) -> bool;
+    fn blocked_requests(&self, space: &str, site: &str) -> Vec<(&'static str, u64)>;
+    fn reset_blocked_requests(&self, space: &str, site: &str);
     fn set_ad_block_exceptions(&mut self, space_id: &str, exceptions: &SiteExceptions);
     fn pdf_position(&self, tab_id: u64, url: &str, saved: Option<NonZeroU32>)
     -> Option<NonZeroU32>;

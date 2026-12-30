@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use url::Url;
 
 pub(crate) type SiteExceptions = BTreeSet<String>;
@@ -20,9 +20,68 @@ pub(crate) fn web_host(url: &Url) -> Option<&str> {
     (!host.is_empty()).then_some(host)
 }
 
+const MAX_SITES: usize = 64;
+type Counts = BTreeMap<&'static str, u64>;
+
+#[derive(Default)]
+pub(crate) struct BlockedRequests(VecDeque<(String, Counts)>);
+
+impl BlockedRequests {
+    pub(crate) fn record(&mut self, site: &str, destination: &'static str) {
+        let mut entry = self
+            .0
+            .iter()
+            .position(|(key, _)| key == site)
+            .and_then(|index| self.0.remove(index))
+            .unwrap_or_else(|| (site.to_owned(), Counts::new()));
+        let count = entry.1.entry(destination).or_default();
+        *count = count.saturating_add(1);
+        self.0.push_front(entry);
+        self.0.truncate(MAX_SITES);
+    }
+
+    pub(crate) fn counts(&self, site: &str) -> Vec<(&'static str, u64)> {
+        self.0
+            .iter()
+            .find(|(key, _)| key == site)
+            .map(|(_, counts)| counts.iter().map(|(&host, &count)| (host, count)).collect())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn reset(&mut self, site: &str) {
+        self.0.retain(|(key, _)| key != site);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counts_are_scoped_to_the_site_and_space() {
+        let mut first = BlockedRequests::default();
+        let other = BlockedRequests::default();
+        first.record("a.test", AD_HOSTS[0]);
+        first.record("b.test", AD_HOSTS[1]);
+        first.record("a.test", AD_HOSTS[0]);
+        assert_eq!(first.counts("a.test"), [(AD_HOSTS[0], 2)]);
+        assert!(other.counts("a.test").is_empty());
+        first.reset("a.test");
+        assert!(first.counts("a.test").is_empty());
+        assert_eq!(first.counts("b.test"), [(AD_HOSTS[1], 1)]);
+    }
+
+    #[test]
+    fn evicts_the_least_recently_blocked_site() {
+        let mut stats = BlockedRequests::default();
+        for i in 0..MAX_SITES {
+            stats.record(&format!("{i}.test"), AD_HOSTS[0]);
+        }
+        stats.record("0.test", AD_HOSTS[1]);
+        stats.record("new.test", AD_HOSTS[2]);
+        assert_eq!(stats.counts("0.test").len(), 2);
+        assert!(stats.counts("1.test").is_empty());
+    }
 
     #[test]
     fn site_keys_use_the_canonical_host_without_scheme_or_port() {

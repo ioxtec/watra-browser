@@ -1,7 +1,7 @@
 // CEF child views are hosted and resized through the AppKit FFI.
 #![allow(unsafe_code)]
 
-use super::content_blocking::{SharedSiteExceptions, blocked_resource};
+use super::content_blocking::{SharedFilter, blocked_resource};
 use super::downloads::Downloads;
 use super::media_playback::MediaMonitor;
 use super::native_find::{FindLabels, FindSession, NativeFind};
@@ -163,7 +163,7 @@ impl CookieCheckpoint {
 }
 
 impl SpaceRequestContext {
-    fn start(cache_path: Option<PathBuf>, exceptions: SharedSiteExceptions) -> io::Result<Self> {
+    fn start(cache_path: Option<PathBuf>, filter: SharedFilter) -> io::Result<Self> {
         let settings = cef::RequestContextSettings {
             cache_path: cache_path
                 .as_deref()
@@ -173,7 +173,7 @@ impl SpaceRequestContext {
             ..Default::default()
         };
         let ready = Arc::new(AtomicBool::new(false));
-        let mut handler = SpaceContextHandler::new(ready.clone(), exceptions);
+        let mut handler = SpaceContextHandler::new(ready.clone(), filter);
         let context = cef::request_context_create_context(Some(&settings), Some(&mut handler))
             .ok_or_else(|| io::Error::other("CEF rejected the Space request context"))?;
         Ok(Self {
@@ -242,7 +242,7 @@ fn matches_cache_path(expected: Option<&Path>, actual: &str) -> bool {
 cef::wrap_request_context_handler! {
     struct SpaceContextHandler {
         ready: Arc<AtomicBool>,
-        ad_block_exceptions: SharedSiteExceptions,
+        filter: SharedFilter,
     }
 
     impl RequestContextHandler {
@@ -253,14 +253,14 @@ cef::wrap_request_context_handler! {
         fn resource_request_handler(
             &self,
             browser: Option<&mut Browser>,
-            _frame: Option<&mut cef::Frame>,
+            frame: Option<&mut cef::Frame>,
             request: Option<&mut cef::Request>,
             is_navigation: i32,
             is_download: i32,
-            _request_initiator: Option<&CefString>,
+            request_initiator: Option<&CefString>,
             _disable_default_handling: Option<&mut i32>,
         ) -> Option<cef::ResourceRequestHandler> {
-            blocked_resource(&self.ad_block_exceptions, browser?, request?, is_navigation != 0, is_download != 0)
+            blocked_resource(&self.filter, browser?, frame.as_deref(), request_initiator, request?, is_navigation != 0, is_download != 0)
         }
     }
 }
@@ -292,7 +292,7 @@ pub(crate) struct CefRendererHost {
     tab_events: TabEventQueue,
     profile_cache_root: Option<PathBuf>,
     space_contexts: HashMap<String, SpaceRequestContext>,
-    ad_block_exceptions: HashMap<String, SharedSiteExceptions>,
+    ad_filters: HashMap<String, SharedFilter>,
     context_retry_after: HashMap<String, Instant>,
     activity_check: Option<ActivityCheck>,
     downloads: Rc<Downloads>,
@@ -346,7 +346,7 @@ impl CefRendererHost {
             tab_events: dependencies.tab_events,
             profile_cache_root: dependencies.profile_cache_root,
             space_contexts: HashMap::new(),
-            ad_block_exceptions: HashMap::new(),
+            ad_filters: HashMap::new(),
             context_retry_after: HashMap::new(),
             activity_check: None,
             downloads: Rc::default(),
@@ -396,11 +396,8 @@ impl CefRendererHost {
             .map(|root| SessionStore::space_cache_path(root, space_id))
             .transpose()
             .and_then(|path| {
-                let exceptions = self
-                    .ad_block_exceptions
-                    .entry(space_id.to_owned())
-                    .or_default();
-                SpaceRequestContext::start(path, exceptions.clone())
+                let filter = self.ad_filters.entry(space_id.to_owned()).or_default();
+                SpaceRequestContext::start(path, filter.clone())
             }) {
             Ok(context) => context,
             Err(error) => {
@@ -1392,12 +1389,33 @@ impl RendererHost for CefRendererHost {
         true
     }
 
+    fn blocked_requests(&self, space: &str, site: &str) -> Vec<(&'static str, u64)> {
+        self.ad_filters
+            .get(space)
+            .map(|filter| {
+                filter
+                    .blocked
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .counts(site)
+            })
+            .unwrap_or_default()
+    }
+
+    fn reset_blocked_requests(&self, space: &str, site: &str) {
+        if let Some(filter) = self.ad_filters.get(space) {
+            filter
+                .blocked
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .reset(site);
+        }
+    }
+
     fn set_ad_block_exceptions(&mut self, space_id: &str, exceptions: &SiteExceptions) {
-        let shared = self
-            .ad_block_exceptions
-            .entry(space_id.to_owned())
-            .or_default();
+        let shared = self.ad_filters.entry(space_id.to_owned()).or_default();
         *shared
+            .exceptions
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = exceptions.clone();
     }
@@ -1468,7 +1486,7 @@ impl RendererHost for CefRendererHost {
         self.retire_download_browsers();
         self.space_contexts.remove(space_id);
         self.context_retry_after.remove(space_id);
-        self.ad_block_exceptions.remove(space_id);
+        self.ad_filters.remove(space_id);
         self.media_changes.remove(space_id);
     }
 

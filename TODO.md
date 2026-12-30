@@ -87,9 +87,14 @@ Use patch releases for fixes and small features (0.7.1, 0.7.2). Reserve minor re
 - [x] Restore window layouts after restart and verify that closing one window preserves the others.
 - [x] Add a Settings gear and a quick actions menu. Show Update only when Sparkle finds a newer version.
 
+### 0.7.1 — Blocked requests
+
+- [x] Show blocked domains and request counts for the current site in its Space. Keep recent counts in memory only.
+- [x] Isolate installer smoke tests from the login Keychain and verify a local cookie round trip.
+
 ### 0.8.0 — Content blocking and engine maintenance
 
-- [ ] Expand blocking beyond the built-in hosts. Show what was blocked and let users disable filtering for a broken site in one Space.
+- [ ] Expand blocking beyond the built-in hosts. Test new rules with per-site exceptions in separate Spaces.
 - [ ] Validate filter updates and fall back to the last working rules if an update fails.
 - [ ] Automate CEF version checks and run navigation, sandbox, media and Space isolation tests for each engine upgrade.
 

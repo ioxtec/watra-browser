@@ -2,6 +2,7 @@ use super::{
     BrowserShell,
     chrome::{self, Icon, Tooltip},
 };
+use crate::platform::macos::context_menu::{self, Entry};
 use crate::{address_layout::HorizontalBounds, content_blocking::web_host, diagnostics};
 use gpui::{prelude::*, *};
 use url::Url;
@@ -56,6 +57,7 @@ pub(super) fn address_control(
     } else {
         "ad-block-disable-site"
     });
+    let label = format!("{label} · {}", shell.localization.text("ad-block-hint"));
     let palette = shell.chrome();
     let color = if allowed {
         palette.dim
@@ -73,6 +75,7 @@ pub(super) fn address_control(
             .rounded(px(6.))
             .hover(|style| style.bg(rgba(palette.hover)))
             .tooltip(move |_, cx| cx.new(|_| Tooltip(label.clone(), palette)).into())
+            .on_mouse_down(MouseButton::Right, cx.listener(show_blocked_requests))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |shell, _, _, cx| {
@@ -83,4 +86,44 @@ pub(super) fn address_control(
             )
             .child(chrome::icon(Icon::AdBlock { allowed }, rgb(color))),
     )
+}
+
+fn show_blocked_requests(
+    shell: &mut BrowserShell,
+    event: &MouseDownEvent,
+    window: &mut Window,
+    cx: &mut Context<BrowserShell>,
+) {
+    cx.stop_propagation();
+    let Some(site) = shell.ad_block_host() else {
+        return;
+    };
+    let space = shell.space_id.clone();
+    let counts = shell.renderer.blocked_requests(&space, &site);
+    let mut entries = vec![Entry::Disabled {
+        title: format!("{} · {site}", shell.localization.text("ad-block-summary")),
+    }];
+    if counts.is_empty() {
+        entries.push(Entry::Disabled {
+            title: shell.localization.text("ad-block-empty"),
+        });
+    } else {
+        entries.extend(counts.into_iter().map(|(host, count)| Entry::Disabled {
+            title: format!("{host} × {count}"),
+        }));
+        entries.push(Entry::Action {
+            title: shell.localization.text("ad-block-reset"),
+            checked: false,
+            action: (),
+        });
+    }
+    let entity = cx.weak_entity();
+    let mut app = cx.to_async();
+    context_menu::show(window, event.position, entries, cx, move |()| {
+        let _ = entity.update(&mut app, |shell, _| {
+            if shell.space_id == space && shell.ad_block_host().as_deref() == Some(&site) {
+                shell.renderer.reset_blocked_requests(&space, &site);
+            }
+        });
+    });
 }

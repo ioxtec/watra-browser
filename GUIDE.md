@@ -104,6 +104,10 @@ Select **Refresh** to reload visits for the Space or tab named in the window. **
 
 Choose **Clear…**, select the last hour, 24 hours, 7 days or all time, then confirm. The range covers matching visits beyond the 100 displayed rows. The window keeps its original scope when you switch Spaces. History suggestions update immediately. Open tabs, recently closed tabs, bookmarks and site sign-ins stay intact.
 
+## Blocked requests
+
+Right-click the shield in the address bar to see blocked destinations and request counts for the current site in this Space. Click the shield normally to toggle filtering and reload. Counts span tabs and reloads for the same host. Each Space keeps up to 64 recently blocked sites in memory. Counts disappear on exit and can be reset for a site from the same menu.
+
 ## Site data
 
 Open **Settings → Privacy & data** and check the Space name before making a change. **Show sites** combines cookie domains, offline storage and addresses from the current page and the last 200 visits. Cookie counts are per domain. The offline list uses a temporary read-only snapshot of Chromium's storage index when available. It can miss partitioned storage and recently changed data. Reopen a missing address and refresh the list to select it.
@@ -193,6 +197,8 @@ Run `bash script/local_installer.sh` on an Apple silicon Mac with the same build
 This command builds a signed PKG and a SHA-256 checksum. It does not publish an update or submit anything for notarization. Use the release workflow for distribution. Local builds use the workspace version, so the feed must offer a higher version for Sparkle to upgrade them.
 
 Development and test bundles use fixed paths under `target/apps.noindex`. Installer staging directories are temporary. Keep the installed copy in `/Applications`.
+
+Run `python3 -B script/smoke-installer.py path/to/local.pkg` only with a trusted local build. Quit the test window with Cmd-Q after the cookie check. The script unpacks the app temporarily and uses a disposable development profile with Chromium's mock keychain. It tests HTTP cookies and clean shutdown. Test Sparkle and real Keychain access separately with a signed installation in a normal macOS user session. Running a regular profile with a redirected home can trigger a missing Keychain prompt.
 
 ## macOS updates
 
