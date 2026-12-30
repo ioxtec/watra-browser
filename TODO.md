@@ -6,6 +6,8 @@ Watra lets people stay signed in to the same site with a different account in ea
 
 Checked items describe what is implemented in the tagged source or verified on the current branch. Future versions are proposed targets. An open item can include work that still needs integration or verification.
 
+Use patch releases for fixes and small features (0.7.1, 0.7.2). Reserve minor releases for substantial new capabilities and major releases for a significant leap in quality. Roadmap milestones can span multiple patch releases.
+
 ## 0.2.0 — Spaces and everyday browsing
 
 ### Spaces and sessions
@@ -79,9 +81,11 @@ Checked items describe what is implemented in the tagged source or verified on t
 
 ### 0.7.0 — Links and windows
 
-- [ ] Support opening external web links as the default browser. Let users choose the destination Space when the target is ambiguous.
-- [ ] Open a second browser window and move tabs between windows of the same Space without reloading them.
-- [ ] Restore window layouts after restart and verify that closing one window preserves the others.
+- [x] Register HTTP and HTTPS links with macOS and offer a Space picker when multiple Spaces are open.
+- [ ] Verify cold and warm launches from another app with Watra selected as the default browser.
+- [x] Open a second browser window and move tabs between windows of the same Space without reloading them.
+- [x] Restore window layouts after restart and verify that closing one window preserves the others.
+- [x] Add a Settings gear and a quick actions menu. Show Update only when Sparkle finds a newer version.
 
 ### 0.8.0 — Content blocking and engine maintenance
 

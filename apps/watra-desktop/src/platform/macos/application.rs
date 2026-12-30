@@ -65,6 +65,8 @@ actions!(
         OpenPageInNewTab,
         ToggleTabPin,
         ToggleTabMute,
+        MoveTabToWindow,
+        CloseWindow,
         ToggleSplitView,
         ReturnToPinnedAddress,
         NewTab,
@@ -294,7 +296,12 @@ pub(crate) fn run() {
         eprintln!("Cannot prohibit fixture activation before GPUI launch");
         return;
     }
-    Application::new().run(move |cx: &mut App| {
+    let application = Application::new();
+    let mut links = super::external_links::ExternalLinks::default();
+    if !background {
+        links.register(&application);
+    }
+    application.run(move |cx: &mut App| {
         let commands = background.then(super::fixture::start);
         // AppKit captures each menu item's key equivalent when GPUI creates the menu.
         cx.bind_keys([
@@ -306,6 +313,8 @@ pub(crate) fn run() {
             KeyBinding::new("cmd-l", FocusAddress, None),
             KeyBinding::new("cmd-s", ToggleSidebar, None),
             KeyBinding::new("cmd-shift-f", ToggleFocusMode, None),
+            KeyBinding::new("cmd-shift-w", CloseWindow, None),
+            KeyBinding::new("cmd-n", MoveTabToWindow, None),
             KeyBinding::new("cmd-w", CloseTab, None),
             KeyBinding::new("cmd-t", NewTab, None),
             KeyBinding::new("cmd-alt-n", NewSpace, None),
@@ -377,6 +386,7 @@ pub(crate) fn run() {
                 MenuItem::action(localization.text("menu-terminal-text"), ToggleTerminalText),
                 MenuItem::action(localization.text("history-menu-open-tab"), OpenTabHistory),
                 MenuItem::action(localization.text("menu-close"), CloseTab),
+                MenuItem::action(localization.text("menu-close-window"), CloseWindow),
                 MenuItem::action(
                     localization.text("menu-close-other-unpinned-tabs"),
                     CloseOtherUnpinnedTabs,
@@ -388,12 +398,16 @@ pub(crate) fn run() {
                 MenuItem::action(localization.text("menu-quit"), Quit),
             ],
         };
-        if !development_profile && let Some(updater) = super::updater::Updater::start() {
+        if !development_profile
+            && let Some(updater) =
+                super::updater::Updater::start(&localization.text("update-button"))
+        {
             watra_menu.items.insert(
                 1,
                 MenuItem::action(localization.text("menu-updates"), CheckForUpdates),
             );
-            cx.on_action(move |_: &CheckForUpdates, _| updater.check());
+            cx.set_global(updater);
+            cx.on_action(|_: &CheckForUpdates, cx| cx.global::<super::updater::Updater>().check());
         }
         // AppKit sends these editing commands to the focused native text control.
         let edit_menu = Menu {
@@ -447,6 +461,7 @@ pub(crate) fn run() {
                 MenuItem::separator(),
                 MenuItem::action(localization.text("menu-paste-and-go"), PasteAndGo),
                 MenuItem::separator(),
+                MenuItem::action(localization.text("menu-move-tab-window"), MoveTabToWindow),
                 MenuItem::action(localization.text("menu-toggle-split-view"), ToggleSplitView),
             ],
         };
@@ -634,6 +649,13 @@ pub(crate) fn run() {
         if background {
             super::fixture::require_hidden();
         }
+        if !background && let Some(frame) = saved_session.main_frame {
+            let _ = browser_window.update(cx, |_, window, _| {
+                if let Some(main) = native_window(window) {
+                    super::tab_window::restore(&main, frame);
+                }
+            });
+        }
         diagnostics::event("window.created");
         let checkpoint_requested = Rc::new(Cell::new(false));
         let tab_event_tracker = history::start_event_tracking(
@@ -647,6 +669,8 @@ pub(crate) fn run() {
         );
         // A new space's first CEF browser waits for its request context to
         // initialize; retry without blocking GPUI's event loop.
+        let close_requested = Rc::new(Cell::new(false));
+        let close_main = close_requested.clone();
         let renderer_retry_requested = quitting.clone();
         cx.spawn(async move |cx| {
             loop {
@@ -657,6 +681,10 @@ pub(crate) fn run() {
                 if renderer_retry_requested.get()
                     || browser_window
                         .update(cx, |shell, window, cx| {
+                            if close_main.replace(false) && !shell.hide_main_if_detached(window) {
+                                renderer_retry_requested.set(true);
+                                return;
+                            }
                             if background && browser_shell::sync_page(shell, window) {
                                 cx.notify();
                             }
@@ -668,6 +696,9 @@ pub(crate) fn run() {
                             }
                             let renderer_ready = shell.retry_pending_renderer(window);
                             let surfaces_changed = shell.poll_native_surfaces(window);
+                            if links.poll(shell, window) {
+                                cx.notify();
+                            }
                             let media_changed = shell.poll_media();
                             let data_changed = shell.poll_site_data();
                             if background && data_changed {
@@ -719,7 +750,10 @@ pub(crate) fn run() {
                         next_navigation = now + SESSION_SAVE_INTERVAL;
                     }
                     let revision = store.revision();
-                    let Ok(session) = browser_window.update(cx, |shell, _, cx| {
+                    let Ok(session) = browser_window.update(cx, |shell, window, cx| {
+                        if !background && let Some(main) = native_window(window) {
+                            shell.main_frame = Some(super::tab_window::capture(&main));
+                        }
                         if periodic && shell.sample_session_state() {
                             cx.notify();
                         }
@@ -909,6 +943,21 @@ pub(crate) fn run() {
         cx.on_action(|_: &PreviousSpace, cx| {
             update_front_browser(cx, |shell, window| shell.switch_space_relative(-1, window))
         });
+        let menu_close = close_requested.clone();
+        cx.on_action(move |_: &CloseWindow, cx| {
+            let request = menu_close.clone();
+            cx.defer(move |cx| match front_window(cx) {
+                Some(FrontWindow::Managed(front)) if front.downcast::<BrowserShell>().is_some() => {
+                    // performClose would synchronously re-enter GPUI's should-close handler.
+                    request.set(true);
+                }
+                Some(FrontWindow::Managed(front)) => {
+                    let _ = cx.update_window(front, |_, window, _| window.remove_window());
+                }
+                Some(FrontWindow::Native(front)) => front.performClose(None),
+                None => {}
+            });
+        });
         cx.on_action(|_: &CloseTab, cx| {
             cx.defer(move |cx| match front_window(cx) {
                 Some(FrontWindow::Managed(front)) => {
@@ -926,6 +975,9 @@ pub(crate) fn run() {
                 Some(FrontWindow::Native(front)) => front.performClose(None),
                 None => {}
             });
+        });
+        cx.on_action(|_: &MoveTabToWindow, cx| {
+            update_front_browser(cx, BrowserShell::move_tab_to_window)
         });
         cx.on_action(|_: &ToggleSplitView, cx| {
             update_front_browser(cx, BrowserShell::toggle_split_view)
@@ -953,7 +1005,7 @@ pub(crate) fn run() {
         });
         let quit_requested = quitting.clone();
         cx.on_action(move |_: &Quit, _| quit_requested.set(true));
-        let close_requested = quitting.clone();
+
         let _ = browser_window.update(cx, |_, window, cx| {
             window.on_window_should_close(cx, move |_, _| {
                 // A native close may arrive while GPUI owns this window; only signal here.
@@ -968,6 +1020,12 @@ pub(crate) fn run() {
                 gpui::Timer::after(std::time::Duration::from_millis(10)).await;
             }
             diagnostics::event("shutdown.begin");
+            // Close Settings while its browser and the CEF event loop are still live.
+            if let Ok(Some(settings)) =
+                browser_window.update(cx, |shell, _, _| shell.settings_window.take())
+            {
+                let _ = settings.update(cx, |_, window, _| window.remove_window());
+            }
             if shutdown_store.is_some() {
                 let _ = browser_window.read_with(cx, |shell, _| shell.sample_page_scroll());
                 // Give CEF time to answer without delaying quit indefinitely if a page is stuck.
@@ -987,6 +1045,9 @@ pub(crate) fn run() {
                 tab_event_tracker
                     .borrow_mut()
                     .drain(shell, window, cx, true);
+                if !background && let Some(main) = native_window(window) {
+                    shell.main_frame = Some(super::tab_window::capture(&main));
+                }
                 if let Some(store) = &shutdown_store
                     && let Err(error) = store.write_now(|store| store.save(shell.saved_session()))
                 {

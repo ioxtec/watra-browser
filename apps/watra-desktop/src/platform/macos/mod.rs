@@ -4,6 +4,7 @@ pub(crate) mod cef_application;
 pub(crate) mod cef_pump;
 mod content_blocking;
 pub(crate) mod context_menu;
+mod external_links;
 mod fixture;
 mod media_playback;
 pub(crate) mod native_find;
@@ -18,6 +19,7 @@ pub(crate) mod renderer_host;
 mod site_data;
 mod tab_activity;
 pub(crate) mod tab_hover_panel;
+mod tab_window;
 pub(crate) mod text_prompt;
 pub(crate) mod window_chrome;
 

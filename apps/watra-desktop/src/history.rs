@@ -198,6 +198,7 @@ impl TabEventTracker {
                     }
                 }
                 TabEvent::Page(PageEvent::AddressChanged { url }) => {
+                    shell.update_window_origin(tab_id, &url);
                     if !quitting
                         && self.restored.initial_urls.get(&tab_id) != Some(&url)
                         && shell.tab_page_url(tab_id).as_deref() == Some(url.as_str())

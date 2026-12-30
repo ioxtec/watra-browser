@@ -266,6 +266,7 @@ cef::wrap_request_context_handler! {
 }
 
 pub(crate) struct CefRendererHost {
+    detached: Option<super::tab_window::TabWindow>,
     tabs: Vec<BrowserTab>,
     permissions: Rc<super::permissions::Requests>,
     peek: Option<BrowserTab>,
@@ -319,6 +320,7 @@ pub(crate) struct CefRendererDependencies {
 impl CefRendererHost {
     pub(crate) fn new(dependencies: CefRendererDependencies) -> Self {
         Self {
+            detached: None,
             tabs: Vec::new(),
             permissions: Rc::default(),
             peek: None,
@@ -732,6 +734,9 @@ impl CefRendererHost {
     }
 
     fn remove_browser(&mut self, tab_id: u64, focus_replacement: Option<u64>) {
+        if self.detached.as_ref().is_some_and(|w| w.id == tab_id) {
+            self.dock_tab();
+        }
         if self
             .activity_check
             .as_ref()
@@ -785,9 +790,11 @@ impl CefRendererHost {
     }
 
     fn pane_tabs(&self) -> impl Iterator<Item = &BrowserTab> {
-        self.tabs
-            .iter()
-            .filter(|tab| Some(tab.id) == self.active_tab || Some(tab.id) == self.second_pane)
+        self.tabs.iter().filter(|tab| {
+            Some(tab.id) == self.active_tab
+                || Some(tab.id) == self.second_pane
+                || self.detached.as_ref().is_some_and(|w| w.id == tab.id)
+        })
     }
 
     fn set_tab_visible(tab: &BrowserTab, visible: bool) {
@@ -974,6 +981,13 @@ impl RendererHost for CefRendererHost {
             self.focus_after_close = None;
         }
         let other_id = second_pane.map(|(id, _)| id);
+        if self
+            .detached
+            .as_ref()
+            .is_some_and(|w| w.id == tab_id || Some(w.id) == other_id)
+        {
+            self.dock_tab();
+        }
         let previous = self
             .active_tab
             .filter(|id| *id != tab_id)
@@ -1228,6 +1242,71 @@ impl RendererHost for CefRendererHost {
         self.space_contexts.get(space).is_some_and(|s| {
             s.verified.get() == Some(true) && super::permissions::reset(&s.context, row)
         })
+    }
+
+    fn move_to_window(
+        &mut self,
+        id: u64,
+        frame: Option<crate::session_store::WindowFrame>,
+        title: &str,
+    ) {
+        self.dock_tab();
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) else {
+            return;
+        };
+        tab.leave_fullscreen();
+        let Some(view) = tab.view() else { return };
+        tab.frame = None;
+        self.detached = super::tab_window::TabWindow::open(id, view, frame, title);
+        if self.detached.is_some()
+            && let Some(host) = tab.browser.host()
+        {
+            host.set_focus(1);
+        }
+    }
+
+    fn tab_window(&self) -> Option<crate::session_store::SavedTabWindow> {
+        self.detached
+            .as_ref()
+            .filter(|w| !w.closed())
+            .map(|w| w.snapshot())
+    }
+
+    fn set_window_origin(&self, id: u64, url: &str) {
+        if let Some(window) = self.detached.as_ref().filter(|w| w.id == id) {
+            window.update_origin(url);
+        }
+    }
+
+    fn dock_tab(&mut self) {
+        if let Some(window) = self.detached.take() {
+            if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == window.id) {
+                tab.leave_fullscreen();
+                tab.frame = None;
+            }
+            window.dock();
+        }
+    }
+
+    fn poll_tab_window(&mut self) -> bool {
+        if self.detached.as_ref().is_some_and(|w| w.closed()) {
+            self.dock_tab();
+            return true;
+        }
+        false
+    }
+
+    fn hide_main_window(&mut self, window: &Window) -> bool {
+        let Some(detached) = self.detached.as_mut().filter(|w| !w.closed()) else {
+            return false;
+        };
+        let Some(main) = super::window_chrome::native_window(window) else {
+            return false;
+        };
+        detached.main_hidden = true;
+        main.orderOut(None);
+        detached.window.makeKeyAndOrderFront(None);
+        true
     }
 
     fn sync_fullscreen(&self) {
@@ -1580,6 +1659,7 @@ impl RendererHost for CefRendererHost {
     }
 
     fn detach_session(&mut self) {
+        self.dock_tab();
         self.close_peek(false);
         self.close_find();
         self.native_find.take();

@@ -22,8 +22,10 @@ mod tab_strip;
 mod tab_suspension;
 mod tab_switcher;
 mod toolbar;
+mod windows;
 
 pub(crate) use page_link::LinkFormat;
+
 #[cfg(target_os = "macos")]
 pub(crate) use sidebar_tracking::{spawn as start_pointer_tracking, sync_page};
 use tab_closing::TabRestore;
@@ -195,8 +197,11 @@ struct PendingSpaceNavigation {
 }
 
 pub(crate) struct BrowserShell {
+    pub(crate) main_frame: Option<crate::session_store::WindowFrame>,
+    pending_window: Option<crate::session_store::SavedTabWindow>,
     site_data: site_data::SiteData,
     renderer: Box<dyn RendererHost>,
+    pub(crate) update_available: bool,
     sidebar_open: bool,
     sidebar_width: f32,
     new_tabs_first: bool,
@@ -328,12 +333,15 @@ impl BrowserShell {
         }
         Self {
             renderer,
+            update_available: false,
             sidebar_open: saved.sidebar_open,
             sidebar_width: f32::from(
                 saved
                     .sidebar_width
                     .clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH),
             ),
+            main_frame: saved.main_frame,
+            pending_window: saved.valid_tab_window(),
             new_tabs_first: saved.new_tabs_first,
             tab_suspension: saved.tab_suspension,
             top_tabs: saved.top_tabs,
@@ -560,6 +568,7 @@ impl BrowserShell {
             self.show_active_tab();
         }
         self.prepare_split_partner(window);
+        self.restore_tab_window(window);
         self.renderer.sync_layout(handle.as_raw(), layout);
     }
 
@@ -1035,6 +1044,10 @@ impl BrowserShell {
         self.space_id == space && self.renderer.reset_permission(space, row)
     }
 
+    pub(crate) fn switching_space(&self) -> bool {
+        self.pending_space_id.is_some()
+    }
+
     pub(crate) fn active_space_id(&self) -> &str {
         &self.space_id
     }
@@ -1303,6 +1316,8 @@ impl BrowserShell {
             self.clear_pending_space_switch();
         }
         if id != self.space_id {
+            self.pending_window = None;
+            self.renderer.dock_tab();
             self.tab_group_menu = None;
             self.pending_tab_id = None;
         }
@@ -1956,6 +1971,8 @@ impl BrowserShell {
             })
             .collect();
         SavedSession {
+            main_frame: self.main_frame,
+            tab_window: self.renderer.tab_window().or(self.pending_window),
             version: 1,
             profile_id: self.profile_id.clone(),
             sidebar_open: self.sidebar_open,
@@ -2224,6 +2241,7 @@ impl BrowserShell {
 
     pub(crate) fn poll_native_surfaces(&mut self, window: &Window) -> bool {
         self.renderer.sync_fullscreen();
+        let docked = self.renderer.poll_tab_window();
         self.renderer.sample_terminal_view();
         let permissions_changed = self.renderer.poll_permissions(
             window,
@@ -2231,7 +2249,7 @@ impl BrowserShell {
             &self.space_name,
             &self.localization,
         );
-        self.renderer.poll_downloads(window) || permissions_changed
+        self.renderer.poll_downloads(window) || permissions_changed || docked
     }
 
     pub(crate) fn sample_session_state(&mut self) -> bool {
@@ -2259,6 +2277,18 @@ pub(super) fn maximum_sidebar_width(available_width: f32) -> f32 {
 
 impl Render for BrowserShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(updater) = cx.try_global::<crate::platform::Updater>() {
+            updater.set_visible(
+                self.update_available
+                    && self.sidebar_open
+                    && self.sidebar_progress == 1.
+                    && !self.focus_mode
+                    && !self.space_picker_open
+                    && self.tab_group_menu.is_none()
+                    && self.tab_switcher.is_none()
+                    && self.peek.is_none(),
+            );
+        }
         let viewport_width = f32::from(window.viewport_size().width);
         let sidebar_width = self.visible_sidebar_width(viewport_width);
         let layout = self.chrome_layout(viewport_width, sidebar_width);

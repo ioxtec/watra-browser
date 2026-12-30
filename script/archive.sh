@@ -3,7 +3,16 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ "$(uname -m)" == arm64 ]]
 : "${SPARKLE_PUBLIC_KEY:?Missing Watra public key}"
-version=$(python3 script/release.py)
+if [[ "${1:-}" == --app-only ]]; then
+    output=${2:?Missing temporary output directory}
+    [[ -d "$output" && ! -e "$output/Watra.app" ]]
+    version=$(cargo pkgid --locked --package watra-desktop)
+    version="${version##*#}"
+    version="${version##*@}"
+else
+    version=$(python3 script/release.py)
+    output=target/dist
+fi
 export WATRA_VERSION="$version" MACOSX_DEPLOYMENT_TARGET=14.0
 bash script/sparkle.sh
 cargo build --release --locked -p watra-desktop
@@ -14,7 +23,9 @@ for runtime in target/release/build/cef-dll-sys{/*,-*}/out/cef_macos_aarch64; do
     fi
 done
 : "${CEF_PATH:?Missing CEF runtime}"
-stage=$(mktemp -d "$PWD/target/package.XXXXXXXX")
+mkdir -p target/apps.noindex
+stage=$(mktemp -d "$PWD/target/apps.noindex/package.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
 bundle-cef-app watra-desktop -o "$stage" -i com.ioxtec.watra -d Watra -v "$version"
 app="$stage/Watra.app"
 mv "$stage/watra-desktop.app" "$app"
@@ -37,13 +48,17 @@ done
 plutil -insert SUScheduledCheckInterval -integer 21600 "$plist"
 bash script/app_icon.sh "$app"
 bash script/media_usage.sh "$app"
+bash script/web_links.sh "$app"
 codesign --force --deep --sign - "$app"
 ditto target/sparkle/Sparkle.framework "$app/Contents/Frameworks/Sparkle.framework"
 mkdir -p "$app/Contents/Resources"
 cp target/sparkle/LICENSE "$app/Contents/Resources/Sparkle-LICENSE"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
-mv "$app" target/dist/
+mv "$app" "$output/"
+if [[ "${1:-}" == --app-only ]]; then
+    exit 0
+fi
 cd target/dist
 zip="Watra-$version-macOS-arm64.zip"
 ditto -c -k --sequesterRsrc --keepParent Watra.app "$zip"

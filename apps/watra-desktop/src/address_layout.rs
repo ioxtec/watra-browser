@@ -106,6 +106,7 @@ pub(crate) fn page_bounds(viewport_width: f32, sidebar_width: f32) -> Horizontal
 pub(crate) struct ChromeLayout {
     pub(crate) navigation_left: Option<f32>,
     pub(crate) terminal_left: Option<f32>,
+    pub(crate) settings_left: f32,
     pub(crate) menu_left: f32,
     pub(crate) space_switcher_left: Option<f32>,
     pub(crate) bar: HorizontalBounds,
@@ -123,8 +124,9 @@ impl ChromeLayout {
         let page = page_bounds(viewport_width, sidebar_width);
         let navigation_start = (page.left + PAGE_INSET).max(NAV_MIN_LEFT);
         let menu_left = viewport_width - PAGE_INSET - PAGE_INSET - CONTROL_SIZE;
-        let terminal_left = (!options.hide_terminal).then_some(menu_left - CONTROL_STEP);
-        let right_controls_start = terminal_left.unwrap_or(menu_left);
+        let settings_left = menu_left - CONTROL_STEP;
+        let terminal_left = (!options.hide_terminal).then_some(settings_left - CONTROL_STEP);
+        let right_controls_start = terminal_left.unwrap_or(settings_left);
         let space_switcher_left = show_space_switcher
             .then_some(right_controls_start - TOOLBAR_SECTION_GAP - SPACE_SWITCHER_WIDTH);
         let trailing_start = space_switcher_left.unwrap_or(right_controls_start);
@@ -165,6 +167,7 @@ impl ChromeLayout {
                 .map(|_| leading_start)
                 .or(trailing_navigation),
             terminal_left,
+            settings_left,
             menu_left,
             space_switcher_left,
             bar,
@@ -224,7 +227,8 @@ mod tests {
                 let layout = ChromeLayout::new(viewport, sidebar, false, ToolbarLayout::default());
                 assert!(layout.bar.left > layout.navigation_left.unwrap() + 3. * CONTROL_STEP);
                 assert!(layout.bar.right() < layout.terminal_left.unwrap());
-                assert!(layout.terminal_left.unwrap() + CONTROL_SIZE < layout.menu_left);
+                assert!(layout.terminal_left.unwrap() + CONTROL_SIZE < layout.settings_left);
+                assert!(layout.settings_left + CONTROL_SIZE < layout.menu_left);
                 assert_eq!(page_bounds(viewport, sidebar).left, sidebar + PAGE_INSET);
                 assert_eq!(
                     page_bounds(viewport, sidebar).right(),
@@ -325,7 +329,7 @@ mod tests {
                         let trailing = layout
                             .space_switcher_left
                             .or(layout.terminal_left)
-                            .unwrap_or(layout.menu_left);
+                            .unwrap_or(layout.settings_left);
                         assert_eq!(layout.navigation_left.is_none(), hide_navigation);
                         assert!(layout.bar.right() < trailing);
                         if let Some(nav) = layout.navigation_left {

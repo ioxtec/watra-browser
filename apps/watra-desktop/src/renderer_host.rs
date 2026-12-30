@@ -148,6 +148,17 @@ pub(crate) trait RendererHost {
     fn cancel_download(&self, space: &str, id: DownloadId);
     fn site_permissions(&self, space: &str) -> Option<Vec<SitePermission>>;
     fn reset_permission(&self, space: &str, row: &SitePermission) -> bool;
+    fn move_to_window(
+        &mut self,
+        id: u64,
+        frame: Option<crate::session_store::WindowFrame>,
+        title: &str,
+    );
+    fn tab_window(&self) -> Option<crate::session_store::SavedTabWindow>;
+    fn set_window_origin(&self, id: u64, url: &str);
+    fn dock_tab(&mut self);
+    fn poll_tab_window(&mut self) -> bool;
+    fn hide_main_window(&mut self, window: &Window) -> bool;
     fn sync_fullscreen(&self);
     fn poll_permissions(
         &self,

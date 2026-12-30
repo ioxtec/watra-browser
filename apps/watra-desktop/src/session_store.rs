@@ -35,9 +35,27 @@ pub(crate) fn default_sidebar_width() -> u16 {
     240
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct WindowFrame {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SavedTabWindow {
+    pub tab_id: u64,
+    pub frame: WindowFrame,
+}
+
 /// Durable browser metadata. Live engine sessions never enter this file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SavedSession {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) main_frame: Option<WindowFrame>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) tab_window: Option<SavedTabWindow>,
     pub(crate) version: u32,
     pub(crate) profile_id: String,
     #[serde(default = "default_sidebar_open")]
@@ -153,6 +171,20 @@ pub(crate) fn is_private_space(id: &str) -> bool {
 }
 
 impl SavedSession {
+    pub(crate) fn valid_tab_window(&self) -> Option<SavedTabWindow> {
+        let space = self
+            .spaces
+            .iter()
+            .find(|s| s.id == self.active_space_id && !is_private_space(&s.id))?;
+        self.tab_window.filter(|window| {
+            window.tab_id != space.active_tab_id
+                && space.tabs.iter().any(|tab| tab.runtime_id == window.tab_id)
+                && !space
+                    .split_view
+                    .is_some_and(|split| split.other(window.tab_id).is_some())
+        })
+    }
+
     pub(crate) fn large_tab_labels(&self) -> bool {
         // Older profiles used the same preference for spacing and label size.
         self.large_tab_labels.unwrap_or(self.roomy_tabs)
@@ -161,6 +193,8 @@ impl SavedSession {
     pub(crate) fn fresh() -> Self {
         let space_id = Uuid::new_v4().to_string();
         Self {
+            main_frame: None,
+            tab_window: None,
             version: FORMAT_VERSION,
             profile_id: Uuid::new_v4().to_string(),
             sidebar_open: true,
@@ -479,6 +513,7 @@ impl SessionStore {
                 .ok_or_else(|| io::Error::other("A regular Space is required"))?;
             session.active_space_id.clone_from(&active.id);
         }
+        session.tab_window = session.valid_tab_window();
         Ok(session)
     }
 
@@ -1169,6 +1204,40 @@ mod tests {
         }
         assert_eq!(snapshot_files(&root).unwrap().len(), 2);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_a_background_tab_from_the_active_regular_space_can_restore_a_window() {
+        let mut session = SavedSession::fresh();
+        let frame = WindowFrame {
+            x: -900,
+            y: 70,
+            width: 860,
+            height: 640,
+        };
+        let window = SavedTabWindow { tab_id: 2, frame };
+        session.main_frame = Some(frame);
+        session.tab_window = Some(window);
+        assert!(session.valid_tab_window().is_none());
+        let mut tab = session.spaces[0].tabs[0].clone();
+        tab.runtime_id = 2;
+        tab.id = Uuid::new_v4().to_string();
+        session.spaces[0].tabs.push(tab);
+        session.next_tab_id = 3;
+        let mut restored: SavedSession =
+            serde_json::from_slice(&serde_json::to_vec(&session).unwrap()).unwrap();
+        restored.validate().unwrap();
+        assert_eq!(restored.main_frame, Some(frame));
+        assert_eq!(restored.valid_tab_window(), Some(window));
+        restored.spaces[0].split_view = Some(SplitView::new(1, 2));
+        assert!(restored.valid_tab_window().is_none());
+        restored.spaces[0].split_view = None;
+        restored.spaces[0].active_tab_id = 2;
+        assert!(restored.valid_tab_window().is_none());
+        restored.spaces[0].active_tab_id = 1;
+        restored.active_space_id = private_space_id();
+        restored.spaces[0].id = restored.active_space_id.clone();
+        assert!(restored.valid_tab_window().is_none());
     }
 
     #[test]

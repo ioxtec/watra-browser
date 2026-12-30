@@ -11,4 +11,4 @@ if [[ ! -f "$archive" ]]; then
 fi
 echo "$sha  $archive" | shasum -a 256 -c -
 mkdir -p target/sparkle
-tar -xf "$archive" -C target/sparkle
+tar -xf "$archive" -C target/sparkle ./Sparkle.framework ./bin ./LICENSE

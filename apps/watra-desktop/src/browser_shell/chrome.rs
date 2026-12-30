@@ -31,6 +31,7 @@ pub(super) enum Icon {
     Reload,
     Sidebar,
     Focus,
+    Settings,
     Menu,
     Terminal,
     Search,
@@ -105,6 +106,22 @@ pub(super) fn icon(icon: Icon, color: impl Into<Hsla>) -> impl IntoElement {
                     path.curve_to(p(3.5, 3.), p(1.5, 3.));
                     path.move_to(p(5.75, 3.5));
                     path.line_to(p(5.75, 12.5));
+                }
+                Icon::Settings => {
+                    let polar = |angle: f32, r: f32| p(8. + angle.cos() * r, 8. + angle.sin() * r);
+                    let step = std::f32::consts::TAU / 8.;
+                    path.move_to(polar(-0.3 * step, 5.));
+                    for tooth in 0..8 {
+                        for (offset, radius) in [(-0.14, 6.7), (0.14, 6.7), (0.3, 5.), (0.7, 5.)] {
+                            path.line_to(polar((tooth as f32 + offset) * step, radius));
+                        }
+                    }
+                    path.close();
+                    path.move_to(p(10., 8.));
+                    for i in 1..16 {
+                        path.line_to(polar(i as f32 * step / 2., 2.));
+                    }
+                    path.close();
                 }
                 Icon::Menu => {
                     for x in [3., 8., 13.] {

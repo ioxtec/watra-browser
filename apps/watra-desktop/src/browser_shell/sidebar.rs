@@ -8,6 +8,8 @@ use crate::{
     split_view::DIVIDER_WIDTH,
 };
 use gpui::{prelude::*, *};
+
+use crate::platform::Updater;
 use std::time::Duration;
 
 mod active_tab;
@@ -29,6 +31,7 @@ pub(super) fn render(
     cx: &mut Context<BrowserShell>,
 ) -> impl IntoElement {
     let palette = shell.chrome();
+
     let full_width = shell.sidebar_full_width(viewport_width);
     let storage_issue = shell.space_storage_issue_name();
     let has_page = shell.navigation_core.borrow().is_some();
@@ -125,6 +128,9 @@ pub(super) fn render(
                                         .child(new_tab(shell, false, cx).flex_1())
                                         .children(active_tab::button(shell, cx)),
                                 )
+                            })
+                            .when(shell.update_available, |sidebar| {
+                                sidebar.child(update_button(shell))
                             })
                             .child(spaces::dock(shell, full_width, cx))
                             .when(!shell.top_tabs, |sidebar| {
@@ -424,6 +430,54 @@ fn unmute_button(
                     cx.notify();
                 }
             }),
+        )
+}
+
+fn update_button(shell: &BrowserShell) -> impl IntoElement {
+    let palette = shell.chrome();
+    let hint = shell.localization.text("menu-updates");
+    let accent = shell.appearance.accent();
+    div()
+        .id("check-for-updates")
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .h(px(32.))
+        .px_2()
+        .mb_1()
+        .gap_2()
+        .rounded(px(8.))
+        .bg(chrome::tint(accent, 0.14))
+        .text_color(rgb(palette.text))
+        .text_size(px(12.5))
+        .cursor_pointer()
+        .hover(move |style| style.bg(chrome::tint(accent, 0.25)))
+        .active(|style| style.bg(rgba(palette.pressed)))
+        .tooltip(move |_, cx| cx.new(|_| Tooltip(hint.clone(), palette)).into())
+        .relative()
+        .child(
+            canvas(
+                |_, _, _| (),
+                |bounds, _, window, cx| {
+                    cx.global::<Updater>().position(window, bounds);
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
+        .child(chrome::icon(Icon::Reload, rgb(palette.text)))
+        .child(
+            div()
+                .flex_1()
+                .child(shell.localization.text("update-button")),
+        )
+        .child(
+            div()
+                .text_size(px(11.))
+                .text_color(rgb(palette.muted))
+                .child(option_env!("WATRA_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))),
         )
 }
 

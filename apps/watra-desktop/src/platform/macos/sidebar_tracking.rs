@@ -36,6 +36,12 @@ pub(crate) fn spawn(
                     next_motion_check = std::time::Instant::now() + Duration::from_secs(1);
                 }
                 let mut redraw = false;
+                if let Some(updater) = cx.try_global::<crate::platform::Updater>()
+                    && shell.update_available != updater.available()
+                {
+                    shell.update_available = updater.available();
+                    redraw = true;
+                }
                 let sidebar_progress = shell.sidebar_transition.value();
                 let hover_progress = shell.address_hover.value();
                 if shell.sidebar_progress != sidebar_progress

@@ -22,12 +22,13 @@ if [ -z "${CEF_PATH:-}" ]; then
     echo "CEF runtime not found. Build the CEF runtime first or set CEF_PATH." >&2
     exit 1
 fi
-output="$ROOT_DIR/target/watra"
+output="$ROOT_DIR/target/apps.noindex/watra"
 identifier=com.ioxtec.watra
 if [ "${1:-}" = --build-fixture ]; then
-    output="$ROOT_DIR/target/watra-fixture"
+    output="$ROOT_DIR/target/apps.noindex/watra-fixture"
     identifier=com.ioxtec.watra.fixture
 fi
+mkdir -p "$output"
 bundle-cef-app watra-desktop -o "$output" -i "$identifier" -d 'Watra'
 APP_BUNDLE="$output/watra-desktop.app"
 if [ "${1:-}" = --build-fixture ]; then

@@ -4,7 +4,10 @@ use super::{
 };
 use crate::{
     address_layout::{self, ChromeLayout},
-    platform::macos::context_menu,
+    platform::macos::{
+        application::{CheckForUpdates, OpenAbout, Quit},
+        context_menu,
+    },
     renderer_host::TerminalPresentation,
     settings,
 };
@@ -107,13 +110,13 @@ pub(super) fn render(
         .child(
             control(
                 shell.chrome(),
-                "settings-menu",
-                Icon::Menu,
+                "settings",
+                Icon::Settings,
                 shell.localization.text("toolbar-settings"),
                 true,
             )
             .absolute()
-            .left(px(layout.menu_left))
+            .left(px(layout.settings_left))
             .top(px(address_layout::BAR_TOP))
             .on_mouse_down(
                 MouseButton::Left,
@@ -126,6 +129,46 @@ pub(super) fn render(
                 }),
             ),
         )
+        .child(
+            control(
+                palette,
+                "quick-actions",
+                Icon::Menu,
+                shell.localization.text("toolbar-actions"),
+                true,
+            )
+            .absolute()
+            .left(px(layout.menu_left))
+            .top(px(address_layout::BAR_TOP))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |shell, _, window, cx| {
+                    cx.stop_propagation();
+                    quick_actions(shell, layout.menu_left, window, cx);
+                }),
+            ),
+        )
+}
+
+fn quick_actions(shell: &BrowserShell, left: f32, window: &Window, cx: &mut App) {
+    let entry = |key, action: Box<dyn Action>| context_menu::Entry::Action {
+        title: shell.localization.text(key),
+        checked: false,
+        action,
+    };
+    let mut entries = vec![entry("menu-about", Box::new(OpenAbout))];
+    if cx.has_global::<crate::platform::Updater>() {
+        entries.push(entry("menu-updates", Box::new(CheckForUpdates)));
+    }
+    entries.push(entry("menu-quit", Box::new(Quit)));
+    let anchor = point(
+        px(left),
+        px(address_layout::BAR_TOP + address_layout::CONTROL_SIZE),
+    );
+    let app = cx.to_async();
+    context_menu::show(window, anchor, entries, cx, move |action| {
+        let _ = app.update(|cx| cx.dispatch_action(action.as_ref()));
+    });
 }
 
 fn terminal_control(

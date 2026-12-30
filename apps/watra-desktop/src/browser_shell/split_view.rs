@@ -61,6 +61,10 @@ impl BrowserShell {
         else {
             return;
         };
+        self.prepare_background_tab(id, window);
+    }
+
+    pub(super) fn prepare_background_tab(&mut self, id: u64, window: &Window) {
         let Some(index) = self
             .tabs
             .iter()

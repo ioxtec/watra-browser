@@ -2,7 +2,7 @@
 pub(crate) mod macos;
 
 #[cfg(target_os = "macos")]
-pub(crate) use macos::{cef_application, cef_pump, window_chrome};
+pub(crate) use macos::{cef_application, cef_pump, updater::Updater, window_chrome};
 
 #[cfg(target_os = "macos")]
 pub(crate) fn run() {

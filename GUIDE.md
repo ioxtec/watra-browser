@@ -15,6 +15,20 @@ The shared engine API and application core are designed to work across operating
 
 The desktop shell currently supports multiple CEF-backed tabs, tab switching, tab closing, and a local new-tab page with a small set of shortcuts. Each tab owns an independent CEF browser so its page state remains available when switching tabs.
 
+## External links
+
+Watra declares support for HTTP and HTTPS links on macOS. With one Space, an incoming link opens in a new tab. With multiple Spaces, choose a destination for each link or cancel. The picker shows the origin and marks private Spaces. Links containing embedded credentials are rejected. Watra leaves the system default browser unchanged.
+
+For a local test, pass web links after `--` to the desktop executable. This uses the same queue and Space picker as incoming macOS links.
+
+## Second window
+
+Press **Command-N** in the main window to move the active tab to a separate window without reloading it. In Split View, the other pane stays in the main window. If the Space has just one tab, Watra creates a new tab in the main window.
+
+The second window holds one live tab. Its title shows the site origin and Space. Select that tab in the main window or close the second window to bring the tab back. Moving another tab replaces the one in the second window. Switching Spaces returns the detached tab to its original Space.
+
+**Command-Shift-W** closes the front window. While a second window is open, closing the main window hides it until the second window closes. **Command-Q** quits Watra. Regular Spaces restore both window frames and the detached tab after a restart. Private tabs stay out of session snapshots.
+
 ## Tabs and shortcuts
 
 Pinned tabs appear as favicon tiles at the top of the sidebar and survive restarts. Use **Command-Shift-D** to pin or unpin the active tab, or right-click a tile to unpin it. When the active pinned tab is away from its original address, its tile shows a return arrow. Click the arrow or press **Command-Option-R** to return. Entering an address outside a pinned tab's host opens a regular tab instead of replacing the pinned shortcut. Settings provide sections for tabs, spaces, privacy, shortcuts, and application details; the browser uses the system language when a translation is available and falls back to English.
@@ -143,8 +157,8 @@ Run the CEF crash-recovery smoke test on macOS with:
 
 ```sh
 ./script/build_and_run.sh --build-fixture
-python3 script/smoke-session-recovery.py target/watra-fixture/watra-desktop.app --all
-python3 script/smoke-session-recovery.py target/watra-fixture/watra-desktop.app --live-opfs
+python3 script/smoke-session-recovery.py target/apps.noindex/watra-fixture/watra-desktop.app --all
+python3 script/smoke-session-recovery.py target/apps.noindex/watra-fixture/watra-desktop.app --live-opfs
 ```
 
 Run this test in an isolated macOS session. Watra blocks activation before GPUI starts and checks for activation or visible windows at startup and every 50 ms during the test. Sampling can miss shorter changes. The test requests a hidden window in an isolated debug profile, rejects older bundles without background fixture support, runs against a localhost fixture and forcibly stops only the instances it launches. It checks both cookie types after 2 seconds and also requires local storage recovery after 8 and 20 seconds. A second space opens the same origin to check for isolation.
@@ -172,6 +186,14 @@ Run this test in an isolated macOS session. Watra blocks activation before GPUI 
 
 The adapter pins `cef 156.2.0`, which provides bindings for CEF 156.0.14. CEF binaries are fetched by the Rust package as needed; Chromium source code is not required. The desktop app embeds CEF as a native child view and bundles the framework, resources, and helper applications.
 
+## Local macOS installer
+
+Run `bash script/local_installer.sh` on an Apple silicon Mac with the same build tools as the release workflow. Set `SPARKLE_PUBLIC_KEY` to the verified Watra update public key and set `APPLE_APPLICATION` and `APPLE_INSTALLER` to the matching Developer ID identity names. The optional first argument selects the output directory. The default is `target/dist`.
+
+This command builds a signed PKG and a SHA-256 checksum. It does not publish an update or submit anything for notarization. Use the release workflow for distribution. Local builds use the workspace version, so the feed must offer a higher version for Sparkle to upgrade them.
+
+Development and test bundles use fixed paths under `target/apps.noindex`. Installer staging directories are temporary. Keep the installed copy in `/Applications`.
+
 ## macOS updates
 
 A push to main runs the release workflow for Apple Silicon. The first release
@@ -187,6 +209,6 @@ Keep a secure backup and retain the same key across releases. The public
 GitHub Releases feed and ZIP must be accessible without authentication.
 
 Install the first release manually. Sparkle checks every six hours and allows
-manual checks from the Watra menu. Development profiles skip the updater.
+manual checks from **… → Check for Updates** or the Watra menu. The **Update** button above the Space dock appears only when Sparkle finds a newer version. Development profiles skip the updater.
 Sparkle signatures protect updates. The [release workflow](script/APPLE_RELEASE.md) requires Developer ID signing and Apple notarization. Local builds and earlier releases may lack notarization. Test installation and profile recovery across
 two builds before distributing to users.
