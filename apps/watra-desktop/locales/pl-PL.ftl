@@ -315,7 +315,8 @@ ad-block-reset = Wyzeruj liczniki tej witryny
 ad-block-save-failed = Watra nie mogła zapisać wyjątku w blokowaniu reklam.
 
 media-play = Wznów odtwarzanie
-media-playing = Odtwarzanie
+media-show = Pokaż sterowanie odtwarzaniem
+media-hide = Ukryj sterowanie odtwarzaniem
 media-pause = Wstrzymaj odtwarzanie
 media-seek = Ustaw pozycję odtwarzania
 media-volume-down = Zmniejsz głośność odtwarzania

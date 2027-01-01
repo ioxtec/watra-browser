@@ -203,6 +203,7 @@ pub(crate) struct BrowserShell {
     renderer: Box<dyn RendererHost>,
     pub(crate) update_available: bool,
     sidebar_open: bool,
+    media_panel: sidebar::MediaPanel,
     sidebar_width: f32,
     new_tabs_first: bool,
     tab_suspension: bool,
@@ -335,6 +336,7 @@ impl BrowserShell {
             renderer,
             update_available: false,
             sidebar_open: saved.sidebar_open,
+            media_panel: Default::default(),
             sidebar_width: f32::from(
                 saved
                     .sidebar_width
@@ -2287,6 +2289,8 @@ pub(super) fn maximum_sidebar_width(available_width: f32) -> f32 {
 
 impl Render for BrowserShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.media_panel
+            .refresh(self.renderer.media_cards(&self.space_id));
         if let Some(updater) = cx.try_global::<crate::platform::Updater>() {
             updater.set_visible(
                 self.update_available

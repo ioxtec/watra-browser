@@ -36,19 +36,27 @@ pub(super) fn render(
     for tab in tabs {
         let id = tab.id;
         let active = id == shell.active_tab;
-        let can_return = active && shell.pinned_address_to_restore().is_some();
+        let can_return = active && shell.show_pinned_return();
+        let media = super::media::toggle(shell, id, cx);
+        let has_media = media.is_some();
         let icon = if can_return {
             chrome::icon(Icon::Back, icon_color).into_any_element()
         } else {
             let favicon = shell.favicons.borrow().get(&id).cloned();
             match favicon {
-                Some(image) => img(image).size(px(17.)).into_any_element(),
+                Some(image) => img(image)
+                    .size(px(if has_media { 16. } else { 17. }))
+                    .into_any_element(),
                 None => chrome::icon(Icon::Pin, icon_color).into_any_element(),
             }
         };
         let tile = div()
             .id(ElementId::Name(format!("pinned-tab-{id}").into()))
-            .w(px(tile_width))
+            .w(px(if has_media && tab.audio_muted {
+                tile_width.max(66.)
+            } else {
+                tile_width
+            }))
             .h(px(36.))
             .relative()
             .flex()
@@ -89,14 +97,17 @@ pub(super) fn render(
                 }),
             )
             .child(icon)
+            .children(media)
             .when(tab.audio_muted, |tile| {
                 tile.child(
-                    super::unmute_button(shell, id, cx)
-                        .absolute()
-                        .right(px(1.))
-                        .bottom(px(1.))
-                        .size(px(19.))
-                        .bg(rgb(shell.chrome_background())),
+                    super::unmute_button(shell, id, cx).when(!has_media, |button| {
+                        button
+                            .absolute()
+                            .right(px(1.))
+                            .bottom(px(1.))
+                            .size(px(19.))
+                            .bg(rgb(shell.chrome_background()))
+                    }),
                 )
             })
             .when(active, |tile| {

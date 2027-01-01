@@ -315,7 +315,8 @@ ad-block-reset = Reset counts for this site
 ad-block-save-failed = Watra could not save the ad blocking exception.
 
 media-play = Play media
-media-playing = Playing
+media-show = Show playback controls
+media-hide = Hide playback controls
 media-pause = Pause media
 media-seek = Seek in the media
 media-volume-down = Lower media volume

@@ -16,6 +16,7 @@ mod active_tab;
 mod archive;
 pub(super) mod groups;
 mod media;
+pub(super) use media::MediaPanel;
 mod pdf;
 mod pinned;
 mod reading;
@@ -104,7 +105,6 @@ pub(super) fn render(
                                     .flex()
                                     .flex_col()
                                     .gap(px(if shell.roomy_tabs { 5. } else { 3. }))
-                                    .children(media::render(shell, cx))
                                     .children(pdf::render(shell, cx))
                                     .children(reading::render(shell))
                                     .when(!shell.top_tabs, |list| {
@@ -113,6 +113,7 @@ pub(super) fn render(
                                     })
                                     .children(archive::render(shell, cx)),
                             )
+                            .children(media::render(shell, cx))
                             .children(
                                 storage_issue
                                     .filter(|_| has_page)
@@ -544,6 +545,8 @@ pub(super) fn tab_row(
     let group = SharedString::from(format!("tab-{id}"));
     let active = id == shell.active_tab;
     let pinned = tab.pinned_url.is_some();
+    let media_button = media::toggle(shell, id, cx);
+    let compact = media_button.is_some() && tab.audio_muted && !pinned;
     let accent = Hsla::from(rgb(shell.appearance.accent()));
     let icon_color = rgb(shell.chrome_accent());
     let favicon = shell.favicons.borrow().get(&id).cloned();
@@ -557,13 +560,19 @@ pub(super) fn tab_row(
         } else {
             33.
         }))
-        .when_some(width, |row, width| row.w(width))
-        .px(px(8.))
+        .when_some(width, |row, width| {
+            row.w(if media_button.is_some() {
+                width + px(23.)
+            } else {
+                width
+            })
+        })
+        .px(px(if compact { 4. } else { 8. }))
         .flex_shrink_0()
         .relative()
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap(px(if compact { 3. } else { 8. }))
         .rounded(px(8.))
         .cursor_pointer()
         .when(!active, |row| {
@@ -605,15 +614,16 @@ pub(super) fn tab_row(
                 .text_ellipsis()
                 .child(tab.title.clone()),
         )
-        .when(tab.audio_muted, |row| {
-            row.child(unmute_button(shell, id, cx))
-        })
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap(px(1.))
                 .flex_shrink_0()
+                .children(media_button)
+                .when(tab.audio_muted, |actions| {
+                    actions.child(unmute_button(shell, id, cx))
+                })
                 .when(!pinned, |actions| {
                     actions.child(
                         row_action(

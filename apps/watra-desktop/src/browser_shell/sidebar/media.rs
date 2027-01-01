@@ -20,16 +20,87 @@ impl Player {
     }
 }
 
-pub(super) fn render(shell: &BrowserShell, cx: &mut Context<BrowserShell>) -> Vec<Stateful<Div>> {
-    shell
-        .renderer
-        .media_cards(&shell.space_id)
-        .into_iter()
-        .filter_map(|(id, card)| {
-            let tab = shell.tabs.iter().find(|tab| tab.id == id)?;
-            Some(render_card(shell, tab, card, cx))
-        })
-        .collect()
+#[derive(Default)]
+pub(in crate::browser_shell) struct MediaPanel {
+    cards: Vec<(u64, MediaCard)>,
+    selected: Option<u64>,
+}
+
+impl MediaPanel {
+    pub(in crate::browser_shell) fn card(&self, id: u64) -> Option<&MediaCard> {
+        self.cards
+            .iter()
+            .find(|(tab, _)| *tab == id)
+            .map(|(_, card)| card)
+    }
+
+    pub(in crate::browser_shell) fn refresh(&mut self, cards: Vec<(u64, MediaCard)>) {
+        // Keep the panel across tab switches, but never transfer it to a new document.
+        if let Some(id) = self.selected {
+            let previous = self.card(id);
+            if !cards.iter().any(|(tab, card)| {
+                *tab == id && previous.is_some_and(|old| old.context == card.context)
+            }) {
+                self.selected = None;
+            }
+        }
+        self.cards = cards;
+    }
+
+    fn toggle(&mut self, id: u64) {
+        self.selected = (self.selected != Some(id) && self.card(id).is_some()).then_some(id);
+    }
+}
+
+pub(super) fn toggle(
+    shell: &BrowserShell,
+    id: u64,
+    cx: &mut Context<BrowserShell>,
+) -> Option<Stateful<Div>> {
+    let card = shell.media_panel.card(id)?;
+    let open = shell.media_panel.selected == Some(id) && shell.sidebar_open;
+    let palette = shell.chrome();
+    let label = shell
+        .localization
+        .text(if open { "media-hide" } else { "media-show" });
+    Some(
+        div()
+            .id(("media-toggle", id))
+            .size(px(22.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.))
+            .when(open, |button| button.bg(rgba(palette.pressed)))
+            .hover(|style| style.bg(rgba(palette.pressed)))
+            .cursor_pointer()
+            .tooltip(move |_, cx| cx.new(|_| Tooltip(label.clone(), palette)).into())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |shell, _, _, cx| {
+                    cx.stop_propagation();
+                    if !shell.sidebar_open {
+                        shell.media_panel.selected = None;
+                        shell.set_sidebar_open(true);
+                    }
+                    shell.media_panel.toggle(id);
+                    cx.notify();
+                }),
+            )
+            .child(playback_indicator(shell, id, card.playback.playing)),
+    )
+}
+
+pub(super) fn render(
+    shell: &BrowserShell,
+    cx: &mut Context<BrowserShell>,
+) -> Option<Stateful<Div>> {
+    let id = shell.media_panel.selected?;
+    let tab = shell.tabs.iter().find(|tab| tab.id == id)?;
+    let card = shell.media_panel.card(id)?;
+    Some(render_card(shell, tab, card, cx))
 }
 
 fn render_card(
@@ -41,13 +112,13 @@ fn render_card(
         title,
         artist,
         artwork,
-    }: MediaCard,
+    }: &MediaCard,
     cx: &mut Context<BrowserShell>,
 ) -> Stateful<Div> {
     let palette = shell.chrome();
     let player = Player {
         tab: tab.id,
-        document: context,
+        document: context.clone(),
         player: playback.player,
     };
     let (glyph, toggle_label) = if playback.playing {
@@ -74,7 +145,7 @@ fn render_card(
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .when_some(artwork, |header, artwork| {
+                .when_some(artwork.clone(), |header, artwork| {
                     header.child(img(artwork).size(px(32.)).flex_shrink_0().rounded(px(4.)))
                 })
                 .child(
@@ -89,9 +160,9 @@ fn render_card(
                                 .whitespace_nowrap()
                                 .text_ellipsis()
                                 .overflow_hidden()
-                                .child(title.unwrap_or_else(|| tab.title.clone())),
+                                .child(title.clone().unwrap_or_else(|| tab.title.clone())),
                         )
-                        .when_some(artist, |labels, artist| {
+                        .when_some(artist.clone(), |labels, artist| {
                             labels.child(
                                 div()
                                     .text_size(px(11.))
@@ -103,11 +174,30 @@ fn render_card(
                             )
                         }),
                 )
-                .when(playback.playing, |header| {
-                    header.child(playback_indicator(shell))
-                }),
+                .child(
+                    div()
+                        .id("hide-media-panel")
+                        .size(px(22.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(5.))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgba(palette.pressed)))
+                        .tooltip({
+                            let label = shell.localization.text("media-hide");
+                            move |_, cx| cx.new(|_| Tooltip(label.clone(), palette)).into()
+                        })
+                        .on_click(cx.listener(|shell, _, _, cx| {
+                            shell.media_panel.selected = None;
+                            cx.stop_propagation();
+                            cx.notify();
+                        }))
+                        .child(super::chrome::icon(super::Icon::Close, rgb(palette.muted))),
+                ),
         )
-        .child(progress(shell, playback, &player, cx))
+        .child(progress(shell, *playback, &player, cx))
         .child(
             div()
                 .flex()
@@ -149,30 +239,25 @@ fn render_card(
         )
 }
 
-fn playback_indicator(shell: &BrowserShell) -> AnyElement {
-    let palette = shell.chrome();
-    let label = shell.localization.text("media-playing");
-    let accent = rgb(shell.chrome_accent());
-    let indicator = div()
-        .id("media-playing")
-        .flex()
-        .flex_none()
-        .items_end()
-        .gap(px(2.))
-        .h(px(10.))
-        .tooltip(move |_, cx| cx.new(|_| Tooltip(label.clone(), palette)).into());
-    let draw = move |indicator: Stateful<Div>, phase: f32| {
+fn playback_indicator(shell: &BrowserShell, id: u64, playing: bool) -> AnyElement {
+    let accent = rgb(if playing {
+        shell.chrome_accent()
+    } else {
+        shell.chrome().muted
+    });
+    let indicator = div().flex().flex_none().items_end().gap(px(2.)).h(px(10.));
+    let draw = move |indicator: Div, phase: f32| {
         indicator.children([0., 0.26, 0.62].map(|offset| {
             let height = 6. + ((phase + offset) * TAU).sin() * 3.;
             div().w(px(2.)).h(px(height)).rounded(px(1.)).bg(accent)
         }))
     };
-    if shell.reduce_motion {
+    if !playing || shell.reduce_motion {
         return draw(indicator, 0.).into_any_element();
     }
     indicator
         .with_animation(
-            "media-playing-motion",
+            ("media-playing-motion", id),
             Animation::new(Duration::from_millis(900)).repeat(),
             draw,
         )
@@ -283,4 +368,54 @@ fn button(
 
 fn timestamp(seconds: u64) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MediaCard, MediaPanel, MediaPlayback};
+
+    fn card(context: &str, playing: bool) -> MediaCard {
+        MediaCard {
+            context: context.into(),
+            playback: MediaPlayback {
+                player: 1,
+                playing,
+                elapsed: 10,
+                duration: Some(60),
+                volume: 75,
+            },
+            title: None,
+            artist: None,
+            artwork: None,
+        }
+    }
+
+    #[test]
+    fn panel_is_opt_in_and_follows_the_selected_tab_through_pause() {
+        let mut panel = MediaPanel::default();
+        panel.refresh(vec![(1, card("a", true)), (2, card("b", true))]);
+        assert_eq!(panel.selected, None);
+        panel.toggle(1);
+        panel.refresh(vec![(2, card("b", true)), (1, card("a", false))]);
+        assert_eq!(panel.selected, Some(1));
+        panel.toggle(2);
+        assert_eq!(panel.selected, Some(2));
+        panel.toggle(2);
+        assert_eq!(panel.selected, None);
+        assert!(panel.card(2).unwrap().playback.playing);
+    }
+
+    #[test]
+    fn panel_closes_when_the_source_leaves_the_space_or_navigates() {
+        let mut panel = MediaPanel::default();
+        panel.refresh(vec![(1, card("original", true))]);
+        panel.toggle(1);
+        panel.refresh(vec![(1, card("new", true))]);
+        assert_eq!(panel.selected, None);
+        panel.toggle(1);
+        panel.refresh(vec![(2, card("other", true))]);
+        assert_eq!(panel.selected, None);
+        panel.toggle(1);
+        assert_eq!(panel.selected, None);
+    }
 }

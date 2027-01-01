@@ -65,7 +65,12 @@ impl BrowserShell {
         }
     }
 
-    pub(super) fn pinned_address_to_restore(&self) -> Option<&str> {
+    pub(super) fn show_pinned_return(&self) -> bool {
+        self.media_panel.card(self.active_tab).is_none()
+            && self.pinned_address_to_restore().is_some()
+    }
+
+    fn pinned_address_to_restore(&self) -> Option<&str> {
         let tab = self.tabs.iter().find(|tab| tab.id == self.active_tab)?;
         let address = tab.pinned_url.as_deref()?;
         (self.page_url_for_tab(tab).as_deref() != Some(address)).then_some(address)

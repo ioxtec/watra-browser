@@ -35,9 +35,11 @@ The toolbar follows the dominant CSS background at the top of the active web pag
 
 ## Tabs and shortcuts
 
-Pinned tabs appear as favicon tiles at the top of the sidebar and survive restarts. Use **Command-Shift-D** to pin or unpin the active tab, or right-click a tile to unpin it. When the active pinned tab is away from its original address, its tile shows a return arrow. Click the arrow or press **Command-Option-R** to return. Entering an address outside a pinned tab's host opens a regular tab instead of replacing the pinned shortcut. Settings provide sections for tabs, spaces, privacy, shortcuts, and application details; the browser uses the system language when a translation is available and falls back to English.
+Pinned tabs appear as favicon tiles at the top of the sidebar and survive restarts. Use **Command-Shift-D** to pin or unpin the active tab, or right-click a tile to unpin it. When the active pinned tab is away from its original address, its tile shows a return arrow unless it has an audio or video player. During playback or pause, the favicon stays in place and **Command-Option-R** still returns to the pinned address. Click the arrow or press **Command-Option-R** to return. Entering an address outside a pinned tab's host opens a regular tab instead of replacing the pinned shortcut. Settings provide sections for tabs, spaces, privacy, shortcuts, and application details; the browser uses the system language when a translation is available and falls back to English.
 
 Use **Control-Tab** or **Control-Shift-Tab** to cycle through tabs in the active space. Use **Command-1** through **Command-8** to jump to a position in sidebar order, with pinned tabs first. **Command-9** jumps to the last tab. **Command-Shift-T** reopens the most recently closed web page from that space; the last 20 closed pages per space survive restarts.
+
+Click the equalizer next to a tab or pinned favicon to show its playback controls at the bottom of the sidebar. The bars move during playback unless Reduce Motion is on. Switch tabs to browse while keeping the player available. Click another equalizer to control that tab, or click the same one again or **×** to hide the panel without stopping playback.
 
 Use **Command-Shift-M** or **Watra → Toggle Tab Mute** to change the current tab's audio. Click the speaker on a muted row or pinned tile to unmute that tab, including when another tab is selected.
 

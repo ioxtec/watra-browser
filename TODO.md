@@ -29,7 +29,8 @@ Use patch releases for fixes and small features (0.7.1, 0.7.2). Reserve minor re
 - [x] Navigate or search Google from the address bar, switch to matching tabs, revisit recent pages and find text on a page.
 - [x] Browse local history by Space or tab. Search, import and export Space bookmarks and copy tab lists as Markdown.
 - [x] Choose a download destination, track progress and cancel transfers in the current Space.
-- [x] Mute individual tabs, use Picture in Picture and show playback, PDF and reading progress in the sidebar.
+- [x] Mute individual tabs, use Picture in Picture and show PDF and reading progress in the sidebar.
+- [x] Open playback controls from a tab or pinned tile without navigating away or covering the tab list.
 - [x] Block requests to a small built-in list of ad hosts with site exceptions per Space.
 - [x] Add signed Sparkle updates and automate macOS release packaging.
 

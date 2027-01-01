@@ -64,9 +64,7 @@ impl BrowserShell {
                     lines.push(host);
                 }
                 if !self.top_tabs && tab.pinned_url.is_some() {
-                    let hint = if tab.id == self.active_tab
-                        && self.pinned_address_to_restore().is_some()
-                    {
+                    let hint = if tab.id == self.active_tab && self.show_pinned_return() {
                         "return-to-pinned-address"
                     } else {
                         "unpin-tab-hint"
