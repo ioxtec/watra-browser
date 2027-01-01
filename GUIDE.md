@@ -218,7 +218,17 @@ and the matching private key in the Actions secret `SPARKLE_PRIVATE_KEY`.
 Keep a secure backup and retain the same key across releases. The public
 GitHub Releases feed and ZIP must be accessible without authentication.
 
-Install the first release manually. Sparkle checks every six hours and allows
+For a personal installation, extract the release ZIP and move **Watra.app** to
+`~/Applications` before first launch. If switching from a system installation,
+quit Watra first, then open the copy in your home folder and update your Dock
+shortcut. Both copies use the same profile. macOS may require authorization
+to replace a system-owned app.
+
+Starting with 0.7.5, click **Update** next to the offered version to install
+the signed update and restart Watra. A manual check still asks whether to
+install the version it finds. A different version requires a fresh decision.
+The updater in the version you are leaving handles the upgrade.
+ Sparkle checks every six hours and allows
 manual checks from **… → Check for Updates** or the Watra menu. The **Update** button above the Space dock appears only when Sparkle finds a newer version. Development profiles skip the updater.
 Sparkle signatures protect updates. The [release workflow](script/APPLE_RELEASE.md) requires Developer ID signing and Apple notarization. Local builds and earlier releases may lack notarization. Test installation and profile recovery across
 two builds before distributing to users.

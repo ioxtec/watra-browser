@@ -108,6 +108,7 @@ settings-shortcut-history = Otwórz historię
 settings-shortcut-tab-history = Historia karty
 settings-shortcut-new-space = Nowa przestrzeń
 settings-shortcut-switch-space = Przełącz przestrzeń
+update-restart = Zainstaluj aktualizację i uruchom Watrę ponownie
 update-button = Aktualizuj
 menu-updates = Sprawdź aktualizacje…
 menu-about = O programie Watra
