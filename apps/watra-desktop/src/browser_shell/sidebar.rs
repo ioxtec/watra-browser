@@ -131,7 +131,7 @@ pub(super) fn render(
                                 )
                             })
                             .when(shell.update_available, |sidebar| {
-                                sidebar.child(update_button(shell))
+                                sidebar.child(update_button(shell, cx))
                             })
                             .child(spaces::dock(shell, full_width, cx))
                             .when(!shell.top_tabs, |sidebar| {
@@ -434,9 +434,9 @@ fn unmute_button(
         )
 }
 
-fn update_button(shell: &BrowserShell) -> impl IntoElement {
+fn update_button(shell: &BrowserShell, cx: &App) -> impl IntoElement + use<> {
     let palette = shell.chrome();
-    let hint = shell.localization.text("menu-updates");
+    let hint = shell.localization.text("update-restart");
     let accent = shell.appearance.accent();
     div()
         .id("check-for-updates")
@@ -478,7 +478,11 @@ fn update_button(shell: &BrowserShell) -> impl IntoElement {
             div()
                 .text_size(px(11.))
                 .text_color(rgb(palette.muted))
-                .child(option_env!("WATRA_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))),
+                .child(
+                    cx.global::<Updater>()
+                        .available_version()
+                        .unwrap_or_default(),
+                ),
         )
 }
 

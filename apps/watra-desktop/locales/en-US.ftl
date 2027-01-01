@@ -108,6 +108,7 @@ settings-shortcut-history = Open history
 settings-shortcut-tab-history = Tab History
 settings-shortcut-new-space = New space
 settings-shortcut-switch-space = Switch space
+update-restart = Install the update and restart Watra
 update-button = Update
 menu-updates = Check for Updates…
 menu-about = About Watra

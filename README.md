@@ -30,6 +30,6 @@ Use **Split View** to read a trail guide beside your itinerary. When you need th
 
 ## Try Watra
 
-[Download Watra for Apple silicon](https://github.com/ioxtec/watra-browser/releases/latest) and open the `.pkg` installer. Watra checks for updates automatically. Use **… → Check for Updates** or the Watra menu to check manually. **Update** appears above the Space dock when a newer version is available.
+[Download Watra for Apple silicon](https://github.com/ioxtec/watra-browser/releases/latest) as a ZIP. Unzip it and move **Watra.app** to **Applications** in your home folder (`~/Applications`) before opening it. This keeps the app writable by your account. The optional system-wide PKG may require an administrator password for updates. Watra checks for updates automatically. Use **… → Check for Updates** or the Watra menu to check manually. **Update** appears above the Space dock when a newer version is available.
 
 See the [guide](GUIDE.md) for shortcuts, session recovery and instructions for [running from source](GUIDE.md#development).

@@ -105,6 +105,10 @@ Use patch releases for fixes and small features (0.7.1, 0.7.2). Reserve minor re
 
 - [x] Rank blocked destinations across recent sites in the active Space and reset its counts independently of filtering exceptions.
 
+### 0.7.5 — Playback and updates
+
+- [x] Install the offered application update and restart after one confirmation. Document user-owned ZIP installations.
+
 ### 0.8.0 — Content blocking and engine maintenance
 
 - [ ] Expand blocking beyond the built-in hosts. Test new rules with per-site exceptions in separate Spaces.
