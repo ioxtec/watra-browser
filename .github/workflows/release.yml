@@ -41,7 +41,7 @@ jobs:
         run: |
           cargo install cef --version '=156.2.0' --features build-util --bin bundle-cef-app --locked
           bash script/archive.sh
-      - name: Sign, notarize and validate app and installer
+      - name: Sign, notarize and validate app and DMG
         env:
           VERSION: ${{ steps.archive.outputs.version }}
           APPLE_P12_BASE64: ${{ secrets.APPLE_P12_BASE64 }}
@@ -70,4 +70,4 @@ jobs:
           fi
           zip="target/dist/Watra-$VERSION-macOS-arm64.zip"
           gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Watra $VERSION" \
-            --notes-file target/dist/RELEASE_NOTES.md "$zip" "$zip.sha256" "${zip%.zip}.pkg" "${zip%.zip}.pkg.sha256" target/dist/appcast.xml
+            --notes-file target/dist/RELEASE_NOTES.md "$zip" "$zip.sha256" "${zip%.zip}.dmg" "${zip%.zip}.dmg.sha256" target/dist/appcast.xml

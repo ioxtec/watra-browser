@@ -5,7 +5,6 @@ cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
 : "${SPARKLE_PUBLIC_KEY:?Use the public key from a verified Watra release}"
 : "${APPLE_APPLICATION:?Missing Developer ID Application identity}"
-: "${APPLE_INSTALLER:?Missing Developer ID Installer identity}"
 out=${1:-target/dist}
 mkdir -p "$out" target/apps.noindex
 out=$(cd "$out" && pwd)
@@ -14,13 +13,9 @@ trap 'rm -rf "$work"' EXIT
 bash script/archive.sh --app-only "$work"
 app="$work/Watra.app"
 version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
-pkg="Watra-$version-macOS-arm64.pkg"
+image="Watra-$version-macOS-arm64.dmg"
 bash script/sign_app.sh "$app"
-bash script/installer.sh "$app" "$work"
-mkdir "$work/signed"
-productsign --timestamp --sign "$APPLE_INSTALLER" "$work/$pkg" "$work/signed/$pkg"
-cd "$work/signed"
-pkgutil --check-signature "$pkg"
-shasum -a 256 "$pkg" > "$pkg.sha256"
-mv "$pkg" "$pkg.sha256" "$out/"
-echo "Signed local installer (not notarized): $out/$pkg"
+bash script/installer.sh "$app" "$out"
+cd "$out"
+shasum -a 256 "$image" > "$image.sha256"
+echo "Signed local disk image (not notarized): $out/$image"

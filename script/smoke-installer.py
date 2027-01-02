@@ -1,4 +1,4 @@
-"""Run a trusted local Watra package against a disposable loopback cookie test."""
+"""Run a trusted local Watra disk image against a disposable loopback cookie test."""
 
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -8,6 +8,8 @@ import subprocess
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from uuid import uuid4
+
+from verify_dmg import copy_app
 
 
 def check_browser(app, home):
@@ -61,15 +63,14 @@ def check_browser(app, home):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("package", type=Path)
+    parser.add_argument("image", type=Path)
     args = parser.parse_args()
     staging = Path(__file__).resolve().parents[1] / "target/apps.noindex"
     staging.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=staging) as directory:
         root = Path(directory)
-        subprocess.run(["pkgutil", "--expand-full", args.package.resolve(), root / "expanded"], check=True)
-        app = root / "expanded/app.pkg/Payload/Watra.app"
-        subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+        app = root / "Watra.app"
+        copy_app(args.image, app)
         home = root / "home"
         home.mkdir(mode=0o700)
         check_browser(app, home)

@@ -198,13 +198,13 @@ The adapter pins `cef 156.2.0`, which provides bindings for CEF 156.0.14. CEF bi
 
 ## Local macOS installer
 
-Run `bash script/local_installer.sh` on an Apple silicon Mac with the same build tools as the release workflow. Set `SPARKLE_PUBLIC_KEY` to the verified Watra update public key and set `APPLE_APPLICATION` and `APPLE_INSTALLER` to the matching Developer ID identity names. The optional first argument selects the output directory. The default is `target/dist`.
+Run `bash script/local_installer.sh` on an Apple silicon Mac with the same build tools as the release workflow. Set `SPARKLE_PUBLIC_KEY` to the verified Watra update public key and set `APPLE_APPLICATION` to the Developer ID Application identity name. The optional first argument selects the output directory. The default is `target/dist`.
 
-This command builds a signed PKG and a SHA-256 checksum. It does not publish an update or submit anything for notarization. Use the release workflow for distribution. Local builds use the workspace version, so the feed must offer a higher version for Sparkle to upgrade them.
+This command builds a signed DMG and a SHA-256 checksum. It does not publish an update or submit anything for notarization. Use the release workflow for distribution. Local builds use the workspace version, so the feed must offer a higher version for Sparkle to upgrade them.
 
 Development and test bundles use fixed paths under `target/apps.noindex`. Installer staging directories are temporary. Keep the installed copy in `/Applications`.
 
-Run `python3 -B script/smoke-installer.py path/to/local.pkg` only with a trusted local build. Quit the test window with Cmd-Q after the cookie check. The script unpacks the app temporarily and uses a disposable development profile with Chromium's mock keychain. It tests HTTP cookies and clean shutdown. Test Sparkle and real Keychain access separately with a signed installation in a normal macOS user session. Running a regular profile with a redirected home can trigger a missing Keychain prompt.
+Run `python3 -B script/smoke-installer.py path/to/local.dmg` only with a trusted local build. Quit the test window with Cmd-Q after the cookie check. The script mounts the image read-only and copies the app temporarily and uses a disposable development profile with Chromium's mock keychain. It tests HTTP cookies and clean shutdown. Test Sparkle and real Keychain access separately with a signed installation in a normal macOS user session. Running a regular profile with a redirected home can trigger a missing Keychain prompt.
 
 ## macOS updates
 
@@ -220,11 +220,14 @@ and the matching private key in the Actions secret `SPARKLE_PRIVATE_KEY`.
 Keep a secure backup and retain the same key across releases. The public
 GitHub Releases feed and ZIP must be accessible without authentication.
 
-For a personal installation, extract the release ZIP and move **Watra.app** to
-`~/Applications` before first launch. If switching from a system installation,
-quit Watra first, then open the copy in your home folder and update your Dock
-shortcut. Both copies use the same profile. macOS may require authorization
-to replace a system-owned app.
+Open the DMG and drag **Watra.app** onto the **Applications** shortcut.
+Eject the disk image, then launch **/Applications/Watra.app**. The ZIP is used by Sparkle.
+
+To replace a previous PKG installation, quit Watra and choose **Replace** in Finder.
+macOS may request administrator approval for this migration. Open the installed copy
+and verify the version before moving any older copy in your home folder to the Trash.
+Both copies use the same profile. A managed or read-only installation may still
+require authorization for updates.
 
 Starting with 0.7.5, click **Update** next to the offered version to install
 the signed update and restart Watra. A manual check still asks whether to

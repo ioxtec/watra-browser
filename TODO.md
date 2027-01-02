@@ -109,6 +109,10 @@ Use patch releases for fixes and small features (0.7.1, 0.7.2). Reserve minor re
 
 - [x] Install the offered application update and restart after one confirmation. Document user-owned ZIP installations.
 
+### macOS distribution
+
+- [x] Replace the PKG with a drag-to-Applications DMG and keep the signed ZIP for Sparkle.
+
 ### 0.8.0 — Content blocking and engine maintenance
 
 - [ ] Expand blocking beyond the built-in hosts. Test new rules with per-site exceptions in separate Spaces.

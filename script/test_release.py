@@ -5,6 +5,56 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from verify_dmg import check_layout, manifest
+
+
+class DiskImageTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.volume = Path(temporary.name)
+        self.app = self.volume / "Watra.app"
+        self.app.mkdir()
+        self.link = self.volume / "Applications"
+        self.link.symlink_to("/Applications")
+        layout = Path(__file__).resolve().parents[1] / "assets/Watra.dmg-layout"
+        (self.volume / ".DS_Store").write_bytes(layout.read_bytes())
+
+    def test_drag_target_is_system_applications(self):
+        self.assertEqual(check_layout(self.volume), self.app)
+        self.link.unlink()
+        self.link.symlink_to(Path.home() / "Applications")
+        with self.assertRaisesRegex(ValueError, "must point to"):
+            check_layout(self.volume)
+
+    def test_app_cannot_be_a_shortcut(self):
+        self.app.rmdir()
+        self.app.symlink_to("/Applications/Watra.app")
+        with self.assertRaises(ValueError):
+            check_layout(self.volume)
+
+    def test_extra_installer_is_rejected(self):
+        (self.volume / "Installer.pkg").touch()
+        with self.assertRaises(ValueError):
+            check_layout(self.volume)
+
+    def test_bundle_comparison_detects_content_mode_and_link_changes(self):
+        binary = self.app / "Watra"
+        binary.write_bytes(b"first")
+        binary.chmod(0o755)
+        link = self.app / "link"
+        link.symlink_to("Watra")
+        expected = dict(manifest(self.app))
+        binary.write_bytes(b"other")
+        self.assertNotEqual(dict(manifest(self.app)), expected)
+        binary.write_bytes(b"first")
+        binary.chmod(0o644)
+        self.assertNotEqual(dict(manifest(self.app)), expected)
+        binary.chmod(0o755)
+        link.unlink()
+        link.symlink_to("other")
+        self.assertNotEqual(dict(manifest(self.app)), expected)
+
 
 class ReleaseTests(unittest.TestCase):
     def test_release_history(self):
