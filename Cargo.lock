@@ -6298,14 +6298,14 @@ dependencies = [
 
 [[package]]
 name = "watra-core"
-version = "0.7.5"
+version = "0.7.6"
 dependencies = [
  "watra-engine-api",
 ]
 
 [[package]]
 name = "watra-desktop"
-version = "0.7.5"
+version = "0.7.6"
 dependencies = [
  "base64 0.22.1",
  "block2",
@@ -6337,11 +6337,11 @@ dependencies = [
 
 [[package]]
 name = "watra-engine-api"
-version = "0.7.5"
+version = "0.7.6"
 
 [[package]]
 name = "watra-engine-cef"
-version = "0.7.5"
+version = "0.7.6"
 dependencies = [
  "cef",
  "serde_json",
