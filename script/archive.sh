@@ -46,6 +46,7 @@ for key in SUEnableAutomaticChecks SUAutomaticallyUpdate SUVerifyUpdateBeforeExt
     plutil -insert "$key" -bool YES "$plist"
 done
 plutil -insert SUScheduledCheckInterval -integer 21600 "$plist"
+python3 -B script/cef_helpers.py "$app"
 bash script/app_icon.sh "$app"
 bash script/media_usage.sh "$app"
 bash script/web_links.sh "$app"

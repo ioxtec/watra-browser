@@ -40,6 +40,7 @@ package_id=$(cargo pkgid --locked --package watra-desktop)
 version="${package_id##*#}"
 version="${version##*@}"
 /usr/bin/plutil -replace CFBundleShortVersionString -string "$version" "$APP_BUNDLE/Contents/Info.plist"
+python3 -B script/cef_helpers.py "$APP_BUNDLE"
 bash script/app_icon.sh "$APP_BUNDLE"
 bash script/media_usage.sh "$APP_BUNDLE"
 codesign --force --deep --sign - "$APP_BUNDLE"

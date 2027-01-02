@@ -1,11 +1,39 @@
 """Exercise release metadata without touching the working repository."""
+import plistlib
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+from cef_helpers import configure_helpers
 from verify_dmg import check_layout, manifest
+
+
+class HelperTests(unittest.TestCase):
+    def test_only_the_main_app_uses_the_browser_identifier(self):
+        for parent in ("com.ioxtec.watra", "com.ioxtec.watra.fixture"):
+            with self.subTest(parent=parent), tempfile.TemporaryDirectory() as root:
+                contents = Path(root) / "Contents"
+                contents.mkdir()
+                main = contents / "Info.plist"
+                main.write_bytes(plistlib.dumps({"CFBundleIdentifier": parent}))
+                paths = []
+                for role in ("", " (Alerts)", " (GPU)", " (Plugin)", " (Renderer)"):
+                    name = "watra-desktop Helper" + role
+                    path = contents / "Frameworks" / (name + ".app") / "Contents/Info.plist"
+                    path.parent.mkdir(parents=True)
+                    path.write_bytes(plistlib.dumps({
+                        "CFBundleIdentifier": parent, "CFBundleExecutable": name, "LSUIElement": "1",
+                    }))
+                    paths.append(path)
+                configure_helpers(Path(root))
+                self.assertEqual(plistlib.loads(main.read_bytes())["CFBundleIdentifier"], parent)
+                helpers = [plistlib.loads(path.read_bytes()) for path in paths]
+                ids = {helper["CFBundleIdentifier"] for helper in helpers}
+                self.assertEqual(len(ids), len(paths))
+                self.assertTrue(all(identifier.startswith(parent + ".helper") for identifier in ids))
+                self.assertTrue(all(helper["LSUIElement"] is True for helper in helpers))
 
 
 class DiskImageTests(unittest.TestCase):
