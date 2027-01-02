@@ -128,6 +128,7 @@ Use patch releases for fixes and small features (0.7.1, 0.7.2). Reserve minor re
 
 ### 1.0.0 — Stable macOS release
 
+- [x] Add a recovery fixture for two accounts on the same origin with Split View in one Space and a renderer crash in the other.
 - [ ] Pass a full daily-use scenario with two accounts, Split View, downloads, a renderer crash and a restart without losing or mixing Space data.
 - [ ] Verify clean installation, upgrade from the release candidate and recovery from an interrupted update on every supported macOS version.
 - [ ] Resolve release-blocking issues and publish the supported system requirements, known limitations and recovery instructions.

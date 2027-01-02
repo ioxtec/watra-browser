@@ -426,7 +426,10 @@ fetch("/report", {{ method: "POST", body: localStorage.getItem("watra_recovery")
             payload = self.rfile.read(length)
             if storage == "account":
                 cookie = SimpleCookie(self.headers.get("Cookie", "")).get("account")
-                state["reports"].put((cookie.value if cookie else "", payload))
+                report = (cookie.value if cookie else "", payload)
+                if state.get("identify_panes"):
+                    report = (self.headers.get("X-Fixture-Pane"), report)
+                state["reports"].put(report)
             elif storage_page is not None or storage in ("navigation", "history-titles", "tab-scroll", "zoom"):
                 state["reports"].put(payload)
             elif storage == "split-view":
@@ -1365,7 +1368,7 @@ def account_page(seed):
         };
     });
     const body = [localStorage.getItem("account"), saved, cached, indexed].join("|");
-    await fetch("/report", {method:"POST", body});
+    await fetch("/report", {method:"POST", body, headers:{"X-Fixture-Pane": location.hash.slice(1)}});
 })();
 </script>""" % json.dumps(seed)
 
@@ -1418,6 +1421,67 @@ def exercise_private_spaces(executable):
                         raise RuntimeError("Normal exit failed")
             check_profile()
         print("Private Spaces isolated site data and left regular sessions intact after quit and forced stop", flush=True)
+
+
+def check_account_reports(state, process, account, panes):
+    expected = (account, "|".join([account] * 4).encode())
+    remaining = set(panes)
+    while remaining:
+        pane, actual = await_report(state["reports"], process)
+        if pane not in remaining or actual != expected:
+            raise RuntimeError(f"Unexpected pane or account data for {account}: {pane!r}, {actual!r}")
+        remaining.remove(pane)
+
+
+def exercise_split_accounts(executable):
+    with TemporaryDirectory(prefix="watra-accounts-") as temporary, serve_fixture(storage="account") as (url, state):
+        root = Path(temporary).resolve()
+        directory = root / "Development"
+        first, work = seed_session(directory, url + "#left")
+        state["identify_panes"] = True
+        for space, account, pane in ((first.name, "personal", "left"), (work, "work", "work")):
+            select_space(directory, space, first_url=url + "#" + pane)
+            state.update(seed=account, reports=Queue())
+            with run_app(executable, root, "seed-" + account) as process:
+                check_account_reports(state, process, account, [pane])
+                time.sleep(8)
+
+        latest = max(directory.glob("session-*.json"))
+        session = json.loads(latest.read_text())
+        personal = next(space for space in session["spaces"] if space["id"] == first.name)
+        right = session["next_tab_id"]
+        personal["tabs"].append(dict(id=str(uuid4()), runtime_id=right, title="Right", url=url + "#right"))
+        personal["split_view"] = dict(left=personal["active_tab_id"], right=right, left_share=60)
+        session["next_tab_id"] += 1
+        session["active_space_id"] = first.name
+        write_snapshot(directory, int(latest.stem.removeprefix("session-")) + 1, session)
+
+        # Never reseed on recovery. A missing cookie or offline record must fail the check.
+        state.update(seed=None, reports=Queue())
+        with run_app(executable, root, "personal-split") as process:
+            check_account_reports(state, process, "personal", ["left", "right"])
+
+        # Stop only the single renderer in the active work Space.
+        select_space(directory, work)
+        log = directory / "Logs/watra.log"
+        arguments = ("--disable-features=SpareRendererForSitePerProcess",)
+        state["reports"] = Queue()
+        with run_app(executable, root, "work-crash", arguments=arguments) as process:
+            check_account_reports(state, process, "work", ["work"])
+            offset = log.stat().st_size
+            os.kill(only_renderer_child(process), signal.SIGKILL)
+            await_log_event(log, "tab.renderer.stopped id=2", process, offset=offset)
+            if process.poll() is not None:
+                raise RuntimeError("Watra exited after its work renderer stopped")
+
+        state["reports"] = Queue()
+        with run_app(executable, root, "work-restart") as process:
+            check_account_reports(state, process, "work", ["work"])
+        select_space(directory, first.name)
+        state["reports"] = Queue()
+        with run_app(executable, root, "personal-restart") as process:
+            check_account_reports(state, process, "personal", ["left", "right"])
+        print("Both accounts and both personal panes recovered after the work renderer stopped", flush=True)
 
 
 def exercise_site_data(executable):
@@ -1665,6 +1729,7 @@ def main():
         ("--history-titles", "check that reloading a URL keeps both history titles", exercise_history_titles),
         ("--renderer-crash", "check recovery after stopping the selected page renderer", exercise_renderer_crash),
         ("--private-spaces", "verify private isolation on normal exit and forced restart", exercise_private_spaces),
+        ("--split-accounts", "check two accounts and Split View after a renderer crash", exercise_split_accounts),
         ("--site-data", "verify clearing site and Space data with two accounts", exercise_site_data),
         ("--split-opfs", "check exclusive OPFS writes across split panes", exercise_split_opfs),
         ("--split-view", "check Split View restores both panes within their original Space", exercise_split_view),
